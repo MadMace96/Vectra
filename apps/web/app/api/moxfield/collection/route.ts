@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractMoxfieldCollectionCards, extractMoxfieldDeckCards } from "../../../lib/moxfield.mjs";
 export const runtime = "nodejs";
 export const maxDuration = 60;
-type Entry = { quantity?: number; card?: { name?: string }; name?: string };
-type Page = { data?: Entry[]; totalPages?: number };
+type Page = { data?: unknown[]; totalPages?: number };
 function sourceFromUrl(input: string): { kind: "collection" | "deck"; id: string } | null {
  try { const u = new URL(input); if (!["moxfield.com","www.moxfield.com"].includes(u.hostname.toLowerCase())) return null;
   const collection = u.pathname.match(/\/collection\/([\w-]+)/i)?.[1]; if (collection) return {kind:"collection",id:collection};
@@ -22,17 +22,6 @@ async function fetchDeck(id:string):Promise<any>{
  if(status===403||status===429)throw new Error("Moxfield blocked or rate-limited this request. Confirm the deck is public and try again later.");
  throw new Error("Moxfield did not return this deck (HTTP "+status+"). Check that the link is a public deck URL.");
 }
-type BoardEntry={quantity?:number;card?:{name?:string};name?:string};
-function addBoard(counts:Map<string,number>,board:any){
- if(!board||typeof board!=="object")return;
- const entries=board.cards&&typeof board.cards==="object"?board.cards:board;
- for(const [key,row] of Object.entries(entries) as [string,BoardEntry][]){
-  if(key==="count"||!row||typeof row!=="object")continue;
-  const name=(row.card?.name||row.name||key||"").trim();
-  const quantity=Number(row.quantity??1);
-  if(name&&Number.isFinite(quantity)&&quantity>0)counts.set(name,(counts.get(name)||0)+quantity);
- }
-}
 export async function POST(req:NextRequest){
  try{
   const body=await req.json() as {url?:string};const source=body.url?sourceFromUrl(body.url.trim()):null;
@@ -40,11 +29,12 @@ export async function POST(req:NextRequest){
   const counts=new Map<string,number>();let sourceName:string|undefined;
   if(source.kind==="deck"){
    const deck=await fetchDeck(source.id);sourceName=typeof deck.name==="string"?deck.name:undefined;
-   addBoard(counts,deck.mainboard);addBoard(counts,deck.commanders);
-   if(counts.size===0&&deck.boards&&typeof deck.boards==="object"){addBoard(counts,deck.boards.mainboard?.cards || deck.boards.mainboard);addBoard(counts,deck.boards.commanders?.cards || deck.boards.commanders);}
+   for (const card of extractMoxfieldDeckCards(deck)) counts.set(card.name, card.quantity);
   }else{
-   let page=1;let pages=1;do{const data=await fetchCollectionPage(source.id,page);if(!Array.isArray(data.data))throw new Error("Moxfield returned an unexpected collection format; its endpoint may have changed.");
-    pages=Math.min(data.totalPages||1,100);for(const row of data.data){const name=(row.card?.name||row.name||"").trim();const quantity=Number(row.quantity??0);if(name&&Number.isFinite(quantity)&&quantity>0)counts.set(name,(counts.get(name)||0)+quantity);}
+   let page=1;let pages=1;do{const data=await fetchCollectionPage(source.id,page);
+    if (typeof data.totalPages === "number" && data.totalPages > 100) throw new Error("This collection is too large to import in one request. Narrow it in Moxfield and try again.");
+    pages=data.totalPages || 1;
+    for (const card of extractMoxfieldCollectionCards(data)) counts.set(card.name, (counts.get(card.name) || 0) + card.quantity);
     page++;if(page<=pages)await new Promise(resolve=>setTimeout(resolve,300));
    }while(page<=pages);
   }
