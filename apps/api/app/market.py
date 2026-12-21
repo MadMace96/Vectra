@@ -21,6 +21,7 @@ from app.signals import evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
+TCGCSV_GROUPS_URL = "https://tcgcsv.com/tcgplayer/1/groups"
 
 
 class TrackPrinting(BaseModel):
@@ -92,6 +93,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
 
     updated = 0
     missing = 0
+    fallback_candidates: list[tuple[TrackedPrinting, dict[str, Any], PriceObservation]] = []
     today = datetime.now(timezone.utc).date()
     try:
         headers = {
@@ -116,9 +118,6 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
                     market = decimal_price(prices.get("usd"))
                     foil = decimal_price(prices.get("usd_foil"))
                     etched = decimal_price(prices.get("usd_etched"))
-                    if market is None and foil is None and etched is None:
-                        missing += 1
-                        continue
                     observation = db.scalar(select(PriceObservation).where(
                         PriceObservation.scryfall_id == tracked_row.scryfall_id,
                         PriceObservation.observed_on == today,
@@ -133,10 +132,66 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
                     observation.tcgplayer_product_id = card.get("tcgplayer_id")
                     observation.provider = "scryfall"
                     observation.price_source = "tcgplayer_reported"
-                    updated += 1
+                    if market is not None or foil is not None or etched is not None:
+                        updated += 1
+                    elif card.get("tcgplayer_id") is not None and tracked_row.set_code:
+                        fallback_candidates.append((tracked_row, card, observation))
+                    else:
+                        missing += 1
                 db.commit()
                 if offset + 75 < len(tracked):
                     await asyncio.sleep(0.12)
+
+            # TCGCSV mirrors TCGplayer's own Market Price field and provides a
+            # daily fallback when Scryfall has no price for an exact printing.
+            if fallback_candidates:
+                try:
+                    groups_response = await client.get(TCGCSV_GROUPS_URL)
+                    groups_response.raise_for_status()
+                    groups = groups_response.json().get("results", [])
+                    groups_by_code = {
+                        str(group.get("abbreviation", "")).strip().lower(): int(group["groupId"])
+                        for group in groups if group.get("abbreviation") and group.get("groupId")
+                    }
+                    by_group: dict[int, list[tuple[TrackedPrinting, dict[str, Any], PriceObservation]]] = {}
+                    for candidate in fallback_candidates:
+                        tracked_row, card, observation = candidate
+                        group_id = groups_by_code.get(str(tracked_row.set_code or "").strip().lower())
+                        if group_id:
+                            by_group.setdefault(group_id, []).append(candidate)
+                    for group_id, candidates in by_group.items():
+                        await asyncio.sleep(0.12)
+                        price_response = await client.get(f"https://tcgcsv.com/tcgplayer/1/{group_id}/prices")
+                        price_response.raise_for_status()
+                        price_rows = price_response.json().get("results", [])
+                        prices_by_product: dict[int, list[dict[str, Any]]] = {}
+                        for price_row in price_rows:
+                            product_id = price_row.get("productId")
+                            if product_id is not None:
+                                prices_by_product.setdefault(int(product_id), []).append(price_row)
+                        for tracked_row, card, observation in candidates:
+                            records = prices_by_product.get(int(card["tcgplayer_id"]), [])
+                            filled = False
+                            for record in records:
+                                market_price = decimal_price(record.get("marketPrice"))
+                                if market_price is None:
+                                    continue
+                                subtype = str(record.get("subTypeName") or "").lower()
+                                field = "etched_usd" if "etched" in subtype else "foil_usd" if "foil" in subtype else "market_usd"
+                                if getattr(observation, field) is None:
+                                    setattr(observation, field, market_price)
+                                    filled = True
+                            if filled:
+                                observation.provider = "tcgcsv"
+                                observation.price_source = "tcgplayer_market_price"
+                                updated += 1
+                            else:
+                                missing += 1
+                    resolved = {item[0].scryfall_id for rows in by_group.values() for item in rows}
+                    missing += sum(1 for row, _, _ in fallback_candidates if row.scryfall_id not in resolved)
+                except Exception:
+                    missing += len(fallback_candidates)
+                db.commit()
 
         run.status = "completed"
         run.updated_count = updated
