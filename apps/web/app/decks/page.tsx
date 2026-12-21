@@ -9,7 +9,7 @@ type Printing = {
   card_faces?: { image_uris?: { normal?: string } }[];
 };
 type Card = { name: string; quantity: number; printing?: Printing };
-type Deck = { id: string; name: string; cardNames: string[] };
+type Deck = { id: string; name: string; cardNames: string[]; cards?: Card[]; sourceUrl?: string };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -22,7 +22,12 @@ export default function DecksPage() {
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
   const [activeId, setActiveId] = useState("");
-  const [message, setMessage] = useState("");\n  const [pricesLoading, setPricesLoading] = useState(false);\n  const [priceLookupAttempted, setPriceLookupAttempted] = useState(false);\n  const [priceRefreshAt, setPriceRefreshAt] = useState("");
+  const [message, setMessage] = useState("");
+  const [pricesLoading, setPricesLoading] = useState(false);
+  const [priceLookupAttempted, setPriceLookupAttempted] = useState(false);
+  const [priceRefreshAt, setPriceRefreshAt] = useState("");
+  const [moxfieldUrl, setMoxfieldUrl] = useState("");
+  const [importingDeck, setImportingDeck] = useState(false);
 
   useEffect(() => {
     try {
@@ -33,7 +38,7 @@ export default function DecksPage() {
     try {
       const rawDecks = localStorage.getItem(DECKS_KEY);
       const parsedDecks = rawDecks ? JSON.parse(rawDecks) : [];
-      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : []})));
+      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : [],cards:Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})) : undefined,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined})));
     } catch { localStorage.removeItem(DECKS_KEY); }
     setReady(true);
   }, []);
@@ -48,12 +53,36 @@ export default function DecksPage() {
   }, [decks, activeId]);
 
   const activeDeck = decks.find((deck) => deck.id === activeId);
-  const deckCards = useMemo(() => cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
+  const deckCards = useMemo(() => activeDeck?.cards?.length ? activeDeck.cards.map((entry) => { const owned = cards.find((card) => card.name === entry.name); return {...entry, printing:entry.printing || owned?.printing}; }) : cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
   const availableCards = useMemo(() => {
     const term = search.trim().toLowerCase();
     return cards.filter((card) => !activeDeck?.cardNames.includes(card.name) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
   }, [cards, activeDeck, search]);
-  const deckValue = deckCards.reduce((sum, card) => sum + Number(card.printing?.prices?.usd || card.printing?.prices?.usd_foil || 0) * card.quantity, 0);\n  const unpricedCards = deckCards.filter((card) => !card.printing?.prices?.usd && !card.printing?.prices?.usd_foil).length;
+  const deckValue = deckCards.reduce((sum, card) => sum + Number(card.printing?.prices?.usd || card.printing?.prices?.usd_foil || 0) * card.quantity, 0);
+  const unpricedCards = deckCards.filter((card) => !card.printing?.prices?.usd && !card.printing?.prices?.usd_foil).length;
+
+  async function importMoxfieldDeck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setImportingDeck(true); setMessage("Importing public Moxfield deck…");
+    try {
+      const response = await fetch("/api/moxfield/deck", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:moxfieldUrl})});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Moxfield deck import failed.");
+      const importedCards: Card[] = (Array.isArray(result.cards) ? result.cards : []).map((card: any) => ({name:card.name,quantity:Number(card.quantity) > 0 ? Number(card.quantity) : 1}));
+      try {
+        const metadataResponse = await fetch("/api/scryfall/collection", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({names:importedCards.map((card) => card.name)})});
+        const metadata = await metadataResponse.json();
+        if (metadataResponse.ok && Array.isArray(metadata.cards)) {
+          const byName = new Map(metadata.cards.filter((p: any) => p && typeof p.name === "string").map((p: any) => [p.name,p]));
+          importedCards.forEach((card) => { card.printing = byName.get(card.name) as Printing | undefined; });
+        }
+      } catch { /* Deck import remains usable without price metadata. */ }
+      const deck = {id:"deck-"+Date.now().toString(36),name:result.name || "Imported Moxfield deck",cardNames:importedCards.map((card) => card.name),cards:importedCards,sourceUrl:moxfieldUrl.trim()};
+      setDecks((current) => [...current,deck]); setActiveId(deck.id); setMoxfieldUrl("");
+      setMessage("Imported " + result.totalUnique + " cards (" + result.totalCards + " total) from Moxfield.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Moxfield deck import failed."); }
+    finally { setImportingDeck(false); }
+  }
 
   function createDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,7 +92,7 @@ export default function DecksPage() {
       setMessage("A deck or list with that name already exists.");
       return;
     }
-    const deck = {id:"deck-" + Date.now().toString(36), name:trimmed, cardNames:[] as string[]};
+    const deck: Deck = {id:"deck-" + Date.now().toString(36), name:trimmed, cardNames:[]};
     setDecks((current) => [...current, deck]);
     setActiveId(deck.id);
     setName("");
@@ -71,12 +100,12 @@ export default function DecksPage() {
   }
   function addCard(cardName: string) {
     if (!activeId) return;
-    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:[...new Set([...deck.cardNames,cardName])]} : deck));
+    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:[...new Set([...deck.cardNames,cardName])],cards:undefined} : deck));
     setMessage("Added " + cardName + ".");
   }
   function removeCard(cardName: string) {
     if (!activeId) return;
-    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:deck.cardNames.filter((name) => name !== cardName)} : deck));
+    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:deck.cardNames.filter((name) => name !== cardName),cards:deck.cards?.filter((card) => card.name !== cardName)} : deck));
   }
   function deleteDeck() {
     if (!activeDeck || !window.confirm("Delete " + activeDeck.name + "? Your collection cards will not be deleted.")) return;
@@ -93,7 +122,7 @@ export default function DecksPage() {
       </header>
       <section className="hero"><div className="eyebrow">Build / organize / plan</div><h1>Your decks</h1><p className="sub">Create deck lists, organize cards from your collection, and keep each build separate without removing cards from your inventory.</p></section>
 
-      <section className="deck-create-panel">
+      <section className="deck-import-panel"><div><h2>Import a Moxfield deck</h2><p className="small">Paste a public Moxfield deck share link to add its card list to Vectra.</p></div><form className="deck-create-form" onSubmit={importMoxfieldDeck}><input aria-label="Moxfield deck URL" type="url" placeholder="https://www.moxfield.com/decks/…" value={moxfieldUrl} onChange={(event) => setMoxfieldUrl(event.target.value)} required/><button className="primary-button" type="submit" disabled={importingDeck}>{importingDeck ? "Importing…" : "Import decklist"}</button></form></section>\n      <section className="deck-create-panel">
         <div><h2>Create a deck or list</h2><p className="small">Start a Commander build, a trade list, or any custom card group.</p></div>
         <form className="deck-create-form" onSubmit={createDeck}>
           <input aria-label="Deck name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Atraxa Superfriends" maxLength={60} required />
@@ -110,7 +139,7 @@ export default function DecksPage() {
 
         <section className="deck-workspace">
           {!activeDeck ? <div className="deck-empty"><div className="empty-icon">V</div><h2>Create your first deck</h2><p className="sub">Use the form above to make a deck. Once created, you can add cards from your imported collection.</p><a className="scryfall-link" href="/collection">Go to my collection →</a></div> : <>
-            <div className="deck-workspace-head"><div><div className="eyebrow">Selected deck</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · Estimated owned value ${deckValue.toFixed(2)} · {unpricedCards} without price data</p><p className="small">{pricesLoading ? "Refreshing Scryfall prices…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Prices are Scryfall USD reference prices."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted(false);setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
+            <div className="deck-workspace-head"><div><div className="eyebrow">Selected deck</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · Estimated value ${deckValue.toFixed(2)} · {unpricedCards} without price data</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing Scryfall prices…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Prices are Scryfall USD reference prices."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted(false);setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
             <div className="deck-add-panel"><label className="control-field"><span>Add cards from your collection</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
               {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
             </div>
@@ -118,7 +147,7 @@ export default function DecksPage() {
           </>}
         </section>
       </div>
-      <footer className="notice">Decks and lists are saved in this browser alongside your collection. Cards removed from a deck remain in your collection.</footer>
+      <footer className="notice">Decks imported from Moxfield are read-only snapshots; update by importing again. Decks and lists are saved in this browser alongside your collection. Cards removed from a deck remain in your collection.</footer>
     </main>
   );
 }
