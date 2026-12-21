@@ -219,8 +219,9 @@ export default function CollectionPage() {
         setCards(imported.map((card,index) => ({...card,printing:metadata.cards[index],metadataLoaded:true})));
         setShowImport(false);
         setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names" + (result.sourceName ? " from “" + result.sourceName + "”" : "") + ". TCGplayer quotes found for " + metadata.priced + " of " + imported.length + " unique names; " + metadata.unpriced + " matched without a quote and " + metadata.unmatched + " unmatched.");
-      } catch {
-        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names. Some card details could not be loaded yet.");
+      } catch (metadataError) {
+        setCards(imported.map((card) => ({ ...card, metadataLoaded: true })));
+        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names, but price lookup did not finish: " + (metadataError instanceof Error ? metadataError.message : "Scryfall lookup unavailable.") + " Use Refresh market prices to retry without re-importing.");
       }
     } catch (error) { setStatus(error instanceof Error ? error.message : "Collection import failed."); }
     finally { setLoading(false); }
