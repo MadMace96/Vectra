@@ -303,3 +303,13 @@
 .dashboard-modal-price{display:block;margin:14px 0;color:#ffad70;font-size:22px}
 @media(max-width:900px){.dashboard-hero{grid-template-columns:minmax(0,1fr) 200px;padding:28px}.dashboard-orbit{transform:scale(.8)}.dashboard-owned-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.dashboard-hero{grid-template-columns:1fr;padding:24px 20px}.dashboard-orbit{position:absolute;right:-65px;top:-55px;opacity:.28;transform:scale(.8)}.dashboard-hero>div:first-child{position:relative;z-index:1}.dashboard-hero h1{font-size:38px}.dashboard-owned-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.dashboard-lower-grid{grid-template-columns:1fr}.dashboard-section-head{align-items:start}.dashboard-stat{padding:13px}.dashboard-card-modal{grid-template-columns:1fr}.dashboard-card-modal .dashboard-card-art{width:min(190px,75%);margin:auto}.intel-status-list>div{grid-template-columns:9px minmax(0,1fr)}.intel-status-list em{grid-column:2;text-align:left}}
+
+.collection-filter-disclosure{margin:12px 0 8px;border:1px solid var(--line);border-radius:13px;background:#0e1726;overflow:hidden}
+.collection-filter-disclosure>summary{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 15px;cursor:pointer;list-style:none;color:var(--text);font-size:12px;font-weight:700}
+.collection-filter-disclosure>summary::-webkit-details-marker{display:none}
+.collection-filter-disclosure>summary small{margin-left:auto;color:var(--muted);font-size:10px;font-weight:500}
+.collection-filter-disclosure>summary b{color:#ffad70;font-size:17px;transition:transform .16s}
+.collection-filter-disclosure[open]>summary{border-bottom:1px solid var(--line)}
+.collection-filter-disclosure[open]>summary b{transform:rotate(180deg)}
+.collection-filter-disclosure .collection-controls{margin:0;border:0;border-radius:0}
+@media(max-width:420px){.collection-filter-disclosure>summary{gap:8px}.collection-filter-disclosure>summary small{max-width:145px;text-align:right}}
