@@ -45,12 +45,20 @@ export default function CollectionPage() {
         if (Array.isArray(parsed)) setCards(parsed.filter((item: any) => item && typeof item.name === "string" && item.name.length > 0).map((item: any) => ({ name:item.name, quantity:Number(item.quantity) > 0 ? Number(item.quantity) : 1, printing:item.printing && typeof item.printing === "object" ? item.printing : undefined, metadataLoaded:item.metadataLoaded === true || !!item.printing })));
       }
     } catch { localStorage.removeItem(STORAGE_KEY); }
+    try {
+      const savedDecks = localStorage.getItem(DECKS_KEY);
+      const parsedDecks = savedDecks ? JSON.parse(savedDecks) : [];
+      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : []})));
+    } catch { localStorage.removeItem(DECKS_KEY); }
     setReady(true);
   }, []);
 
   useEffect(() => {
-    if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-  }, [cards, ready]);
+    if (ready) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
+      localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+    }
+  }, [cards, decks, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -169,7 +177,7 @@ export default function CollectionPage() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/#research">Research</a></nav>
+        <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">Decks</a><a href="/#research">Research</a></nav>
         <span className="status">Collection</span>
       </header>
       <section className="hero"><div className="eyebrow">Your cards / MTG</div><h1>My collection</h1><p className="sub">Filter by color, type, set, and rarity. Select a card to choose the exact printing and see current market prices.</p></section>
