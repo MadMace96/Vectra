@@ -224,7 +224,7 @@ export default function CollectionPage() {
     setStatus("Refreshing TCGplayer-reported market prices…");
     try {
       const ids = cards.map((card) => card.printing?.id).filter((id): id is string => !!id);
-      const names = cards.filter((card) => !card.printing?.id).map((card) => card.name);
+      const names = cards.map((card) => card.name);
       const response = await fetch("/api/scryfall/collection", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids, names }),
@@ -234,12 +234,18 @@ export default function CollectionPage() {
       const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
       const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
       const byName = new Map(rows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
-      setCards((current) => current.map((card) => ({
-        ...card,
-        printing: (card.printing?.id ? byId.get(card.printing.id) : undefined) || byName.get(card.name) || card.printing,
-        metadataLoaded: true,
-      })));
-      setStatus("Refreshed market data for " + rows.length + " printings. A daily price point is saved in this browser.");
+      const hasMarketPrice = (printing?: Printing) => printing?.prices?.usd != null || printing?.prices?.usd_foil != null || printing?.prices?.usd_etched != null;
+      setCards((current) => current.map((card) => {
+        const exactPrinting = card.printing?.id ? byId.get(card.printing.id) : undefined;
+        const namedFallback = byName.get(card.name);
+        return {
+          ...card,
+          printing: (hasMarketPrice(exactPrinting) ? exactPrinting : undefined) || namedFallback || exactPrinting || card.printing,
+          metadataLoaded: true,
+        };
+      }));
+      const priced = rows.filter((printing) => printing?.prices?.usd != null || printing?.prices?.usd_foil != null || printing?.prices?.usd_etched != null).length;
+      setStatus("Refreshed " + rows.length + " printing records; " + priced + " include a TCGplayer quote. A daily price point is saved in this browser.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Market price refresh failed.");
     } finally { setRefreshingPrices(false); }
@@ -295,7 +301,7 @@ export default function CollectionPage() {
         <section className="collection-grid" aria-label="Collection cards">
           {filtered.map((card)=><button className="inventory-card" type="button" key={card.name} onClick={()=>setSelected(card)}>
             <img className="card-art" src={imageOf(card.printing,card.name)} alt={card.name} loading="lazy" />
-            <b>×{card.quantity}</b><span>{card.name}</span><small className="inventory-meta">{card.printing?.set_name || "Loading set…"} · {card.printing?.rarity || "—"}</small><strong className="inventory-price">{marketPriceOf(card) ? "$"+marketPriceOf(card) : "TCGplayer price unavailable"}</strong>
+            <b>×{card.quantity}</b><span>{card.name}</span><small className="inventory-meta">{card.printing?.set_name || "Loading set…"} · {card.printing?.rarity || "—"}</small><strong className="inventory-price">{marketPriceOf(card) ? "$"+marketPriceOf(card) : "No TCGplayer quote"}</strong>
           </button>)}
           {filtered.length===0 && <p className="small">No cards match these filters.</p>}
         </section>
