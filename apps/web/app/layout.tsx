@@ -3,11 +3,11 @@ import "./globals.css";
 import ServiceWorkerRegistration from "./sw-register";
 
 export const metadata: Metadata = {
-  title: "Vectra — Collectibles Market Intelligence",
+  title: "MERX — Collectibles Market Intelligence",
   description: "Understand what moved, why it moved, and what may move next.",
-  applicationName: "Vectra",
+  applicationName: "MERX",
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/vectra-mark.svg", apple: "/vectra-mark.svg" },
+  icons: { icon: "/merx-mark.svg", apple: "/merx-mark.svg" },
   themeColor: "#090d18",
 };
 
