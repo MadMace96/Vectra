@@ -272,6 +272,7 @@ def get_price_history(
 
 RESEARCH_FEEDS = [
     ("MTGStocks", "https://api.mtgstocks.com/news/feed"),
+    ("MTGGoldfish", "https://www.mtggoldfish.com/feed"),
 ]
 
 
@@ -372,7 +373,7 @@ async def get_market_research(
 
     articles.sort(key=lambda item: published_timestamp(item.get("published_at")), reverse=True)
     return {
-        "source": "MTGStocks RSS",
+        "sources": [source for source, _ in RESEARCH_FEEDS],
         "tracked_names_checked": len(tracked_names),
         "articles": articles[:limit],
         "feed_errors": errors,
