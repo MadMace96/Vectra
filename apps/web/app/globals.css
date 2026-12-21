@@ -98,3 +98,25 @@
 .deck-import-panel .deck-create-form{display:flex;gap:9px}
 @media(max-width:760px){.deck-import-panel{grid-template-columns:1fr}}
 @media(max-width:480px){.deck-import-panel .deck-create-form{flex-direction:column}}
+
+
+/* Moxfield-inspired information hierarchy and compact navigation */
+.topbar{position:sticky;top:0;z-index:15;background:rgba(9,13,24,.94);backdrop-filter:blur(16px);padding:14px 0;border-bottom:1px solid var(--line)}
+.nav{align-items:center;gap:6px}
+.nav a{padding:9px 12px;border-radius:8px;white-space:nowrap;transition:background .15s,color .15s}
+.nav a:hover,.nav a[aria-current="page"]{background:#1a2639;color:var(--text)}
+.nav a[aria-current="page"]{box-shadow:inset 0 -2px 0 var(--accent)}
+.hero{padding:30px 0 20px}
+.deck-import-panel,.deck-create-panel{border-radius:12px}
+.deck-sidebar,.deck-workspace,.deck-manager{border-radius:12px}
+.deck-list-item{border-radius:7px}
+.deck-workspace-head{align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:14px}
+.deck-card{background:transparent;border-color:transparent;transition:background .15s,border-color .15s}
+.deck-card:hover{background:#111c2c;border-color:var(--line)}
+.inventory-card{border-radius:9px;background:#0d1524}
+.collection-controls{position:sticky;top:67px;z-index:8;backdrop-filter:blur(14px);background:rgba(16,24,39,.96)}
+.collection-toolbar{align-items:center}
+.collection-grid{max-height:none;overflow:visible}
+.results-line{position:sticky;top:220px;z-index:5;padding:8px 0;background:rgba(9,13,24,.92);backdrop-filter:blur(10px)}
+@media(max-width:900px){.topbar{align-items:flex-start;flex-wrap:wrap}.nav{display:flex;order:3;width:100%;overflow-x:auto;padding-bottom:2px}.status{margin-left:auto}.collection-controls{top:106px}.results-line{top:260px}}
+@media(max-width:560px){.shell{padding-top:12px}.topbar{gap:10px}.nav{gap:2px}.nav a{padding:8px 10px;font-size:12px}.collection-controls{top:100px}.results-line{top:280px}}
