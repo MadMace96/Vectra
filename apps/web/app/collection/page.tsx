@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type Printing = {
   id: string; name: string; set: string; set_name: string; collector_number: string;
@@ -42,6 +42,7 @@ export default function CollectionPage() {
   const [ready, setReady] = useState(false);
   const [priceHistory, setPriceHistory] = useState<Record<string, PricePoint[]>>({});
   const [refreshingPrices, setRefreshingPrices] = useState(false);
+  const lastTrackedSignature = useRef("");
 
   useEffect(() => {
     try {
@@ -121,6 +122,21 @@ export default function CollectionPage() {
     });
   }, [cards, ready]);
   useEffect(() => {
+    if (!ready || !cards.length || cards.some((card) => !card.metadataLoaded)) return;
+    const printings = cards.filter((card) => card.printing?.id).map((card) => ({
+      id: card.printing!.id, name: card.name, set_code: card.printing!.set, collector_number: card.printing!.collector_number,
+    }));
+    const signature = printings.map((item) => item.id).sort().join(",");
+    if (!signature || signature === lastTrackedSignature.current) return;
+    lastTrackedSignature.current = signature;
+    fetch("/api/market/track", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ printings }),
+    }).then(async (response) => {
+      if (!response.ok) { lastTrackedSignature.current = ""; return; }
+    }).catch(() => { lastTrackedSignature.current = ""; });
+  }, [cards, ready]);
+  useEffect(() => {
     if (!selected) { setPrintings([]); return; }
     let cancelled = false;
     setPrintingLoading(true);
@@ -135,6 +151,24 @@ export default function CollectionPage() {
       .finally(() => { if (!cancelled) setPrintingLoading(false); });
     return () => { cancelled = true; };
   }, [selected?.name]);
+
+  useEffect(() => {
+    const id = selected?.printing?.id;
+    if (!id) return;
+    let cancelled = false;
+    fetch("/api/market/prices?printingId=" + encodeURIComponent(id) + "&days=365", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return await response.json();
+      })
+      .then((result) => {
+        if (cancelled || !result || !Array.isArray(result.points)) return;
+        const points: PricePoint[] = result.points.map((point: any) => ({ date: point.date, usd: point.market, foil: point.foil, etched: point.etched }));
+        setPriceHistory((current) => ({ ...current, [id]: points }));
+      }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selected?.printing?.id]);
+
 
   const deckCards = cards;
   const sets = useMemo(() => [...new Set(cards.map((card) => card.printing?.set_name).filter(Boolean) as string[])].sort(), [cards]);
@@ -315,7 +349,7 @@ export default function CollectionPage() {
         </button>)}</div>
         {selected.printing?.purchase_uris?.tcgplayer && <a className="scryfall-link" href={selected.printing.purchase_uris.tcgplayer} target="_blank" rel="noreferrer">View on TCGplayer ↗</a>} <a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected.name+'"')} target="_blank" rel="noreferrer">View all printings on Scryfall ↗</a>
       </div></div>}
-      <footer className="notice">Card metadata and TCGplayer-reported market price fields are supplied through Scryfall. Price history, collection quantities, and selected printings are currently stored locally in this browser and sampled when you open or refresh the collection. Automated cross-device history requires the Vectra PostgreSQL service. Vectra does not execute trades.</footer>
+      <footer className="notice">Card metadata and TCGplayer-reported market price fields are supplied through Scryfall. Price history is stored in Vectra PostgreSQL when connected; browser-local snapshots remain a fallback. Collection quantities and selected printings are still stored in this browser. Vectra does not execute trades.</footer>
     </main>
   );
 }
