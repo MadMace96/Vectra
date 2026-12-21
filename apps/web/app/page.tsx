@@ -10,7 +10,7 @@ type Printing = {
   card_faces?: { image_uris?: { normal?: string } }[];
 };
 type OwnedCard = { name: string; quantity: number; printing?: Printing };
-type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };
+type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };\ntype MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[] };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -26,7 +26,7 @@ export default function Home() {
   const [cards, setCards] = useState<OwnedCard[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
   const [ready, setReady] = useState(false);
-  const [selected, setSelected] = useState<OwnedCard | null>(null);
+  const [selected, setSelected] = useState<OwnedCard | null>(null);\n  const [signals, setSignals] = useState<MarketSignal[]>([]);\n  const [signalsStatus, setSignalsStatus] = useState("Loading tracked market signals…");
 
   useEffect(() => {
     try {
@@ -97,14 +97,19 @@ export default function Home() {
 
       <section className="dashboard-lower-grid">
         <article className="panel dashboard-intel-panel">
-          <div className="eyebrow">Market intelligence</div><h2>Signals, not noise.</h2>
-          <p className="sub">Vectra separates verified market data from interpretation. Daily market snapshots and historical forecasts will appear here as the persistent data service is connected.</p>
+          <div className="eyebrow">MERX Optima / 30-day outlook</div><h2>Market signals</h2>
+          <p className="sub">Momentum-based estimates from your tracked printings. Signals require at least seven daily observations; confidence is a data-quality score, not a probability of profit.</p>
           <div className="intel-status-list">
-            <div><span className="intel-indicator active"/> <span><b>Card catalog</b><small>Scryfall card and printing data</small></span><em>Available</em></div>
-            <div><span className="intel-indicator"/> <span><b>Market history</b><small>Persistent daily observations</small></span><em>Backend setup required</em></div>
-            <div><span className="intel-indicator"/> <span><b>Catalyst research</b><small>Source-backed event explanations</small></span><em>In development</em></div>
-            <div><span className="intel-indicator"/> <span><b>Forecast ledger</b><small>Predictions and scored outcomes</small></span><em>In development</em></div>
+            <div><span className="intel-indicator active"/> <span><b>Price history</b><small>Daily TCGplayer-reported quotes via Scryfall</small></span><em>Connected</em></div>
+            <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>
           </div>
+          <div className="market-signal-list">
+            {signals.length ? signals.slice(0, 5).map((signal) => <div className="market-signal-row" key={signal.name}>
+              <span><b>{signal.name}</b><small>{signal.signal === "upside_watch" ? "Upside watch" : signal.signal === "downside_watch" ? "Downside watch" : "Neutral"} · {signal.observations || 0} observations</small></span>
+              <span className="market-signal-value"><b>{signal.projected_change_pct! > 0 ? "+" : ""}{signal.projected_change_pct?.toFixed(1)}%</b><small>{money(signal.latest_price || 0)} → {money(signal.projected_price || 0)}</small></span>
+            </div>) : <p className="helper-text">{signalsStatus}</p>}
+          </div>
+          <small className="helper-text">{signalsStatus}</small>
         </article>
         <article className="panel dashboard-decks-panel">
           <div className="dashboard-section-head compact"><div><div className="eyebrow">Build & organize</div><h2>Your decks</h2></div><a className="text-link" href="/decks">All decks →</a></div>
