@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     // Retry every unpriced name in batches. This uses Scryfall's collection
     // endpoint rather than one /named request per card, avoiding long serial
     // waits and the old 15-card fallback ceiling.
-    const fallbackNames = findUnpricedFallbackNames(names, byName);
+    const fallbackNames = ids.length ? findUnpricedFallbackNames(names, byName) : [];
     let fallbackMatched = 0;
     const fallbackIdentifiers = buildScryfallIdentifiers([], fallbackNames);
     for (let i = 0; i < fallbackIdentifiers.length; i += 75) {
