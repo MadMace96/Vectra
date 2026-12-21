@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
   const limit = request.nextUrl.searchParams.get("limit") || "10";
   try {
     const response = await fetch(
-      apiUrl.replace(/\\/$/, "") + "/api/v1/market/research?limit=" + encodeURIComponent(limit),
+      apiUrl.replace(/\/$/, "") + "/api/v1/market/research?limit=" + encodeURIComponent(limit),
       { headers: { "X-Vectra-Token": token, Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(15000) },
     );
     const result = await response.json();
