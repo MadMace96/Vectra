@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
       const batch = identifiers.slice(i, i + 75);
       const response = await fetch("https://api.scryfall.com/cards/collection", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "User-Agent": "Vectra-MTG/0.1" },
+        headers: { "Content-Type": "application/json", "User-Agent": "Vectra-MTG/0.2", "Accept": "application/json;q=0.9,*/*;q=0.8" },
         body: JSON.stringify({ identifiers: batch }),
         cache: "no-store",
       });
@@ -27,9 +27,10 @@ export async function POST(req: NextRequest) {
     // Keep the matched Scryfall printing, but retry an unpriced name against
     // the named-card endpoint to obtain a current printing when possible.
     const byName = new Map<string, any>(resolved.filter((card) => card && typeof card.name === "string").map((card) => [card.name.toLowerCase(), card]));
+    const basicLands = new Set(["plains", "island", "swamp", "mountain", "forest", "wastes", "snow-covered plains", "snow-covered island", "snow-covered swamp", "snow-covered mountain", "snow-covered forest"]);
     const fallbackNames = names.filter((name) => {
       const prices = byName.get(name.toLowerCase())?.prices || {};
-      return prices.usd == null && prices.usd_foil == null && prices.usd_etched == null;
+      return !basicLands.has(name.toLowerCase()) && prices.usd == null && prices.usd_foil == null && prices.usd_etched == null;
     });
     for (const name of fallbackNames) {
       try {
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch { /* Preserve the original result; unavailable quotes remain explicit. */ }
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, 550));
     }
     const cards = [...byName.values()];
     const priced = cards.filter((card) => card.prices?.usd != null || card.prices?.usd_foil != null || card.prices?.usd_etched != null).length;
