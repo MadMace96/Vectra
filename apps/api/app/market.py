@@ -193,7 +193,7 @@ def get_market_signals(
 ) -> dict[str, Any]:
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     tracked = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.name.asc()).limit(limit)
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.last_seen_at.desc()).limit(500)
     ).all())
     signals = []
     for printing in tracked:
@@ -218,5 +218,5 @@ def get_market_signals(
         "forecast_ready": len(forecasts),
         "insufficient_data": len(signals) - len(forecasts),
         "methodology": "Momentum and trend agreement adjusted for realized volatility. Forecasts require at least 7 observations across 7 calendar days. No catalyst, inventory, sales-volume, or reprint data is included.",
-        "signals": forecasts + [item for item in signals if item.get("status") != "forecast"],
+        "signals": forecasts[:limit] + [item for item in signals if item.get("status") != "forecast"][:limit],
     }
