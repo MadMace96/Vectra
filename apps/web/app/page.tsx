@@ -148,7 +148,7 @@ export default function Home() {
           </div>
           <div className="market-signal-list">
             {signals.length ? signals.slice(0, 5).map((signal) => <div className="market-signal-row" key={signal.name}>
-              <span><b>{signal.name}</b><small>{signal.signal === "upside_watch" ? "Upside watch" : signal.signal === "downside_watch" ? "Downside watch" : "Neutral"} · {signal.observations || 0} observations</small></span>
+              <span><b>{signal.name}</b><small>{signal.signal === "upside_watch" ? "Upside watch" : signal.signal === "downside_watch" ? "Downside watch" : "Neutral"} · {signal.observations || 0} observations</small>{research.find((article) => article.matched_cards.some((name) => name.toLowerCase() === signal.name.toLowerCase())) ? <small className="signal-catalyst">Potential catalyst: <a href={research.find((article) => article.matched_cards.some((name) => name.toLowerCase() === signal.name.toLowerCase()))!.url} target="_blank" rel="noreferrer">{research.find((article) => article.matched_cards.some((name) => name.toLowerCase() === signal.name.toLowerCase()))!.title} ↗</a></small> : null}</span>
               <span className={"market-signal-value " + (signal.signal === "downside_watch" ? "negative" : "")}><b>{signal.projected_change_pct! > 0 ? "+" : ""}{signal.projected_change_pct?.toFixed(1)}%</b><small>{money(signal.latest_price || 0)} → {money(signal.projected_price || 0)}</small><small>Data confidence: {signal.confidence_pct ?? "—"}%</small></span>
             </div>) : <p className="helper-text">{signalsStatus}</p>}
           </div>
