@@ -126,9 +126,14 @@ export default function CollectionPage() {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ printings: printings.slice(offset, offset + 500) }),
           });
-          if (!response.ok) throw new Error("Persistent tracking unavailable.");
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(result.error || "Persistent price tracking unavailable.");
         }
-      } catch { lastTrackedSignature.current = ""; }
+        setStatus("Market tracking connected for " + printings.length + " printings. Daily price history will build as snapshots arrive.");
+      } catch (error) {
+        lastTrackedSignature.current = "";
+        setStatus("Collection is saved in this browser, but market tracking did not sync: " + (error instanceof Error ? error.message : "Unknown tracking error."));
+      }
     })();
   }, [cards, ready]);
   useEffect(() => {
