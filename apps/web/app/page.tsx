@@ -1,15 +1,125 @@
 "use client";
-import { useState } from "react";
-const sample = ["The One Ring", "Smothering Tithe", "Ancient Tomb", "Esper Sentinel"];
-const art = (name: string) => "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name) + "&format=image&version=normal";
-function CardImage({name}:{name:string}) { return <img className="card-art" src={art(name)} alt={name} loading="lazy"/>; }
+
+import { useEffect, useMemo, useState } from "react";
+
+type Printing = {
+  id?: string;
+  set_name?: string;
+  prices?: { usd?: string | null; usd_foil?: string | null; usd_etched?: string | null };
+  image_uris?: { normal?: string };
+  card_faces?: { image_uris?: { normal?: string } }[];
+};
+type OwnedCard = { name: string; quantity: number; printing?: Printing };
+type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };
+
+const COLLECTION_KEY = "vectra-collection";
+const DECKS_KEY = "vectra-decks";
+const marketPrice = (card: OwnedCard) => card.printing?.prices?.usd ?? card.printing?.prices?.usd_foil ?? card.printing?.prices?.usd_etched ?? null;
+const cardImage = (card: OwnedCard) => card.printing?.image_uris?.normal || card.printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(card.name) + "&format=image&version=normal";
+const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
+
+function CardImage({ card }: { card: OwnedCard }) {
+  return <img className="dashboard-card-art" src={cardImage(card)} alt={card.name} loading="lazy" />;
+}
+
 export default function Home() {
- const [selected,setSelected]=useState<string|null>(null);
- return <main className="shell"><header className="topbar"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA</span></a><nav className="nav"><a href="#cards">Cards</a><a href="/collection">My collection</a><a href="/decks">My decks</a></nav><span className="status">Foundation build</span></header>
- <section className="hero"><div className="eyebrow">Collectibles intelligence / MTG</div><h1>See the move. Understand the why.</h1><p className="sub">Market movement, catalysts, forecasts, and the cards you actually own — connected in one place.</p></section>
- <section className="grid"><article className="panel"><div className="metric-label">Your collection</div><div className="metric">↗</div><div className="metric-note"><a href="/collection">Open your collection and import from Moxfield →</a><br/><a href="/decks">Manage your decks →</a></div></article><article className="panel"><div className="metric-label">Market movers · 24h</div><div className="metric">—</div><div className="metric-note">Live price feed not connected</div></article><article className="panel"><div className="metric-label">Catalysts identified</div><div className="metric">—</div><div className="metric-note">Evidence-backed research</div></article><article className="panel"><div className="metric-label">Forecast accuracy</div><div className="metric">—</div><div className="metric-note">Populates as outcomes mature</div></article></section>
- <div className="section-head" id="cards"><h2>Cards to investigate</h2><span className="small">Card artwork powered by Scryfall</span></div><section className="featured-grid">{sample.map(n=><button className="featured-card" key={n} onClick={()=>setSelected(n)}><CardImage name={n}/><strong>{n}</strong></button>)}</section>
- <section className="content-grid"><article className="panel"><h2>Market activity</h2><p className="sub">Live prices and percentage changes will appear when a market-data provider is connected.</p><div className="feed-item"><b>Market movers</b><p className="feed-desc">Track unusual price and volume changes as market data becomes available.</p></div><div className="feed-item"><b>Owned-card signals</b><p className="feed-desc">Surface collection cards affected by market moves and relevant events.</p></div></article><article className="panel"><h2>Research & intelligence</h2><div className="feed-item"><b>Catalyst timeline</b><p className="feed-desc">Connect announcements and dated events to market observations.</p></div><div className="feed-item"><b>Forecast ledger</b><p className="feed-desc">Record predictions, preserve the evidence available at the time, and score outcomes without hindsight bias.</p></div><div className="feed-item"><b>Research watchlist</b><p className="feed-desc">A focused place for cards and market themes to investigate next.</p></div></article></section>
- {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="card-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelected(null)}>×</button><CardImage name={selected}/><div><h2>{selected}</h2><p className="sub">Card image provided by Scryfall.</p><a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected+'"')} target="_blank" rel="noreferrer">View printings on Scryfall ↗</a></div></div></div>}
- <footer className="notice">Vectra is a research and market-intelligence tool. It does not execute trades.</footer></main>;
+  const [cards, setCards] = useState<OwnedCard[]>([]);
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [ready, setReady] = useState(false);
+  const [selected, setSelected] = useState<OwnedCard | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(COLLECTION_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) setCards(parsed.filter((card: any) => card && typeof card.name === "string").map((card: any) => ({
+        name: card.name,
+        quantity: Number(card.quantity) > 0 ? Number(card.quantity) : 1,
+        printing: card.printing && typeof card.printing === "object" ? card.printing : undefined,
+      })));
+    } catch { /* Keep the dashboard usable if browser storage is malformed. */ }
+    try {
+      const raw = localStorage.getItem(DECKS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) setDecks(parsed.filter((deck: any) => deck && typeof deck.id === "string" && typeof deck.name === "string"));
+    } catch { /* Deck library has its own recovery path. */ }
+    setReady(true);
+  }, []);
+
+  const stats = useMemo(() => {
+    const copies = cards.reduce((sum, card) => sum + card.quantity, 0);
+    const priced = cards.filter((card) => marketPrice(card) != null);
+    const value = cards.reduce((sum, card) => sum + Number(marketPrice(card) || 0) * card.quantity, 0);
+    return { copies, unique: cards.length, priced: priced.length, unpriced: cards.length - priced.length, value };
+  }, [cards]);
+
+  const featured = useMemo(() => [...cards]
+    .filter((card) => marketPrice(card) != null)
+    .sort((a, b) => Number(marketPrice(b) || 0) - Number(marketPrice(a) || 0))
+    .slice(0, 6), [cards]);
+
+  const recentDecks = decks.slice(0, 3);
+
+  return (
+    <main className="shell dashboard-shell">
+      <header className="topbar">
+        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA</span></a>
+        <nav className="nav"><a href="/" aria-current="page">Dashboard</a><a href="/collection">My collection</a><a href="/decks">My decks</a></nav>
+        <span className="status">{ready ? "MTG intelligence" : "Loading…"}</span>
+      </header>
+
+      <section className="dashboard-hero">
+        <div>
+          <div className="eyebrow">Collectibles intelligence / Magic: The Gathering</div>
+          <h1>Know what you own.<br /><span>See what moves next.</span></h1>
+          <p className="sub">Your collection, deck workspaces, and market signals in one focused command center.</p>
+          <div className="dashboard-actions"><a className="primary-button" href="/collection">{cards.length ? "Open collection" : "Import your collection"} <span aria-hidden="true">→</span></a><a className="secondary-button" href="/decks">Explore decks</a></div>
+        </div>
+        <div className="dashboard-orbit" aria-hidden="true"><div className="orbit-ring orbit-one"/><div className="orbit-ring orbit-two"/><div className="orbit-core">V</div><span className="orbit-dot dot-one"/><span className="orbit-dot dot-two"/></div>
+      </section>
+
+      <section className="dashboard-stat-grid" aria-label="Collection overview">
+        <article className="dashboard-stat"><span>Collection value</span><strong>{ready ? money(stats.value) : "—"}</strong><small>Based on available TCGplayer-reported quotes</small></article>
+        <article className="dashboard-stat"><span>Total copies</span><strong>{ready ? stats.copies.toLocaleString() : "—"}</strong><small>{stats.unique.toLocaleString()} unique card names</small></article>
+        <article className="dashboard-stat"><span>Price coverage</span><strong>{ready && stats.unique ? Math.round(stats.priced / stats.unique * 100) + "%" : "—"}</strong><small>{ready ? stats.priced + " priced · " + stats.unpriced + " without a quote" : "Loading collection"}</small></article>
+        <article className="dashboard-stat"><span>Your decks</span><strong>{ready ? decks.length : "—"}</strong><small><a href="/decks">Open deck library →</a></small></article>
+      </section>
+
+      <section className="dashboard-section-head"><div><div className="eyebrow">Portfolio snapshot</div><h2>Cards in your collection</h2><p className="small">Your highest-priced owned cards with an available market quote.</p></div><a className="text-link" href="/collection">View all cards →</a></section>
+      {!ready ? <div className="dashboard-empty">Loading your collection…</div> : featured.length ? (
+        <section className="dashboard-owned-grid">
+          {featured.map((card) => <button type="button" className="dashboard-owned-card" key={card.name} onClick={() => setSelected(card)}>
+            <CardImage card={card}/>
+            <span className="dashboard-owned-info"><strong>{card.name}</strong><small>{card.printing?.set_name || "Printing not selected"} · ×{card.quantity}</small><b>{money(Number(marketPrice(card)))}</b></span>
+          </button>)}
+        </section>
+      ) : <div className="dashboard-empty"><div className="empty-icon">V</div><h3>Your market view starts with your cards</h3><p>Import a Moxfield collection or decklist to see your own cards, prices, and collection coverage here.</p><a className="primary-button" href="/collection">Set up collection →</a></div>}
+
+      <section className="dashboard-lower-grid">
+        <article className="panel dashboard-intel-panel">
+          <div className="eyebrow">Market intelligence</div><h2>Signals, not noise.</h2>
+          <p className="sub">Vectra separates verified market data from interpretation. Daily market snapshots and historical forecasts will appear here as the persistent data service is connected.</p>
+          <div className="intel-status-list">
+            <div><span className="intel-indicator active"/> <span><b>Card catalog</b><small>Scryfall card and printing data</small></span><em>Available</em></div>
+            <div><span className="intel-indicator"/> <span><b>Market history</b><small>Persistent daily observations</small></span><em>Backend setup required</em></div>
+            <div><span className="intel-indicator"/> <span><b>Catalyst research</b><small>Source-backed event explanations</small></span><em>In development</em></div>
+            <div><span className="intel-indicator"/> <span><b>Forecast ledger</b><small>Predictions and scored outcomes</small></span><em>In development</em></div>
+          </div>
+        </article>
+        <article className="panel dashboard-decks-panel">
+          <div className="dashboard-section-head compact"><div><div className="eyebrow">Build & organize</div><h2>Your decks</h2></div><a className="text-link" href="/decks">All decks →</a></div>
+          {ready && recentDecks.length ? <div className="dashboard-deck-list">{recentDecks.map((deck) => {
+            const coverName = deck.commander || deck.cards?.[0]?.name || deck.cardNames?.[0];
+            const coverCard = coverName ? deck.cards?.find((card) => card.name === coverName) || { name: coverName, quantity: 1 } : null;
+            const count = deck.cards?.reduce((sum, card) => sum + (Number(card.quantity) || 1), 0) || deck.cardNames?.length || 0;
+            return <a className="dashboard-deck-row" href={"/decks/" + deck.id} key={deck.id}>{coverCard ? <CardImage card={coverCard}/> : <span className="dashboard-deck-placeholder">V</span>}<span><b>{deck.name}</b><small>{count} cards · {deck.format || "Commander"}</small></span><span aria-hidden="true">↗</span></a>;
+          })}</div> : <div className="dashboard-empty compact-empty"><p>No decks yet. Create a deck workspace and keep its list separate from your collection.</p><a className="text-link" href="/decks">Create your first deck →</a></div>}
+        </article>
+      </section>
+
+      <footer className="notice">Vectra is a research and market-intelligence tool. Market prices are TCGplayer-reported estimates supplied through Scryfall, not guaranteed sale prices. Vectra does not execute trades.</footer>
+
+      {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><div className="card-modal dashboard-card-modal" onClick={(event) => event.stopPropagation()}><button className="modal-close" onClick={() => setSelected(null)} aria-label="Close card details">×</button><CardImage card={selected}/><div><div className="eyebrow">Owned card</div><h2>{selected.name}</h2><p className="sub">{selected.printing?.set_name || "Printing not selected"} · Quantity {selected.quantity}</p><strong className="dashboard-modal-price">{marketPrice(selected) != null ? money(Number(marketPrice(selected))) : "No quote available"}</strong><p className="helper-text">TCGplayer-reported market data supplied through Scryfall.</p><a className="scryfall-link" href={"https://scryfall.com/search?q=" + encodeURIComponent('!"' + selected.name + '"')} target="_blank" rel="noreferrer">View printings on Scryfall ↗</a></div></div></div>}
+    </main>
+  );
 }
