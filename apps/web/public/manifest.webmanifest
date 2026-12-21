@@ -8,7 +8,7 @@
   "theme_color": "#090d18",
   "icons": [
     {
-      "src": "/vectra-icon.svg",
+      "src": "/merx-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
