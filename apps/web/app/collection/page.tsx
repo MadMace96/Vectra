@@ -64,7 +64,12 @@ export default function CollectionPage() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Card[];
-        if (Array.isArray(parsed)) setCards(parsed.filter((item: any) => item && typeof item.name === "string" && item.name.length > 0).map((item: any) => ({ name:item.name, quantity:Number(item.quantity) > 0 ? Number(item.quantity) : 1, printing:item.printing && typeof item.printing === "object" ? item.printing : undefined, metadataLoaded:item.metadataLoaded === true || !!item.printing })));
+        if (Array.isArray(parsed)) setCards(parsed.filter((item: any) => item && typeof item.name === "string" && item.name.length > 0).map((item: any) => {
+          const printing = item.printing && typeof item.printing === "object" ? item.printing : undefined;
+          // Older imports could be marked loaded after a failed lookup. Treat
+          // records without a real Scryfall printing as needing enrichment.
+          return { name:item.name, quantity:Number(item.quantity) > 0 ? Number(item.quantity) : 1, printing, metadataLoaded:!!printing?.id };
+        }));
       }
     } catch { localStorage.removeItem(STORAGE_KEY); }
     try {
@@ -89,12 +94,19 @@ export default function CollectionPage() {
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names:missing}) });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Card details unavailable.");
+        const byName = new Map<string, Printing>();
+        for (let offset = 0; offset < missing.length; offset += 75) {
+          const batch = missing.slice(offset, offset + 75);
+          const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names:batch}), cache:"no-store" });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Card details unavailable.");
+          for (const printing of (Array.isArray(result.cards) ? result.cards : []) as Printing[]) {
+            if (printing?.name) byName.set(printing.name, printing);
+          }
+          if (cancelled) return;
+          setStatus("Matching saved cards to printings… " + Math.min(offset + batch.length, missing.length) + " / " + missing.length);
+        }
         if (cancelled) return;
-        const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
-        const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name, p]));
         setCards((current) => current.map((card) => card.metadataLoaded ? card : ({...card, printing:byName.get(card.name), metadataLoaded:true})));
       } catch (error) {
         if (!cancelled) setStatus(error instanceof Error ? error.message : "Could not load card details.");
