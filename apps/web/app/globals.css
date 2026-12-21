@@ -329,3 +329,9 @@
 
 .signal-catalyst{color:#ffad70!important;line-height:1.45}
 .signal-catalyst a{color:#ffcfaa;text-decoration:underline;text-decoration-color:#765238;text-underline-offset:2px}
+
+.market-sync-status{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:12px 0 18px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.market-sync-status>div:first-child{display:grid;gap:4px;min-width:150px}
+.market-sync-status strong{font-size:12px;font-weight:650}
+.market-sync-metrics{display:flex;flex-wrap:wrap;gap:7px 14px;color:var(--muted);font-size:10px}
+@media(max-width:640px){.market-sync-status{align-items:flex-start;flex-wrap:wrap}.market-sync-status>div:first-child{width:100%}.market-sync-metrics{width:100%}}
