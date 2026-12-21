@@ -35,6 +35,9 @@ export default function DecksPage() {
   const [priceLookupAttempted, setPriceLookupAttempted] = useState<string[]>([]);
   const [moxfieldUrl, setMoxfieldUrl] = useState("");
   const [importingDeck, setImportingDeck] = useState(false);
+  const [deckSort, setDeckSort] = useState("name");
+  const [deckView, setDeckView] = useState<"grid" | "list">("grid");
+  const [selectedCard, setSelectedCard] = useState<Card | null>(null);
 
   useEffect(() => {
     try {
@@ -88,6 +91,14 @@ export default function DecksPage() {
 
   const activeDeck = decks.find((deck) => deck.id === activeId);
   const deckCards = useMemo(() => activeDeck?.cards?.length ? activeDeck.cards.map((entry) => { const owned = cards.find((card) => card.name === entry.name); return {...entry, printing:entry.printing || owned?.printing}; }) : cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
+  const sortedDeckCards = useMemo(() => [...deckCards].sort((a,b) => {
+    if (deckSort === "price-high") return Number(b.printing?.prices?.usd || b.printing?.prices?.usd_foil || 0) - Number(a.printing?.prices?.usd || a.printing?.prices?.usd_foil || 0);
+    if (deckSort === "price-low") return Number(a.printing?.prices?.usd || a.printing?.prices?.usd_foil || 0) - Number(b.printing?.prices?.usd || b.printing?.prices?.usd_foil || 0);
+    if (deckSort === "mana") return Number(a.printing?.cmc ?? 99) - Number(b.printing?.cmc ?? 99) || a.name.localeCompare(b.name);
+    if (deckSort === "quantity") return b.quantity - a.quantity || a.name.localeCompare(b.name);
+    if (deckSort === "type") return (a.printing?.type_line || "ZZZ").localeCompare(b.printing?.type_line || "ZZZ") || a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name);
+  }), [deckCards, deckSort]);
   const availableCards = useMemo(() => {
     const term = search.trim().toLowerCase();
     return cards.filter((card) => !activeDeck?.cardNames.includes(card.name) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
@@ -240,7 +251,8 @@ export default function DecksPage() {
             <div className="deck-add-panel"><label className="control-field"><span>Search collection to add cards</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
               {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
             </div>
-            <div className="deck-card-grid">{deckCards.map((card) => <article className="deck-card" key={card.name}><img src={imageOf(card)} alt={card.name} loading="lazy"/><b>{card.name}</b><small>×{card.quantity} · {card.printing?.set_name || "Set unavailable"}</small><button type="button" className="text-button" onClick={() => removeCard(card.name)}>Remove from deck</button></article>)}{deckCards.length === 0 && <p className="small">This deck is empty. Search your collection above and add cards to get started.</p>}</div>
+            <div className="deck-view-toolbar"><div><strong>Deck cards</strong><span>{deckCards.length} unique · {deckSize} total</span></div><div className="deck-view-controls"><label className="control-field"><span>Sort by</span><select value={deckSort} onChange={(event)=>setDeckSort(event.target.value)}><option value="name">Card name</option><option value="mana">Mana value</option><option value="type">Card type</option><option value="price-high">Price: high to low</option><option value="price-low">Price: low to high</option><option value="quantity">Quantity</option></select></label><div className="deck-view-toggle" aria-label="Card view"><button type="button" className={deckView === "grid" ? "active" : ""} onClick={()=>setDeckView("grid")}>Gallery</button><button type="button" className={deckView === "list" ? "active" : ""} onClick={()=>setDeckView("list")}>List</button></div></div></div><div className={deckView === "grid" ? "deck-card-grid" : "deck-card-list"}>{sortedDeckCards.map((card) => <article className={deckView === "grid" ? "deck-card" : "deck-card-row"} key={card.name}><button type="button" className="deck-card-preview" onClick={()=>setSelectedCard(card)} aria-label={"View "+card.name}><img src={imageOf(card)} alt={card.name} loading="lazy"/></button><div className="deck-card-info"><b>{card.name}</b><small>×{card.quantity} · {card.printing?.type_line || "Type unavailable"} · {card.printing?.set_name || "Set unavailable"}</small><small>{card.printing?.cmc !== undefined ? "MV "+card.printing.cmc : "MV unavailable"} · {card.printing?.prices?.usd ? "$"+Number(card.printing.prices.usd).toFixed(2) : "Price unavailable"}</small></div><button type="button" className="text-button" onClick={() => removeCard(card.name)}>Remove</button></article>)}{deckCards.length === 0 && <p className="small">This deck is empty. Search your collection above and add cards to get started.</p>}</div>
+            {selectedCard && <div className="modal-backdrop" role="presentation" onClick={()=>setSelectedCard(null)}><section className="deck-card-viewer" role="dialog" aria-modal="true" aria-label={selectedCard.name} onClick={(event)=>event.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setSelectedCard(null)} aria-label="Close card viewer">×</button><img className="deck-viewer-art" src={imageOf(selectedCard)} alt={selectedCard.name}/><div className="deck-viewer-details"><div className="eyebrow">Card details</div><h2>{selectedCard.name}</h2><p className="small">{selectedCard.printing?.type_line || "Type unavailable"}</p><p className="small">{selectedCard.printing?.mana_cost || "Mana cost unavailable"} · Mana value {selectedCard.printing?.cmc ?? "—"}</p><p className="small">{selectedCard.printing?.set_name || "Set unavailable"}</p><div className="price-list"><span>Market price <b>{selectedCard.printing?.prices?.usd ? "$"+Number(selectedCard.printing.prices.usd).toFixed(2) : "Unavailable"}</b></span><span>Quantity <b>×{selectedCard.quantity}</b></span></div><button type="button" className="primary-button" onClick={()=>setSelectedCard(null)}>Back to deck</button></div></section></div>}
           </>}
         </section>
       </div>
