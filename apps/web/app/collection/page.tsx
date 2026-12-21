@@ -64,7 +64,7 @@ export default function CollectionPage() {
   }, [cards, priceHistory, ready]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || loading) return;
     const missing = cards.filter((card) => !card.metadataLoaded).map((card) => card.name);
     if (!missing.length) return;
     let cancelled = false;
@@ -82,7 +82,7 @@ export default function CollectionPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [ready, cards]);
+  }, [ready, cards, loading]);
 
   useEffect(() => {
     if (!ready || !cards.length || cards.some((card) => !card.metadataLoaded)) return;
