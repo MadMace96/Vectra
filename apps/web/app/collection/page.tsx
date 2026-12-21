@@ -197,7 +197,7 @@ export default function CollectionPage() {
     const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name,p]));
     const cards = names.map((name) => byName.get(name));
     const priced = cards.filter((card) => card?.prices?.usd != null || card?.prices?.usd_foil != null || card?.prices?.usd_etched != null).length;
-    return { cards, priced };
+    return { cards, priced, unmatched: cards.filter((card) => !card).length, unpriced: cards.filter((card) => !!card && card.prices?.usd == null && card.prices?.usd_foil == null && card.prices?.usd_etched == null).length };
   }
 
   async function importCollection(event: React.FormEvent<HTMLFormElement>) {
@@ -212,7 +212,7 @@ export default function CollectionPage() {
         const metadata = await enrich(imported.map((card) => card.name));
         setCards(imported.map((card,index) => ({...card,printing:metadata.cards[index],metadataLoaded:true})));
         setShowImport(false);
-        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names" + (result.sourceName ? " from “" + result.sourceName + "”" : "") + ". TCGplayer quotes found for " + metadata.priced + " of " + imported.length + " cards.");
+        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names" + (result.sourceName ? " from “" + result.sourceName + "”" : "") + ". TCGplayer quotes found for " + metadata.priced + " of " + imported.length + " unique names; " + metadata.unpriced + " matched without a quote and " + metadata.unmatched + " unmatched.");
       } catch {
         setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names. Some card details could not be loaded yet.");
       }
