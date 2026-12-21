@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildScryfallIdentifiers, findUnpricedFallbackNames, MAX_NAMED_FALLBACKS } from "./scryfall.mjs";
+import { buildScryfallIdentifiers, findUnpricedFallbackNames } from "./scryfall.mjs";
 
 test("prefers exact printing IDs and avoids duplicate name requests", () => {
   assert.deepEqual(buildScryfallIdentifiers(["abc", "abc"], ["Sol Ring", "Island"]), [{ id: "abc" }]);
@@ -15,6 +15,7 @@ test("only requests fallbacks for unpriced non-basic cards", () => {
   ]);
   assert.deepEqual(findUnpricedFallbackNames(["Sol Ring", "Island", "Plains", "Rhystic Study"], byName), ["Rhystic Study"]);
 });
-test("named fallback work is bounded", () => {
-  assert.equal(MAX_NAMED_FALLBACKS, 15);
+test("does not silently cap the fallback list for larger collections", () => {
+  const names = Array.from({ length: 40 }, (_, index) => "Card " + index);
+  assert.equal(findUnpricedFallbackNames(names).length, 40);
 });
