@@ -13,6 +13,7 @@ type Printing = {
 type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };
 type PricePoint = { date: string; usd: number | null; foil: number | null; etched: number | null };
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
+type MarketStatus = { tracked_printings: number; printings_with_history: number; price_observations: number; latest_ingestion: null | { status: string; started_at: string; finished_at: string | null; tracked: number; updated: number; missing_prices: number; error: string | null } };
 const STORAGE_KEY = "vectra-collection";
 const PRICE_HISTORY_KEY = "vectra-price-history";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
@@ -38,7 +39,25 @@ export default function CollectionPage() {
   const [ready, setReady] = useState(false);
   const [priceHistory, setPriceHistory] = useState<Record<string, PricePoint[]>>({});
   const [refreshingPrices, setRefreshingPrices] = useState(false);
+  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
+  const [marketStatusError, setMarketStatusError] = useState("");
   const lastTrackedSignature = useRef("");
+
+  async function refreshMarketStatus() {
+    try {
+      const response = await fetch("/api/market/status", { cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Market sync status unavailable.");
+      setMarketStatus(result as MarketStatus);
+      setMarketStatusError("");
+    } catch (error) {
+      setMarketStatusError(error instanceof Error ? error.message : "Market sync status unavailable.");
+    }
+  }
+
+  useEffect(() => {
+    if (ready) void refreshMarketStatus();
+  }, [ready]);
 
   useEffect(() => {
     try {
@@ -130,6 +149,7 @@ export default function CollectionPage() {
           if (!response.ok) throw new Error(result.error || "Persistent price tracking unavailable.");
         }
         setStatus("Market tracking connected for " + printings.length + " printings. Daily price history will build as snapshots arrive.");
+        await refreshMarketStatus();
       } catch (error) {
         lastTrackedSignature.current = "";
         setStatus("Collection is saved in this browser, but market tracking did not sync: " + (error instanceof Error ? error.message : "Unknown tracking error."));
@@ -308,6 +328,11 @@ export default function CollectionPage() {
         </div>
       )}
 
+      <section className="market-sync-status" aria-live="polite">
+        <div><span className="eyebrow">Persistent market sync</span><strong>{marketStatus ? marketStatus.tracked_printings.toLocaleString() + " printings tracked" : marketStatusError || "Checking market sync…"}</strong></div>
+        {marketStatus ? <div className="market-sync-metrics"><span>{marketStatus.price_observations.toLocaleString()} price observations</span><span>{marketStatus.printings_with_history.toLocaleString()} with history</span><span>{marketStatus.latest_ingestion ? "Last ingestion: " + marketStatus.latest_ingestion.status : "No daily ingestion yet"}</span></div> : null}
+        <button className="text-button" type="button" onClick={() => void refreshMarketStatus()}>Check sync</button>
+      </section>
       <div className="collection-toolbar"><div><h2>{totalCards.toLocaleString()} cards</h2><p className="small">{cards.length.toLocaleString()} unique names · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
       {cards.length>0 ? <>
         <details className="collection-filter-disclosure">
