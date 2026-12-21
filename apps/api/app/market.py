@@ -6,6 +6,7 @@ import secrets
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import UUID
 
@@ -336,7 +337,18 @@ async def get_market_research(
                     })
             except Exception as exc:
                 errors.append(source + ": " + str(exc)[:180])
-    articles.sort(key=lambda item: item.get("published_at") or "", reverse=True)
+    def published_timestamp(value: str | None) -> float:
+        if not value:
+            return 0.0
+        try:
+            return parsedate_to_datetime(value).timestamp()
+        except (TypeError, ValueError, OverflowError):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                return 0.0
+
+    articles.sort(key=lambda item: published_timestamp(item.get("published_at")), reverse=True)
     return {
         "source": "MTGStocks RSS",
         "tracked_names_checked": len(tracked_names),
