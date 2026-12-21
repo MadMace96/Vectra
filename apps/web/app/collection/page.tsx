@@ -354,7 +354,7 @@ export default function CollectionPage() {
         </button>)}</div>
         {selected.printing?.purchase_uris?.tcgplayer && <a className="scryfall-link" href={selected.printing.purchase_uris.tcgplayer} target="_blank" rel="noreferrer">View on TCGplayer ↗</a>} <a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected.name+'"')} target="_blank" rel="noreferrer">View all printings on Scryfall ↗</a>
       </div></div>}
-      <footer className="notice">Card metadata and TCGplayer-reported market price fields are supplied through Scryfall. Price history is stored in Vectra PostgreSQL when connected; browser-local snapshots remain a fallback. Collection quantities and selected printings are still stored in this browser. Vectra does not execute trades.</footer>
+      <footer className="notice">Card metadata and TCGplayer Market Price is supplied through Scryfall, with TCGCSV daily market-price fallback when Scryfall has no quote. Price history is stored in Vectra PostgreSQL when connected; browser-local snapshots remain a fallback. Collection quantities and selected printings are still stored in this browser. Vectra does not execute trades.</footer>
     </main>
   );
 }
