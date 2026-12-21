@@ -124,7 +124,7 @@ export default function DecksPage() {
     setMessage("Refreshing TCGplayer-reported market prices…");
     try {
       const ids = deckCards.map((card) => card.printing?.id).filter((id): id is string => !!id);
-      const names = deckCards.filter((card) => !card.printing?.id).map((card) => card.name);
+      const names = deckCards.map((card) => card.name);
       const response = await fetch("/api/scryfall/collection", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids, names }),
