@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -52,6 +52,28 @@ def decimal_price(value: Any) -> Decimal | None:
         return parsed if parsed.is_finite() and parsed >= 0 else None
     except (InvalidOperation, ValueError):
         return None
+
+
+@router.get("/status", dependencies=[Depends(require_ingestion_token)])
+def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
+    observations = int(db.scalar(select(func.count()).select_from(PriceObservation)) or 0)
+    with_history = int(db.scalar(select(func.count(func.distinct(PriceObservation.scryfall_id))).select_from(PriceObservation)) or 0)
+    latest_run = db.scalar(select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(1))
+    return {
+        "tracked_printings": tracked,
+        "printings_with_history": with_history,
+        "price_observations": observations,
+        "latest_ingestion": {
+            "status": latest_run.status,
+            "started_at": latest_run.started_at.isoformat(),
+            "finished_at": latest_run.finished_at.isoformat() if latest_run.finished_at else None,
+            "tracked": latest_run.tracked_count,
+            "updated": latest_run.updated_count,
+            "missing_prices": latest_run.missing_price_count,
+            "error": latest_run.error_message,
+        } if latest_run else None,
+    }
 
 
 @router.post("/track", dependencies=[Depends(require_ingestion_token)])
