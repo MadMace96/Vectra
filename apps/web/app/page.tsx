@@ -143,7 +143,7 @@ export default function Home() {
           <div className="eyebrow">MERX Optima / 30-day outlook</div><h2>Market signals</h2>
           <p className="sub">Momentum-based estimates from your tracked printings. Signals require at least seven daily observations; confidence is a data-quality score, not a probability of profit.</p>
           <div className="intel-status-list">
-            <div><span className="intel-indicator active"/> <span><b>Price history</b><small>Daily TCGplayer-reported quotes via Scryfall</small></span><em>Connected</em></div>
+            <div><span className="intel-indicator active"/> <span><b>Price history</b><small>Daily TCGplayer Market Price via Scryfall / TCGCSV</small></span><em>Connected</em></div>
             <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>
           </div>
           <div className="market-signal-list">
@@ -175,7 +175,7 @@ export default function Home() {
         </article>
       </section>
 
-      <footer className="notice">Vectra is a research and market-intelligence tool. Market prices are TCGplayer-reported estimates supplied through Scryfall, not guaranteed sale prices. Vectra does not execute trades.</footer>
+      <footer className="notice">MERX is a research and market-intelligence tool. Market prices are TCGplayer Market Price estimates supplied through Scryfall and TCGCSV daily snapshots, not guaranteed sale prices. MERX does not execute trades.</footer>
 
       {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><div className="card-modal dashboard-card-modal" onClick={(event) => event.stopPropagation()}><button className="modal-close" onClick={() => setSelected(null)} aria-label="Close card details">×</button><CardImage card={selected}/><div><div className="eyebrow">Owned card</div><h2>{selected.name}</h2><p className="sub">{selected.printing?.set_name || "Printing not selected"} · Quantity {selected.quantity}</p><strong className="dashboard-modal-price">{marketPrice(selected) != null ? money(Number(marketPrice(selected))) : "No quote available"}</strong><p className="helper-text">TCGplayer-reported market data supplied through Scryfall.</p><a className="scryfall-link" href={"https://scryfall.com/search?q=" + encodeURIComponent('!"' + selected.name + '"')} target="_blank" rel="noreferrer">View printings on Scryfall ↗</a></div></div></div>}
     </main>
