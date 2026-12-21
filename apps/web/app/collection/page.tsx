@@ -38,7 +38,7 @@ export default function CollectionPage() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Card[];
-        if (Array.isArray(parsed)) setCards(parsed);
+        if (Array.isArray(parsed)) setCards(parsed.filter((item: any) => item && typeof item.name === "string" && item.name.length > 0).map((item: any) => ({ name:item.name, quantity:Number(item.quantity) > 0 ? Number(item.quantity) : 1, printing:item.printing && typeof item.printing === "object" ? item.printing : undefined, metadataLoaded:item.metadataLoaded === true || !!item.printing })));
       }
     } catch { localStorage.removeItem(STORAGE_KEY); }
     setReady(true);
@@ -59,7 +59,7 @@ export default function CollectionPage() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Card details unavailable.");
         if (cancelled) return;
-        const byName = new Map<string, Printing>((result.cards as Printing[]).map((p) => [p.name, p]));
+        const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];\n        const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name, p]));
         setCards((current) => current.map((card) => card.metadataLoaded ? card : ({...card, printing:byName.get(card.name), metadataLoaded:true})));
       } catch (error) {
         if (!cancelled) setStatus(error instanceof Error ? error.message : "Could not load card details.");
@@ -76,7 +76,7 @@ export default function CollectionPage() {
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not load printings.");
-        return result.printings as Printing[];
+        return Array.isArray(result.printings) ? result.printings as Printing[] : [];
       })
       .then((data) => { if (!cancelled) setPrintings(data); })
       .catch((error) => { if (!cancelled) setStatus(error instanceof Error ? error.message : "Printing lookup failed."); })
@@ -112,7 +112,7 @@ export default function CollectionPage() {
     const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names}) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load Scryfall details.");
-    const byName = new Map<string, Printing>((result.cards as Printing[]).map((p) => [p.name,p]));
+    const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];\n    const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name,p]));
     return names.map((name) => byName.get(name));
   }
 
