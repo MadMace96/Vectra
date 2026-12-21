@@ -1,0 +1,31 @@
+name: Daily market price ingestion
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate configuration
+        env:
+          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          test -n "$API_URL" || (echo "Missing VECTRA_API_URL secret" && exit 1)
+          test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+      - name: Collect daily TCGplayer-reported prices
+        env:
+          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/ingest/daily" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
