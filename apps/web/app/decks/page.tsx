@@ -127,7 +127,6 @@ export default function DecksPage() {
       if (!response.ok) throw new Error(result.error || "Market price refresh failed.");
       const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
       const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
-      const byName = new Map(rows.filter((printing) => printing?.set_name).map((printing) => [printing.set_name, printing]));
       const byCardName = new Map(rows.filter((printing: any) => printing?.name).map((printing: any) => [printing.name, printing]));
       const updateCard = (card: Card): Card => ({
         ...card,
