@@ -275,7 +275,7 @@ export default function CollectionPage() {
         <p className="helper-text">Paste a public Moxfield collection link or decklist link. The importer reads collection inventory or a deck’s mainboard and commander cards.</p>
         <form className="import-form" onSubmit={importCollection}>
           <input aria-label="Moxfield collection URL" type="url" placeholder="https://www.moxfield.com/collection/… or /decks/…" value={url} onChange={(event) => setUrl(event.target.value)} required />
-          <button className="primary-button" type="submit" disabled={loading}>{loading ? "Importing…" : "Import collection"}</button>
+          <button className="primary-button" type="submit" disabled={loading}>{loading ? "Importing…" : "Import cards"}</button>
         </form>
         {status && <p className="import-status" role="status">{status}</p>}
         <p className="helper-text">Read-only import. Collection is stored in this browser only. Market values use TCGplayer-reported USD data supplied through Scryfall. Daily history is currently saved in this browser; values are estimates, not guaranteed sale prices.</p>
@@ -287,7 +287,7 @@ export default function CollectionPage() {
         </div>
       )}
 
-      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
+      <div className="collection-toolbar"><div><h2>{totalCards.toLocaleString()} cards</h2><p className="small">{cards.length.toLocaleString()} unique names · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
       {cards.length>0 ? <>
         <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
           <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
@@ -299,7 +299,7 @@ export default function CollectionPage() {
           <label className="control-field"><span>Set</span><select value={setFilter} onChange={(event)=>setSetFilter(event.target.value)}><option value="all">All sets</option>{sets.map((set)=><option key={set} value={set}>{set}</option>)}</select></label>
           <label className="control-field"><span>Rarity</span><select value={rarityFilter} onChange={(event)=>setRarityFilter(event.target.value)}><option value="all">All rarities</option><option value="common">Common</option><option value="uncommon">Uncommon</option><option value="rare">Rare</option><option value="mythic">Mythic</option></select></label>
         </section>
-        <div className="results-line"><span>Showing {filtered.length.toLocaleString()} of {cards.length.toLocaleString()} cards</span><span>{filtered.reduce((n,c)=>n+c.quantity,0).toLocaleString()} copies · Filtered TCGplayer Market Price: ${displayedValue.toFixed(2)}</span></div>
+        <div className="results-line"><span>Showing {filtered.length.toLocaleString()} of {cards.length.toLocaleString()} unique names</span><span>{filtered.reduce((n,c)=>n+c.quantity,0).toLocaleString()} copies · Filtered TCGplayer Market Price: ${displayedValue.toFixed(2)}</span></div>
         <section className="collection-grid" aria-label="Collection cards">
           {filtered.map((card)=><button className="inventory-card" type="button" key={card.name} onClick={()=>setSelected(card)}>
             <img className="card-art" src={imageOf(card.printing,card.name)} alt={card.name} loading="lazy" />
@@ -307,7 +307,7 @@ export default function CollectionPage() {
           </button>)}
           {filtered.length===0 && <p className="small">No cards match these filters.</p>}
         </section>
-      </> : <section className="panel empty-collection"><div className="empty-icon">V</div><h2>Your collection will live here</h2><p className="sub">Import a public Moxfield collection to see card images, printings, prices, and advanced filters.</p></section>}
+      </> : <section className="panel empty-collection"><div className="empty-icon">V</div><h2>Your collection will live here</h2><p className="sub">Import a public Moxfield collection or decklist to see card images, printings, prices, and advanced filters.</p></section>}
       {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="printing-modal" onClick={(event)=>event.stopPropagation()}>
         <button className="modal-close" type="button" onClick={()=>setSelected(null)}>×</button>
         <div className="printing-feature"><img className="printing-art" src={imageOf(selected.printing,selected.name)} alt={selected.name}/><div><div className="eyebrow">Your selected printing</div><h2>{selected.name}</h2><p className="sub">Owned: {selected.quantity} · {selected.printing?.set_name || "Set unavailable"} · #{selected.printing?.collector_number || "—"}</p><div className="price-list"><span>TCGplayer Market Price: <b>{marketPriceOf(selected) ? "$"+marketPriceOf(selected) : "—"}</b></span><span>Foil Market: <b>{selected.printing?.prices?.usd_foil ? "$"+selected.printing.prices.usd_foil : "—"}</b></span><span>Etched Market: <b>{selected.printing?.prices?.usd_etched ? "$"+selected.printing.prices.usd_etched : "—"}</b></span></div><p className="helper-text">Select the version that matches the physical card you own. TCGplayer-reported market prices are estimates and may be missing for some printings.</p>
