@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -9,7 +10,7 @@ export async function POST(req: NextRequest) {
     const ids = [...new Set((body.ids || []).filter((id) => typeof id === "string" && id.trim()).map((id) => id.trim()))];
     const identifiers = [...ids.map((id) => ({ id })), ...names.map((name) => ({ name }))];
     if (!identifiers.length) return NextResponse.json({ cards: [] });
-    const resolved: unknown[] = [];
+    const resolved: any[] = [];
     for (let i = 0; i < identifiers.length; i += 75) {
       const batch = identifiers.slice(i, i + 75);
       const response = await fetch("https://api.scryfall.com/cards/collection", {
@@ -23,7 +24,31 @@ export async function POST(req: NextRequest) {
       resolved.push(...(data.data || []));
       if (i + 75 < identifiers.length) await new Promise((resolve) => setTimeout(resolve, 110));
     }
-    return NextResponse.json({ cards: resolved });
+    // Keep the matched Scryfall printing, but retry an unpriced name against
+    // the named-card endpoint to obtain a current printing when possible.
+    const byName = new Map<string, any>(resolved.filter((card) => card && typeof card.name === "string").map((card) => [card.name.toLowerCase(), card]));
+    const fallbackNames = names.filter((name) => {
+      const prices = byName.get(name.toLowerCase())?.prices || {};
+      return prices.usd == null && prices.usd_foil == null && prices.usd_etched == null;
+    });
+    for (const name of fallbackNames) {
+      try {
+        const response = await fetch("https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name), {
+          headers: { "User-Agent": "Vectra-MTG/0.2", "Accept": "application/json" }, cache: "no-store",
+        });
+        if (response.ok) {
+          const card = await response.json();
+          if (card?.name) {
+            const old = byName.get(String(card.name).toLowerCase());
+            if (!old || (old.prices?.usd == null && old.prices?.usd_foil == null && old.prices?.usd_etched == null)) byName.set(String(card.name).toLowerCase(), card);
+          }
+        }
+      } catch { /* Preserve the original result; unavailable quotes remain explicit. */ }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    const cards = [...byName.values()];
+    const priced = cards.filter((card) => card.prices?.usd != null || card.prices?.usd_foil != null || card.prices?.usd_etched != null).length;
+    return NextResponse.json({ cards, diagnostics: { requested: identifiers.length, matched: cards.length, priced, unpriced: cards.length - priced, namedFallbacks: fallbackNames.length } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Metadata lookup failed." }, { status: 502 });
   }
