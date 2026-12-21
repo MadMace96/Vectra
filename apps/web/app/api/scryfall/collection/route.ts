@@ -11,6 +11,7 @@ export async function POST(req: NextRequest) {
     const identifiers = [...ids.map((id) => ({ id })), ...names.map((name) => ({ name }))];
     if (!identifiers.length) return NextResponse.json({ cards: [] });
     const resolved: any[] = [];
+    const notFound: unknown[] = [];
     for (let i = 0; i < identifiers.length; i += 75) {
       const batch = identifiers.slice(i, i + 75);
       const response = await fetch("https://api.scryfall.com/cards/collection", {
@@ -20,8 +21,9 @@ export async function POST(req: NextRequest) {
         cache: "no-store",
       });
       if (!response.ok) throw new Error("Scryfall card metadata lookup failed (HTTP " + response.status + ").");
-      const data = await response.json() as { data?: unknown[] };
+      const data = await response.json() as { data?: unknown[]; not_found?: unknown[] };
       resolved.push(...(data.data || []));
+      notFound.push(...(data.not_found || []));
       if (i + 75 < identifiers.length) await new Promise((resolve) => setTimeout(resolve, 110));
     }
     // Keep the matched Scryfall printing, but retry an unpriced name against
@@ -49,7 +51,7 @@ export async function POST(req: NextRequest) {
     }
     const cards = [...byName.values()];
     const priced = cards.filter((card) => card.prices?.usd != null || card.prices?.usd_foil != null || card.prices?.usd_etched != null).length;
-    return NextResponse.json({ cards, diagnostics: { requested: identifiers.length, matched: cards.length, priced, unpriced: cards.length - priced, namedFallbacks: fallbackNames.length } });
+    return NextResponse.json({ cards, diagnostics: { requested: identifiers.length, matched: cards.length, priced, unpriced: cards.length - priced, notFound, namedFallbacks: fallbackNames.length, unpricedNames: cards.filter((card) => card.prices?.usd == null && card.prices?.usd_foil == null && card.prices?.usd_etched == null).map((card) => card.name) } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Metadata lookup failed." }, { status: 502 });
   }
