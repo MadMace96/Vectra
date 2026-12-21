@@ -34,7 +34,11 @@ export async function POST(req: NextRequest) {
       const prices = byName.get(name.toLowerCase())?.prices || {};
       return !basicLands.has(name.toLowerCase()) && prices.usd == null && prices.usd_foil == null && prices.usd_etched == null;
     });
-    for (const name of fallbackNames) {
+    // Stagger named lookups at <8 requests/second to respect Scryfall's public API guidance.
+    // A bounded retry batch prevents a large collection from exhausting a serverless request window.
+    const fallbackBatch = fallbackNames.slice(0, 100);
+    await Promise.all(fallbackBatch.map(async (name, index) => {
+      await new Promise((resolve) => setTimeout(resolve, index * 130));
       try {
         const response = await fetch("https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name), {
           headers: { "User-Agent": "Vectra-MTG/0.2", "Accept": "application/json" }, cache: "no-store",
@@ -47,11 +51,10 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch { /* Preserve the original result; unavailable quotes remain explicit. */ }
-      await new Promise((resolve) => setTimeout(resolve, 550));
-    }
+    }));
     const cards = [...byName.values()];
     const priced = cards.filter((card) => card.prices?.usd != null || card.prices?.usd_foil != null || card.prices?.usd_etched != null).length;
-    return NextResponse.json({ cards, diagnostics: { requested: identifiers.length, matched: cards.length, priced, unpriced: cards.length - priced, notFound, namedFallbacks: fallbackNames.length, unpricedNames: cards.filter((card) => card.prices?.usd == null && card.prices?.usd_foil == null && card.prices?.usd_etched == null).map((card) => card.name) } });
+    return NextResponse.json({ cards, diagnostics: { requested: identifiers.length, matched: cards.length, priced, unpriced: cards.length - priced, notFound, namedFallbacks: fallbackBatch.length, fallbackSkipped: Math.max(0, fallbackNames.length - fallbackBatch.length), unpricedNames: cards.filter((card) => card.prices?.usd == null && card.prices?.usd_foil == null && card.prices?.usd_etched == null).map((card) => card.name) } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Metadata lookup failed." }, { status: 502 });
   }
