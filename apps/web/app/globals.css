@@ -89,3 +89,6 @@
 .deck-empty .sub{margin:8px auto 14px}
 @media(max-width:760px){.deck-create-panel{grid-template-columns:1fr}.decks-layout{grid-template-columns:1fr}.deck-sidebar{display:flex;flex-wrap:wrap;gap:6px}.deck-sidebar-title{width:100%}.deck-list-item{width:auto;flex:1 1 130px}.deck-add-results{grid-template-columns:1fr}}
 @media(max-width:480px){.deck-create-form{flex-direction:column}.deck-create-form .primary-button{padding:12px}.deck-workspace-head{align-items:flex-start}}
+
+.deck-head-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.deck-head-actions button:disabled{opacity:.5;cursor:wait}
