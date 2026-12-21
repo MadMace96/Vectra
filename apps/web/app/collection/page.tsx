@@ -9,7 +9,7 @@ type Printing = {
   finishes?: string[]; released_at?: string; image_uris?: { normal?: string; small?: string; large?: string };
   card_faces?: { image_uris?: { normal?: string; small?: string } }[];
 };
-type Card = { name: string; quantity: number; printing?: Printing };
+type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
 const STORAGE_KEY = "vectra-collection";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
@@ -49,7 +49,7 @@ export default function CollectionPage() {
 
   useEffect(() => {
     if (!ready) return;
-    const missing = cards.filter((card) => !card.printing).map((card) => card.name);
+    const missing = cards.filter((card) => !card.metadataLoaded).map((card) => card.name);
     if (!missing.length) return;
     let cancelled = false;
     (async () => {
@@ -59,7 +59,7 @@ export default function CollectionPage() {
         if (!response.ok) throw new Error(result.error || "Card details unavailable.");
         if (cancelled) return;
         const byName = new Map<string, Printing>((result.cards as Printing[]).map((p) => [p.name, p]));
-        setCards((current) => current.map((card) => card.printing ? card : ({...card, printing:byName.get(card.name)})));
+        setCards((current) => current.map((card) => card.metadataLoaded ? card : ({...card, printing:byName.get(card.name), metadataLoaded:true})));
       } catch (error) {
         if (!cancelled) setStatus(error instanceof Error ? error.message : "Could not load card details.");
       }
@@ -125,7 +125,7 @@ export default function CollectionPage() {
       setCards(imported.map((card) => ({...card})));
       try {
         const metadata = await enrich(imported.map((card) => card.name));
-        setCards(imported.map((card,index) => ({...card,printing:metadata[index]})));
+        setCards(imported.map((card,index) => ({...card,printing:metadata[index],metadataLoaded:true})));
         setStatus(`Imported ${result.totalUnique} unique cards. Prices and printing data loaded where available.`);
       } catch {
         setStatus(`Imported ${result.totalUnique} unique cards. Some card details could not be loaded yet.`);
