@@ -88,7 +88,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
 
     updated = 0
     missing = 0
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     try:
         headers = {
             "User-Agent": "Vectra-MTG/0.2 (market history collector)",
