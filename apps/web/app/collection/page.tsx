@@ -9,7 +9,9 @@ type Printing = {
   finishes?: string[]; released_at?: string; image_uris?: { normal?: string; small?: string; large?: string };
   card_faces?: { image_uris?: { normal?: string; small?: string } }[];
 };
-type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };\ntype Deck = { id: string; name: string; cardNames: string[] };\nconst DECKS_KEY = "vectra-decks";
+type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };
+type Deck = { id: string; name: string; cardNames: string[] };
+const DECKS_KEY = "vectra-decks";
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
 const STORAGE_KEY = "vectra-collection";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
@@ -17,7 +19,9 @@ const priceOf = (card: Card) => Number(card.printing?.prices?.usd ?? card.printi
 const imageOf = (printing?: Printing, name = "") => printing?.image_uris?.normal || printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name) + "&format=image&version=normal";
 
 export default function CollectionPage() {
-  const [cards, setCards] = useState<Card[]>([]);\n  const [decks, setDecks] = useState<Deck[]>([]);\n  const [activeDeck, setActiveDeck] = useState("all");
+  const [cards, setCards] = useState<Card[]>([]);
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [activeDeck, setActiveDeck] = useState("all");
   const [url, setUrl] = useState("");
   const [showImport, setShowImport] = useState(false);
   const [query, setQuery] = useState("");
@@ -59,7 +63,8 @@ export default function CollectionPage() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Card details unavailable.");
         if (cancelled) return;
-        const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];\n        const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name, p]));
+        const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
+        const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name, p]));
         setCards((current) => current.map((card) => card.metadataLoaded ? card : ({...card, printing:byName.get(card.name), metadataLoaded:true})));
       } catch (error) {
         if (!cancelled) setStatus(error instanceof Error ? error.message : "Could not load card details.");
@@ -84,6 +89,7 @@ export default function CollectionPage() {
     return () => { cancelled = true; };
   }, [selected?.name]);
 
+  const deckCards = cards;
   const sets = useMemo(() => [...new Set(cards.map((card) => card.printing?.set_name).filter(Boolean) as string[])].sort(), [cards]);
   const filtered = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -112,7 +118,8 @@ export default function CollectionPage() {
     const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names}) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load Scryfall details.");
-    const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];\n    const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name,p]));
+    const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
+    const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name,p]));
     return names.map((name) => byName.get(name));
   }
 
@@ -136,7 +143,20 @@ export default function CollectionPage() {
     finally { setLoading(false); }
   }
 
-  function createDeck() {\n    const name = window.prompt("Name this deck or list:");\n    if (!name || !name.trim()) return;\n    const deck = {id:"deck-"+Date.now().toString(36),name:name.trim(),cardNames:[] as string[]};\n    setDecks((current) => [...current,deck]); setActiveDeck(deck.id);\n  }\n  function addSelectedToDeck(deckId: string) {\n    if (!selected || !deckId) return;\n    setDecks((current) => current.map((d) => d.id === deckId ? {...d,cardNames:[...new Set([...d.cardNames,selected.name])]} : d));\n  }\n  function removeFromDeck(cardName: string) {\n    setDecks((current) => current.map((d) => d.id === activeDeck ? {...d,cardNames:d.cardNames.filter((n) => n !== cardName)} : d));\n  }\n  function choosePrinting(printing: Printing) {
+  function createDeck() {
+    const name = window.prompt("Name this deck or list:");
+    if (!name || !name.trim()) return;
+    const deck = {id:"deck-"+Date.now().toString(36),name:name.trim(),cardNames:[] as string[]};
+    setDecks((current) => [...current,deck]); setActiveDeck(deck.id);
+  }
+  function addSelectedToDeck(deckId: string) {
+    if (!selected || !deckId) return;
+    setDecks((current) => current.map((d) => d.id === deckId ? {...d,cardNames:[...new Set([...d.cardNames,selected.name])]} : d));
+  }
+  function removeFromDeck(cardName: string) {
+    setDecks((current) => current.map((d) => d.id === activeDeck ? {...d,cardNames:d.cardNames.filter((n) => n !== cardName)} : d));
+  }
+  function choosePrinting(printing: Printing) {
     setCards((current) => current.map((card) => card.name === printing.name ? {...card,printing} : card));
     setSelected((current) => current ? {...current,printing} : current);
   }
@@ -171,7 +191,8 @@ export default function CollectionPage() {
         </div>
       )}
 
-      {cards.length > 0 && <section className="deck-manager"><div className="deck-heading"><div><h2>Decks & lists</h2><p className="small">Organize cards into decks, trade piles, or custom lists.</p></div><button className="primary-button" type="button" onClick={createDeck}>+ New deck / list</button></div><div className="deck-tabs"><button type="button" className={activeDeck === "all" ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck("all")}>Entire collection <span>{cards.length}</span></button>{decks.map((deck) => <button type="button" key={deck.id} className={activeDeck === deck.id ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck(deck.id)}>{deck.name} <span>{deck.cardNames.length}</span></button>)}</div>{activeDeck !== "all" && <div className="deck-actions"><span>{decks.find((d) => d.id === activeDeck)?.name || "Deck"}</span><button type="button" className="text-button" onClick={() => {if(window.confirm("Delete this deck/list? Cards remain in your collection.")){setDecks((current)=>current.filter((d)=>d.id!==activeDeck));setActiveDeck("all");}}}>Delete list</button></div>}</section>}\n      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · Estimated collection value: ${collectionValue.toFixed(2)}</p></div>{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
+      {cards.length > 0 && <section className="deck-manager"><div className="deck-heading"><div><h2>Decks & lists</h2><p className="small">Organize cards into decks, trade piles, or custom lists.</p></div><button className="primary-button" type="button" onClick={createDeck}>+ New deck / list</button></div><div className="deck-tabs"><button type="button" className={activeDeck === "all" ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck("all")}>Entire collection <span>{cards.length}</span></button>{decks.map((deck) => <button type="button" key={deck.id} className={activeDeck === deck.id ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck(deck.id)}>{deck.name} <span>{deck.cardNames.length}</span></button>)}</div>{activeDeck !== "all" && <div className="deck-actions"><span>{decks.find((d) => d.id === activeDeck)?.name || "Deck"}</span><button type="button" className="text-button" onClick={() => {if(window.confirm("Delete this deck/list? Cards remain in your collection.")){setDecks((current)=>current.filter((d)=>d.id!==activeDeck));setActiveDeck("all");}}}>Delete list</button></div>}</section>}
+      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · Estimated collection value: ${collectionValue.toFixed(2)}</p></div>{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
       {cards.length>0 ? <>
         <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
           <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
