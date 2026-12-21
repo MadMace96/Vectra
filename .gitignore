@@ -1,0 +1,22 @@
+# Node
+node_modules/
+.next/
+out/
+dist/
+.env
+.env.*
+!.env.example
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
