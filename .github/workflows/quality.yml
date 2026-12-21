@@ -37,3 +37,5 @@ jobs:
           python-version: "3.12"
       - name: Compile API modules
         run: python -m compileall -q apps/api/app
+      - name: Test market signal evaluator
+        run: PYTHONPATH=apps/api python -m unittest discover -s apps/api/tests
