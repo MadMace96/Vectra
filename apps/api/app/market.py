@@ -341,7 +341,7 @@ async def get_market_research(
                         normalized = name.strip()
                         if len(normalized) < 4:
                             continue
-                        pattern = r"(?<![\\w])" + re.escape(normalized.casefold()) + r"(?![\\w])"
+                        pattern = r"(?<![\w])" + re.escape(normalized.casefold()) + r"(?![\w])"
                         if re.search(pattern, title.casefold()):
                             title_matches.append(normalized)
                         elif re.search(pattern, searchable):
