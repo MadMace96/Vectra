@@ -1,6 +1,9 @@
 import asyncio
+import html
 import os
+import re
 import secrets
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -182,6 +185,106 @@ def get_price_history(
             "foil": float(point.foil_usd) if point.foil_usd is not None else None,
             "etched": float(point.etched_usd) if point.etched_usd is not None else None,
         } for point in points],
+    }
+
+
+
+RESEARCH_FEEDS = [
+    ("MTGStocks", "https://api.mtgstocks.com/news/feed"),
+]
+
+
+def _plain_text(value: str | None) -> str:
+    if not value:
+        return ""
+    cleaned = re.sub(r"<[^>]+>", " ", value)
+    return re.sub(r"\\s+", " ", html.unescape(cleaned)).strip()
+
+
+def _research_category(text: str) -> str:
+    lowered = text.lower()
+    if any(word in lowered for word in ("unban", "banned", "ban announcement", "b&r")):
+        return "format_change"
+    if any(word in lowered for word in ("reprint", "reprinted", "reprint set")):
+        return "reprint_watch"
+    if any(word in lowered for word in ("spoiler", "preview", "new set", "release")):
+        return "set_news"
+    if any(word in lowered for word in ("price spike", "price trend", "weekly winners", "weekly losers", "market movers")):
+        return "price_report"
+    if any(word in lowered for word in ("commander", "edh", "deck tech")):
+        return "commander_demand"
+    return "market_commentary"
+
+
+@router.get("/research")
+async def get_market_research(
+    limit: int = Query(default=10, ge=1, le=30),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    tracked_names = list(db.scalars(
+        select(TrackedPrinting.name).where(TrackedPrinting.active.is_(True)).distinct().limit(500)
+    ).all())
+    articles: list[dict[str, Any]] = []
+    errors: list[str] = []
+    headers = {"User-Agent": "MERX-MTG-Research/0.3", "Accept": "application/rss+xml, application/xml, text/xml"}
+    async with httpx.AsyncClient(timeout=12, headers=headers, follow_redirects=True) as client:
+        for source, feed_url in RESEARCH_FEEDS:
+            try:
+                response = await client.get(feed_url)
+                response.raise_for_status()
+                root = ET.fromstring(response.text)
+                entries = root.findall(".//item")
+                if not entries:
+                    entries = root.findall(".//{http://www.w3.org/2005/Atom}entry")
+                for entry in entries[:limit * 3]:
+                    def field(*paths: str) -> str:
+                        for path in paths:
+                            node = entry.find(path)
+                            if node is not None:
+                                if path.endswith("link") and node.attrib.get("href"):
+                                    return str(node.attrib["href"])
+                                if node.text:
+                                    return node.text
+                        return ""
+                    title = _plain_text(field("title", "{http://www.w3.org/2005/Atom}title"))
+                    link = field("link", "{http://www.w3.org/2005/Atom}link")
+                    description = _plain_text(field("description", "summary", "{http://www.w3.org/2005/Atom}summary", "{http://purl.org/rss/1.0/modules/content/}encoded"))
+                    published = field("pubDate", "published", "updated", "{http://www.w3.org/2005/Atom}published", "{http://www.w3.org/2005/Atom}updated")
+                    if not title or not link:
+                        continue
+                    searchable = (title + " " + description).casefold()
+                    title_matches: list[str] = []
+                    body_matches: list[str] = []
+                    for name in tracked_names:
+                        normalized = name.strip()
+                        if len(normalized) < 4:
+                            continue
+                        pattern = r"(?<![\\w])" + re.escape(normalized.casefold()) + r"(?![\\w])"
+                        if re.search(pattern, title.casefold()):
+                            title_matches.append(normalized)
+                        elif re.search(pattern, searchable):
+                            body_matches.append(normalized)
+                    cards = list(dict.fromkeys(title_matches + body_matches))[:12]
+                    articles.append({
+                        "title": title,
+                        "url": link.strip(),
+                        "source": source,
+                        "published_at": published.strip() if published else None,
+                        "summary": description[:520] if description else "Open the source article for the full research and market context.",
+                        "category": _research_category(title + " " + description),
+                        "matched_cards": cards,
+                        "match_type": "title_mention" if title_matches else "body_mention" if body_matches else "no_collection_match",
+                        "catalyst_label": "Potential catalyst" if cards else "Market research",
+                    })
+            except Exception as exc:
+                errors.append(source + ": " + str(exc)[:180])
+    articles.sort(key=lambda item: item.get("published_at") or "", reverse=True)
+    return {
+        "source": "MTGStocks RSS",
+        "tracked_names_checked": len(tracked_names),
+        "articles": articles[:limit],
+        "feed_errors": errors,
+        "note": "Article mentions are research leads, not proof of causation. A card is matched only when its exact tracked name appears in the article title or summary.",
     }
 
 
