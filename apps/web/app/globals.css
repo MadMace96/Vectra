@@ -161,3 +161,33 @@
 .price-history-summary .price-up{color:#64d6a1}
 .price-history-summary .price-down{color:#ff8d8d}
 @media(max-width:520px){.collection-toolbar-actions{width:100%;justify-content:space-between}.price-history-summary{flex-direction:column;gap:5px}}
+
+
+/* Deck browsing: sortable gallery/list and focused card viewer */
+.deck-view-toolbar{display:flex;justify-content:space-between;align-items:end;gap:14px;margin:22px 0 10px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.deck-view-toolbar>div:first-child{display:grid;gap:4px}
+.deck-view-toolbar strong{font-size:14px}
+.deck-view-toolbar>div:first-child span{font-size:10px;color:var(--muted)}
+.deck-view-controls{display:flex;align-items:end;gap:12px}
+.deck-view-controls .control-field{min-width:165px}
+.deck-view-controls select{background:#0b1220;border:1px solid #34435b;border-radius:8px;color:var(--text);padding:9px 10px;font:inherit;font-size:11px}
+.deck-view-toggle{display:flex;padding:3px;border:1px solid var(--line);border-radius:9px;background:#0b1220}
+.deck-view-toggle button{border:0;border-radius:6px;padding:7px 10px;background:transparent;color:var(--muted);font-size:10px;cursor:pointer}
+.deck-view-toggle button.active{background:#25334a;color:var(--text)}
+.deck-card-preview{display:block;padding:0;border:0;background:transparent;cursor:zoom-in}
+.deck-card-preview img{display:block;width:100%;max-width:110px;aspect-ratio:5/7;object-fit:cover;border-radius:7px;transition:transform .18s,filter .18s}
+.deck-card{position:relative;overflow:visible}
+@media(hover:hover) and (pointer:fine){.deck-card:hover .deck-card-preview img{transform:scale(1.12);filter:drop-shadow(0 10px 16px #000b)}}
+.deck-card-info{display:grid;gap:5px;min-width:0}
+.deck-card-info b{font-size:11px}
+.deck-card-info small{font-size:9px;color:var(--muted);line-height:1.4}
+.deck-card-list{display:grid;gap:6px;margin-top:12px}
+.deck-card-row{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#0c1423}
+.deck-card-row .deck-card-preview img{width:44px;max-width:none;border-radius:4px}
+.deck-card-row .text-button{white-space:nowrap}
+.deck-card-viewer{position:relative;display:grid;grid-template-columns:minmax(180px,290px) minmax(220px,1fr);gap:24px;align-items:start;width:min(720px,100%);max-height:90vh;overflow:auto;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.deck-viewer-art{display:block;width:100%;border-radius:12px}
+.deck-viewer-details{padding:8px 18px 8px 0}
+.deck-viewer-details h2{font-size:22px;margin:8px 0}
+.deck-viewer-details .primary-button{padding:11px 16px;margin-top:10px}
+@media(max-width:600px){.deck-view-toolbar{align-items:stretch;flex-direction:column}.deck-view-controls{justify-content:space-between}.deck-view-controls .control-field{flex:1;min-width:0}.deck-card-viewer{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px}.deck-viewer-art{width:min(230px,75%);margin:auto}.deck-viewer-details{padding:0}.deck-card-row{grid-template-columns:42px minmax(0,1fr) auto;gap:8px}.deck-card-row .deck-card-preview img{width:38px}}
