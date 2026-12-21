@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now
+from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now\nfrom app.signals import evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -181,4 +181,41 @@ def get_price_history(
             "foil": float(point.foil_usd) if point.foil_usd is not None else None,
             "etched": float(point.etched_usd) if point.etched_usd is not None else None,
         } for point in points],
+    }
+
+
+@router.get("/signals")
+def get_market_signals(
+    limit: int = Query(default=50, ge=1, le=200),
+    days: int = Query(default=90, ge=7, le=365),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
+    tracked = list(db.scalars(
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.name.asc()).limit(limit)
+    ).all())
+    signals = []
+    for printing in tracked:
+        observations = list(db.scalars(
+            select(PriceObservation)
+            .where(PriceObservation.scryfall_id == printing.scryfall_id, PriceObservation.observed_on >= cutoff)
+            .order_by(PriceObservation.observed_on.asc())
+        ).all())
+        points = [{"date": row.observed_on, "price": float(row.market_usd) if row.market_usd is not None else None} for row in observations]
+        signal = evaluate_price_series(printing.name, points, datetime.now(timezone.utc).date())
+        signal["printing_id"] = printing.scryfall_id
+        signal["set_code"] = printing.set_code
+        signals.append(signal)
+    forecasts = [item for item in signals if item.get("status") == "forecast"]
+    forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
+    return {
+        "provider": "Scryfall",
+        "price_source": "TCGplayer-reported market prices",
+        "currency": "USD",
+        "horizon_days": 30,
+        "tracked": len(tracked),
+        "forecast_ready": len(forecasts),
+        "insufficient_data": len(signals) - len(forecasts),
+        "methodology": "Momentum and trend agreement adjusted for realized volatility. Forecasts require at least 7 observations across 7 calendar days. No catalyst, inventory, sales-volume, or reprint data is included.",
+        "signals": forecasts + [item for item in signals if item.get("status") != "forecast"],
     }
