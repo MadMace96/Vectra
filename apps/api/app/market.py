@@ -198,7 +198,7 @@ def _plain_text(value: str | None) -> str:
     if not value:
         return ""
     cleaned = re.sub(r"<[^>]+>", " ", value)
-    return re.sub(r"\\s+", " ", html.unescape(cleaned)).strip()
+    return re.sub(r"\s+", " ", html.unescape(cleaned)).strip()
 
 
 def _research_category(text: str) -> str:
