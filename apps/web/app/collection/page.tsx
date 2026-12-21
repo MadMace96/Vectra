@@ -190,11 +190,17 @@ export default function CollectionPage() {
   const displayedValue = filtered.reduce((sum, card) => sum + priceOf(card) * card.quantity, 0);
 
   async function enrich(names: string[]) {
-    const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names}) });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Could not load Scryfall details.");
-    const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
-    const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name,p]));
+    const byName = new Map<string, Printing>();
+    for (let offset = 0; offset < names.length; offset += 75) {
+      const batch = names.slice(offset, offset + 75);
+      const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names:batch}), cache:"no-store" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not load Scryfall details.");
+      for (const printing of (Array.isArray(result.cards) ? result.cards : []) as Printing[]) {
+        if (printing?.name) byName.set(printing.name, printing);
+      }
+      setStatus("Matching card data and prices… " + Math.min(offset + batch.length, names.length) + " / " + names.length);
+    }
     const cards = names.map((name) => byName.get(name));
     const priced = cards.filter((card) => card?.prices?.usd != null || card?.prices?.usd_foil != null || card?.prices?.usd_etched != null).length;
     return { cards, priced, unmatched: cards.filter((card) => !card).length, unpriced: cards.filter((card) => !!card && card.prices?.usd == null && card.prices?.usd_foil == null && card.prices?.usd_etched == null).length };
@@ -227,13 +233,20 @@ export default function CollectionPage() {
     try {
       const ids = cards.map((card) => card.printing?.id).filter((id): id is string => !!id);
       const names = cards.map((card) => card.name);
-      const response = await fetch("/api/scryfall/collection", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, names }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Market price refresh failed.");
-      const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
+      const rows: Printing[] = [];
+      for (let offset = 0; offset < cards.length; offset += 75) {
+        const batch = cards.slice(offset, offset + 75);
+        const batchIds = batch.map((card) => card.printing?.id).filter((id): id is string => !!id);
+        const batchNames = batch.map((card) => card.name);
+        const response = await fetch("/api/scryfall/collection", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: batchIds, names: batchNames }), cache: "no-store",
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Market price refresh failed.");
+        if (Array.isArray(result.cards)) rows.push(...result.cards as Printing[]);
+        setStatus("Refreshing market prices… " + Math.min(offset + batch.length, cards.length) + " / " + cards.length);
+      }
       const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
       const byName = new Map(rows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
       const hasMarketPrice = (printing?: Printing) => printing?.prices?.usd != null || printing?.prices?.usd_foil != null || printing?.prices?.usd_etched != null;
@@ -289,16 +302,19 @@ export default function CollectionPage() {
 
       <div className="collection-toolbar"><div><h2>{totalCards.toLocaleString()} cards</h2><p className="small">{cards.length.toLocaleString()} unique names · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
       {cards.length>0 ? <>
-        <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
-          <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
-          <label className="control-field"><span>Sort by</span><select value={sortBy} onChange={(event)=>setSortBy(event.target.value as SortBy)}>
-            <option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="price-desc">Price (high to low)</option><option value="price-asc">Price (low to high)</option><option value="set-asc">Set (A–Z)</option><option value="set-desc">Set (Z–A)</option><option value="quantity-desc">Quantity (high to low)</option><option value="quantity-asc">Quantity (low to high)</option>
-          </select></label>
-          <label className="control-field"><span>Color identity</span><select value={colorFilter} onChange={(event)=>setColorFilter(event.target.value)}><option value="all">All colors</option>{colors.map((c)=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
-          <label className="control-field"><span>Card type</span><select value={typeFilter} onChange={(event)=>setTypeFilter(event.target.value)}><option value="all">All types</option><option value="creature">Creature</option><option value="instant">Instant</option><option value="sorcery">Sorcery</option><option value="artifact">Artifact</option><option value="enchantment">Enchantment</option><option value="planeswalker">Planeswalker</option><option value="land">Land</option><option value="battle">Battle</option></select></label>
-          <label className="control-field"><span>Set</span><select value={setFilter} onChange={(event)=>setSetFilter(event.target.value)}><option value="all">All sets</option>{sets.map((set)=><option key={set} value={set}>{set}</option>)}</select></label>
-          <label className="control-field"><span>Rarity</span><select value={rarityFilter} onChange={(event)=>setRarityFilter(event.target.value)}><option value="all">All rarities</option><option value="common">Common</option><option value="uncommon">Uncommon</option><option value="rare">Rare</option><option value="mythic">Mythic</option></select></label>
-        </section>
+        <details className="collection-filter-disclosure">
+          <summary><span>Search & filters</span><small>Search, sort, color, type, set and rarity</small><b aria-hidden="true">⌄</b></summary>
+          <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
+            <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
+            <label className="control-field"><span>Sort by</span><select value={sortBy} onChange={(event)=>setSortBy(event.target.value as SortBy)}>
+              <option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="price-desc">Price (high to low)</option><option value="price-asc">Price (low to high)</option><option value="set-asc">Set (A–Z)</option><option value="set-desc">Set (Z–A)</option><option value="quantity-desc">Quantity (high to low)</option><option value="quantity-asc">Quantity (low to high)</option>
+            </select></label>
+            <label className="control-field"><span>Color identity</span><select value={colorFilter} onChange={(event)=>setColorFilter(event.target.value)}><option value="all">All colors</option>{colors.map((c)=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
+            <label className="control-field"><span>Card type</span><select value={typeFilter} onChange={(event)=>setTypeFilter(event.target.value)}><option value="all">All types</option><option value="creature">Creature</option><option value="instant">Instant</option><option value="sorcery">Sorcery</option><option value="artifact">Artifact</option><option value="enchantment">Enchantment</option><option value="planeswalker">Planeswalker</option><option value="land">Land</option><option value="battle">Battle</option></select></label>
+            <label className="control-field"><span>Set</span><select value={setFilter} onChange={(event)=>setSetFilter(event.target.value)}><option value="all">All sets</option>{sets.map((set)=><option key={set} value={set}>{set}</option>)}</select></label>
+            <label className="control-field"><span>Rarity</span><select value={rarityFilter} onChange={(event)=>setRarityFilter(event.target.value)}><option value="all">All rarities</option><option value="common">Common</option><option value="uncommon">Uncommon</option><option value="rare">Rare</option><option value="mythic">Mythic</option></select></label>
+          </section>
+        </details>
         <div className="results-line"><span>Showing {filtered.length.toLocaleString()} of {cards.length.toLocaleString()} unique names</span><span>{filtered.reduce((n,c)=>n+c.quantity,0).toLocaleString()} copies · Filtered TCGplayer Market Price: ${displayedValue.toFixed(2)}</span></div>
         <section className="collection-grid" aria-label="Collection cards">
           {filtered.map((card)=><button className="inventory-card" type="button" key={card.name} onClick={()=>setSelected(card)}>
