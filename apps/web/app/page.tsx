@@ -63,7 +63,7 @@ export default function Home() {
   return (
     <main className="shell dashboard-shell">
       <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA</span></a>
+        <a className="brand" href="/"><img className="brand-mark" src="/merx-mark.svg" alt="" /><span>MERX</span></a>
         <nav className="nav"><a href="/" aria-current="page">Dashboard</a><a href="/collection">My collection</a><a href="/decks">My decks</a></nav>
         <span className="status">{ready ? "MTG intelligence" : "Loading…"}</span>
       </header>
