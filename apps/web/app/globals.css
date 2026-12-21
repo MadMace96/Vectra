@@ -191,3 +191,40 @@
 .deck-viewer-details h2{font-size:22px;margin:8px 0}
 .deck-viewer-details .primary-button{padding:11px 16px;margin-top:10px}
 @media(max-width:600px){.deck-view-toolbar{align-items:stretch;flex-direction:column}.deck-view-controls{justify-content:space-between}.deck-view-controls .control-field{flex:1;min-width:0}.deck-card-viewer{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px}.deck-viewer-art{width:min(230px,75%);margin:auto}.deck-viewer-details{padding:0}.deck-card-row{grid-template-columns:42px minmax(0,1fr) auto;gap:8px}.deck-card-row .deck-card-preview img{width:38px}}
+
+
+/* Vectra deck library and individual deck pages */
+.deck-library-heading{display:flex;justify-content:space-between;align-items:center;margin:12px 0 18px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.deck-library-heading>div{display:grid;gap:4px}
+.deck-library-heading h2{font-size:17px}
+.deck-library-heading span{font-size:11px;color:var(--muted)}
+.deck-add-button{width:42px;height:42px;border:1px solid #ff8a45;border-radius:12px;background:#24180f;color:#ffad70;font-size:28px;line-height:1;cursor:pointer}
+.deck-create-inline{margin:0 0 18px;grid-template-columns:minmax(0,1fr) minmax(180px,1fr) auto}
+.deck-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.deck-library-card{position:relative;display:flex;flex-direction:column;overflow:hidden;background:#101827;border:1px solid var(--line);border-radius:14px;transition:transform .18s,border-color .18s}
+.deck-library-card:hover{transform:translateY(-3px);border-color:#687c9c}
+.deck-library-art{display:grid;place-items:center;min-height:300px;padding:18px;background:radial-gradient(ellipse at center,#24334a 0%,#101827 72%)}
+.deck-library-art img{display:block;width:auto;height:285px;max-width:100%;aspect-ratio:5/7;object-fit:contain;border-radius:10px;box-shadow:0 14px 32px #0009}
+.deck-cover-empty{display:grid;place-items:center;width:180px;aspect-ratio:5/7;border:1px solid #52627a;border-radius:12px;color:#ff9a52;font-size:52px;font-weight:900}
+.deck-library-card-info{display:grid;gap:6px;padding:14px 16px 16px}
+.deck-library-card-info strong{font-size:15px;overflow-wrap:anywhere}
+.deck-library-card-info span{font-size:11px;color:var(--muted)}
+.deck-library-arrow{position:absolute;right:14px;top:14px;display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:#080e19c9;color:#fff}
+.deck-detail-layout{display:block;margin-top:16px}
+.deck-detail-layout .deck-workspace{padding:22px}
+.deck-detail-layout .deck-card-grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:18px}
+.deck-detail-layout .deck-card{padding:12px;gap:10px}
+.deck-detail-layout .deck-card-preview{width:100%;display:flex;justify-content:center}
+.deck-detail-layout .deck-card-preview img{width:100%;max-width:220px;height:auto;aspect-ratio:5/7;object-fit:contain;border-radius:10px;transform:none;filter:none}
+.deck-detail-layout .deck-card-info b{font-size:13px}
+.deck-detail-layout .deck-card-info small{font-size:11px}
+.deck-detail-layout .deck-card-row{grid-template-columns:88px minmax(0,1fr) auto;padding:10px 12px}
+.deck-detail-layout .deck-card-row .deck-card-preview img{width:78px;max-width:78px;height:auto;aspect-ratio:5/7;object-fit:contain}
+.deck-detail-layout .deck-card-viewer{grid-template-columns:minmax(240px,360px) minmax(220px,1fr);width:min(860px,100%)}
+.deck-detail-layout .deck-viewer-art{width:100%;max-height:76vh;object-fit:contain}
+.deck-detail-layout .deck-add-row img{width:52px;height:73px;object-fit:contain}
+.deck-detail-layout .deck-add-row b{font-size:12px}
+.deck-detail-layout .deck-add-row small{font-size:10px}
+.deck-detail-layout .deck-add-results{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));max-height:420px}
+.deck-detail-layout .deck-add-row{padding:9px 10px}
+@media(max-width:700px){.deck-create-inline{grid-template-columns:1fr}.deck-library-grid{grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px}.deck-library-art{min-height:225px;padding:12px}.deck-library-art img{height:205px}.deck-detail-layout .deck-workspace{padding:12px}.deck-detail-layout .deck-card-grid{grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:10px}.deck-detail-layout .deck-card-viewer{grid-template-columns:1fr}.deck-detail-layout .deck-viewer-art{width:min(300px,90%);margin:auto}}
