@@ -49,6 +49,28 @@ export default function Home() {
     setReady(true);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/market/signals?limit=12&days=90", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Market signals are unavailable.");
+        return result;
+      })
+      .then((result) => {
+        if (cancelled) return;
+        const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
+        setSignals(rows.filter((item) => item.status === "forecast"));
+        setSignalsStatus(rows.length
+          ? rows.filter((item) => item.status === "forecast").length + " forecast-ready · " + (result.insufficient_data || 0) + " need more history"
+          : "Import a collection to begin tracking printings.");
+      })
+      .catch((error) => {
+        if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable.");
+      });
+    return () => { cancelled = true; };
+  }, []);
+
   const stats = useMemo(() => {
     const copies = cards.reduce((sum, card) => sum + card.quantity, 0);
     const priced = cards.filter((card) => marketPrice(card) != null);
