@@ -23,9 +23,15 @@ async function fetchDeck(id:string):Promise<any>{
  throw new Error("Moxfield did not return this deck (HTTP "+status+"). Check that the link is a public deck URL.");
 }
 type BoardEntry={quantity?:number;card?:{name?:string};name?:string};
-function addBoard(counts:Map<string,number>,board:Record<string,BoardEntry>|undefined){
+function addBoard(counts:Map<string,number>,board:any){
  if(!board||typeof board!=="object")return;
- for(const [key,row] of Object.entries(board)){const name=(row?.card?.name||row?.name||key||"").trim();const quantity=Number(row?.quantity??1);if(name&&Number.isFinite(quantity)&&quantity>0)counts.set(name,(counts.get(name)||0)+quantity);}
+ const entries=board.cards&&typeof board.cards==="object"?board.cards:board;
+ for(const [key,row] of Object.entries(entries) as [string,BoardEntry][]){
+  if(key==="count"||!row||typeof row!=="object")continue;
+  const name=(row.card?.name||row.name||key||"").trim();
+  const quantity=Number(row.quantity??1);
+  if(name&&Number.isFinite(quantity)&&quantity>0)counts.set(name,(counts.get(name)||0)+quantity);
+ }
 }
 export async function POST(req:NextRequest){
  try{
