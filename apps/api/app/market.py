@@ -94,6 +94,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     updated = 0
     missing = 0
     fallback_candidates: list[tuple[TrackedPrinting, dict[str, Any], PriceObservation]] = []
+    fallback_handled: set[str] = set()
     today = datetime.now(timezone.utc).date()
     try:
         headers = {
@@ -187,10 +188,10 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
                                 updated += 1
                             else:
                                 missing += 1
-                    resolved = {item[0].scryfall_id for rows in by_group.values() for item in rows}
-                    missing += sum(1 for row, _, _ in fallback_candidates if row.scryfall_id not in resolved)
+                            fallback_handled.add(tracked_row.scryfall_id)
+                    missing += sum(1 for row, _, _ in fallback_candidates if row.scryfall_id not in fallback_handled)
                 except Exception:
-                    missing += len(fallback_candidates)
+                    missing += sum(1 for row, _, _ in fallback_candidates if row.scryfall_id not in fallback_handled)
                 db.commit()
 
         run.status = "completed"
@@ -230,8 +231,8 @@ def get_price_history(
     ).all())
     return {
         "printing": {"id": key, "name": printing.name, "set_code": printing.set_code, "collector_number": printing.collector_number},
-        "provider": "Scryfall",
-        "price_source": "TCGplayer-reported market prices",
+        "provider": points[-1].provider if points else "Scryfall",
+        "price_source": points[-1].price_source if points else "TCGplayer-reported market prices",
         "currency": "USD",
         "points": [{
             "date": point.observed_on.isoformat(),
@@ -239,6 +240,8 @@ def get_price_history(
             "market": float(point.market_usd) if point.market_usd is not None else None,
             "foil": float(point.foil_usd) if point.foil_usd is not None else None,
             "etched": float(point.etched_usd) if point.etched_usd is not None else None,
+            "provider": point.provider,
+            "price_source": point.price_source,
         } for point in points],
     }
 
