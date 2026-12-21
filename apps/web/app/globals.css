@@ -92,3 +92,9 @@
 
 .deck-head-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .deck-head-actions button:disabled{opacity:.5;cursor:wait}
+
+.deck-import-panel{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,1.2fr);gap:18px;align-items:center;padding:18px;margin:14px 0;background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.deck-import-panel h2{font-size:15px;margin:0 0 5px}
+.deck-import-panel .deck-create-form{display:flex;gap:9px}
+@media(max-width:760px){.deck-import-panel{grid-template-columns:1fr}}
+@media(max-width:480px){.deck-import-panel .deck-create-form{flex-direction:column}}
