@@ -45,3 +45,36 @@ Hosting is a proposed direction, not a completed deployment. Provider pricing an
 5. Add catalyst research with source provenance.
 6. Add forecast records and outcome evaluation.
 7. Add authentication, user data isolation, and production operations before public user onboarding.
+
+
+## Persistent daily market-price tracking
+
+The first persistent price-history implementation is in place:
+
+- `tracked_printings` stores the exact Scryfall printing IDs added from a user's collection.
+- `price_observations` stores one daily observation per printing, including nonfoil USD market, foil USD, etched USD, provider, and capture timestamp.
+- `market_ingestion_runs` records each scheduled collection attempt and its outcome.
+- FastAPI exposes authenticated tracking and ingestion endpoints plus a read-only price-history endpoint.
+- The Next.js server routes proxy tracking/history requests so the shared API token is never sent to the browser.
+- GitHub Actions runs the daily ingestion workflow at 07:17 UTC and can also be triggered manually.
+
+**Price provenance:** Scryfall supplies the price fields. The nonfoil `prices.usd` field is labeled TCGplayer-reported market price in Vectra. This is not a direct TCGplayer API integration. Scryfall price fields are daily market estimates, not real-time executable quotes.
+
+### Deployment configuration still required
+
+Deploy `apps/api` as a Railway service with PostgreSQL attached. Configure these Railway variables:
+
+- `DATABASE_URL` — Railway PostgreSQL connection string.
+- `VECTRA_API_TOKEN` — long random shared secret.
+
+Configure these Vercel project environment variables:
+
+- `VECTRA_API_URL` — public base URL of the Railway API, without a trailing slash.
+- `VECTRA_API_TOKEN` — the same shared secret.
+
+Configure these GitHub Actions repository secrets:
+
+- `VECTRA_API_URL` — same Railway API base URL.
+- `VECTRA_API_TOKEN` — same shared secret.
+
+The GitHub workflow will then collect daily prices for printings registered by the collection page. Until these services and variables are configured, the browser-local price history remains available as a fallback and the persistent collector will not run.
