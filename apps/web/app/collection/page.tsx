@@ -195,7 +195,9 @@ export default function CollectionPage() {
     if (!response.ok) throw new Error(result.error || "Could not load Scryfall details.");
     const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
     const byName = new Map<string, Printing>(rows.filter((p) => p && typeof p.name === "string").map((p) => [p.name,p]));
-    return names.map((name) => byName.get(name));
+    const cards = names.map((name) => byName.get(name));
+    const priced = cards.filter((card) => card?.prices?.usd != null || card?.prices?.usd_foil != null || card?.prices?.usd_etched != null).length;
+    return { cards, priced };
   }
 
   async function importCollection(event: React.FormEvent<HTMLFormElement>) {
@@ -208,9 +210,9 @@ export default function CollectionPage() {
       setCards(imported.map((card) => ({...card})));
       try {
         const metadata = await enrich(imported.map((card) => card.name));
-        setCards(imported.map((card,index) => ({...card,printing:metadata[index],metadataLoaded:true})));
+        setCards(imported.map((card,index) => ({...card,printing:metadata.cards[index],metadataLoaded:true})));
         setShowImport(false);
-        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names" + (result.sourceName ? " from “" + result.sourceName + "”" : "") + ". Market prices are shown where Scryfall has a TCGplayer quote.");
+        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names" + (result.sourceName ? " from “" + result.sourceName + "”" : "") + ". TCGplayer quotes found for " + metadata.priced + " of " + imported.length + " cards.");
       } catch {
         setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names. Some card details could not be loaded yet.");
       }
