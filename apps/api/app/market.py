@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now\nfrom app.signals import evaluate_price_series
+from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now
+from app.signals import evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
