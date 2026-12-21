@@ -163,7 +163,7 @@ def get_price_history(
     printing = db.get(TrackedPrinting, key)
     if printing is None:
         raise HTTPException(status_code=404, detail="Printing is not being tracked.")
-    cutoff = date.today() - timedelta(days=days - 1)
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     points = list(db.scalars(
         select(PriceObservation)
         .where(PriceObservation.scryfall_id == key, PriceObservation.observed_on >= cutoff)
