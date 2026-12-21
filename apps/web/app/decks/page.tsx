@@ -50,21 +50,21 @@ export default function DecksPage() {
 
   useEffect(() => {
     if (!ready) return;
-    const pending = decks.filter((deck) => deck.cards?.length && !priceLookupAttempted.includes(deck.id) && deck.cards.some((card) => !card.printing));
+    const pending = decks.filter((deck) => deck.cards?.length && !priceLookupAttempted.includes(deck.id) && deck.cards.some((card) => !card.printing || (!card.printing.prices?.usd && !card.printing.prices?.usd_foil)));
     if (!pending.length) return;
     let cancelled = false;
     setPriceLookupAttempted((current) => [...current, ...pending.map((deck) => deck.id)]);
     (async () => {
       for (const deck of pending) {
         try {
-          const missing = (deck.cards || []).filter((card) => !card.printing).map((card) => card.name);
+          const missing = (deck.cards || []).filter((card) => !card.printing || (!card.printing.prices?.usd && !card.printing.prices?.usd_foil)).map((card) => card.name);
           const response = await fetch("/api/scryfall/collection", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({names:missing})});
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || "Scryfall lookup failed.");
           const rows = Array.isArray(result.cards) ? result.cards : [];
           const byName = new Map(rows.filter((p: any) => p && typeof p.name === "string").map((p: any) => [p.name.trim().toLowerCase(), p]));
           if (!cancelled) {
-            setDecks((current) => current.map((item) => item.id === deck.id ? {...item,cards:item.cards?.map((card) => ({...card,printing:card.printing || byName.get(card.name.trim().toLowerCase())}))} : item));
+            setDecks((current) => current.map((item) => item.id === deck.id ? {...item,cards:item.cards?.map((card) => ({...card,printing:(byName.get(card.name.trim().toLowerCase()) as Printing | undefined)?.prices?.usd || (byName.get(card.name.trim().toLowerCase()) as Printing | undefined)?.prices?.usd_foil ? byName.get(card.name.trim().toLowerCase()) as Printing : card.printing || byName.get(card.name.trim().toLowerCase()) as Printing | undefined}))} : item));
             setMessage("Loaded card details for " + deck.name + ". Cards without a listed Scryfall price will remain marked unavailable.");
           }
         } catch (error) {
