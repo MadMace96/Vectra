@@ -326,3 +326,6 @@
 .research-card-matches{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .research-card-matches>span{width:100%;font-size:9px;color:#ffad70}
 .research-card-matches i{padding:4px 7px;border:1px solid #58412f;border-radius:6px;color:#ffbd8a;font-size:9px;font-style:normal}
+
+.signal-catalyst{color:#ffad70!important;line-height:1.45}
+.signal-catalyst a{color:#ffcfaa;text-decoration:underline;text-decoration-color:#765238;text-underline-offset:2px}
