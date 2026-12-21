@@ -12,6 +12,7 @@ type Printing = {
 type OwnedCard = { name: string; quantity: number; printing?: Printing };
 type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };
 type MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[] };
+type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -30,6 +31,8 @@ export default function Home() {
   const [selected, setSelected] = useState<OwnedCard | null>(null);
   const [signals, setSignals] = useState<MarketSignal[]>([]);
   const [signalsStatus, setSignalsStatus] = useState("Loading tracked market signals…");
+  const [research, setResearch] = useState<ResearchArticle[]>([]);
+  const [researchStatus, setResearchStatus] = useState("Loading MTG research…");
 
   useEffect(() => {
     try {
@@ -67,6 +70,21 @@ export default function Home() {
       })
       .catch((error) => {
         if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable.");
+      });
+    fetch("/api/market/research?limit=8", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || result.error || "Market research is unavailable.");
+        return result;
+      })
+      .then((result) => {
+        if (cancelled) return;
+        const articles = Array.isArray(result.articles) ? result.articles as ResearchArticle[] : [];
+        setResearch(articles);
+        setResearchStatus(articles.length ? articles.length + " recent articles · exact-name collection matching" : (result.feed_errors || []).join(" · ") || "No recent research articles were returned.");
+      })
+      .catch((error) => {
+        if (!cancelled) setResearchStatus(error instanceof Error ? error.message : "Research feed unavailable.");
       });
     return () => { cancelled = true; };
   }, []);
@@ -135,6 +153,16 @@ export default function Home() {
             </div>) : <p className="helper-text">{signalsStatus}</p>}
           </div>
           <small className="helper-text">{signalsStatus}</small>
+          <div className="research-feed">
+            <div className="research-feed-heading"><div><div className="eyebrow">External coverage</div><h3>Research & catalysts</h3></div><small>{researchStatus}</small></div>
+            {research.length ? research.slice(0, 6).map((article) => <article className="research-item" key={article.url}>
+              <div className="research-item-meta"><span>{article.source}</span><span>{article.category.replaceAll("_", " ")}</span></div>
+              <a href={article.url} target="_blank" rel="noreferrer"><b>{article.title}</b> ↗</a>
+              <p>{article.summary}</p>
+              {article.matched_cards.length ? <div className="research-card-matches"><span>Potential catalyst matches</span>{article.matched_cards.map((name) => <i key={name}>{name}</i>)}</div> : <small className="helper-text">No exact card-name match in your tracked collection.</small>}
+            </article>) : <p className="helper-text">{researchStatus}</p>}
+            <p className="helper-text">Article mentions are research leads, not proof that an event caused a price move.</p>
+          </div>
         </article>
         <article className="panel dashboard-decks-panel">
           <div className="dashboard-section-head compact"><div><div className="eyebrow">Build & organize</div><h2>Your decks</h2></div><a className="text-link" href="/decks">All decks →</a></div>
