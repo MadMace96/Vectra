@@ -9,7 +9,7 @@ type Printing = {
   finishes?: string[]; released_at?: string; image_uris?: { normal?: string; small?: string; large?: string };
   card_faces?: { image_uris?: { normal?: string; small?: string } }[];
 };
-type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };
+type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };\ntype Deck = { id: string; name: string; cardNames: string[] };\nconst DECKS_KEY = "vectra-decks";
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
 const STORAGE_KEY = "vectra-collection";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
@@ -17,7 +17,7 @@ const priceOf = (card: Card) => Number(card.printing?.prices?.usd ?? card.printi
 const imageOf = (printing?: Printing, name = "") => printing?.image_uris?.normal || printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name) + "&format=image&version=normal";
 
 export default function CollectionPage() {
-  const [cards, setCards] = useState<Card[]>([]);
+  const [cards, setCards] = useState<Card[]>([]);\n  const [decks, setDecks] = useState<Deck[]>([]);\n  const [activeDeck, setActiveDeck] = useState("all");
   const [url, setUrl] = useState("");
   const [showImport, setShowImport] = useState(false);
   const [query, setQuery] = useState("");
@@ -102,7 +102,7 @@ export default function CollectionPage() {
       if (sortBy === "set-asc" || sortBy === "set-desc") return (sortBy === "set-asc" ? 1 : -1) * (a.printing?.set_name || "").localeCompare(b.printing?.set_name || "");
       return sortBy === "name-desc" ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name);
     });
-  }, [cards, query, sortBy, colorFilter, typeFilter, setFilter, rarityFilter]);
+  }, [deckCards, query, sortBy, colorFilter, typeFilter, setFilter, rarityFilter]);
 
   const totalCards = cards.reduce((sum, card) => sum + card.quantity, 0);
   const collectionValue = cards.reduce((sum, card) => sum + priceOf(card) * card.quantity, 0);
@@ -136,7 +136,7 @@ export default function CollectionPage() {
     finally { setLoading(false); }
   }
 
-  function choosePrinting(printing: Printing) {
+  function createDeck() {\n    const name = window.prompt("Name this deck or list:");\n    if (!name || !name.trim()) return;\n    const deck = {id:"deck-"+Date.now().toString(36),name:name.trim(),cardNames:[] as string[]};\n    setDecks((current) => [...current,deck]); setActiveDeck(deck.id);\n  }\n  function addSelectedToDeck(deckId: string) {\n    if (!selected || !deckId) return;\n    setDecks((current) => current.map((d) => d.id === deckId ? {...d,cardNames:[...new Set([...d.cardNames,selected.name])]} : d));\n  }\n  function removeFromDeck(cardName: string) {\n    setDecks((current) => current.map((d) => d.id === activeDeck ? {...d,cardNames:d.cardNames.filter((n) => n !== cardName)} : d));\n  }\n  function choosePrinting(printing: Printing) {
     setCards((current) => current.map((card) => card.name === printing.name ? {...card,printing} : card));
     setSelected((current) => current ? {...current,printing} : current);
   }
@@ -171,7 +171,7 @@ export default function CollectionPage() {
         </div>
       )}
 
-      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · Estimated collection value: ${collectionValue.toFixed(2)}</p></div>{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
+      {cards.length > 0 && <section className="deck-manager"><div className="deck-heading"><div><h2>Decks & lists</h2><p className="small">Organize cards into decks, trade piles, or custom lists.</p></div><button className="primary-button" type="button" onClick={createDeck}>+ New deck / list</button></div><div className="deck-tabs"><button type="button" className={activeDeck === "all" ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck("all")}>Entire collection <span>{cards.length}</span></button>{decks.map((deck) => <button type="button" key={deck.id} className={activeDeck === deck.id ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck(deck.id)}>{deck.name} <span>{deck.cardNames.length}</span></button>)}</div>{activeDeck !== "all" && <div className="deck-actions"><span>{decks.find((d) => d.id === activeDeck)?.name || "Deck"}</span><button type="button" className="text-button" onClick={() => {if(window.confirm("Delete this deck/list? Cards remain in your collection.")){setDecks((current)=>current.filter((d)=>d.id!==activeDeck));setActiveDeck("all");}}}>Delete list</button></div>}</section>}\n      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · Estimated collection value: ${collectionValue.toFixed(2)}</p></div>{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
       {cards.length>0 ? <>
         <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
           <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
@@ -183,18 +183,18 @@ export default function CollectionPage() {
           <label className="control-field"><span>Set</span><select value={setFilter} onChange={(event)=>setSetFilter(event.target.value)}><option value="all">All sets</option>{sets.map((set)=><option key={set} value={set}>{set}</option>)}</select></label>
           <label className="control-field"><span>Rarity</span><select value={rarityFilter} onChange={(event)=>setRarityFilter(event.target.value)}><option value="all">All rarities</option><option value="common">Common</option><option value="uncommon">Uncommon</option><option value="rare">Rare</option><option value="mythic">Mythic</option></select></label>
         </section>
-        <div className="results-line"><span>Showing {filtered.length.toLocaleString()} of {cards.length.toLocaleString()} card names</span><span>{filtered.reduce((n,c)=>n+c.quantity,0).toLocaleString()} copies · Filtered value: ${displayedValue.toFixed(2)}</span></div>
+        <div className="results-line"><span>Showing {filtered.length.toLocaleString()} of {deckCards.length.toLocaleString()} cards</span><span>{filtered.reduce((n,c)=>n+c.quantity,0).toLocaleString()} copies · Filtered value: ${displayedValue.toFixed(2)}</span></div>
         <section className="collection-grid" aria-label="Collection cards">
           {filtered.map((card)=><button className="inventory-card" type="button" key={card.name} onClick={()=>setSelected(card)}>
             <img className="card-art" src={imageOf(card.printing,card.name)} alt={card.name} loading="lazy" />
             <b>×{card.quantity}</b><span>{card.name}</span><small className="inventory-meta">{card.printing?.set_name || "Loading set…"} · {card.printing?.rarity || "—"}</small><strong className="inventory-price">{card.printing?.prices?.usd ? "$"+card.printing.prices.usd : "Price unavailable"}</strong>
           </button>)}
-          {filtered.length===0 && <p className="small">No cards match these filters.</p>}
+          {filtered.length===0 && <p className="small">{activeDeck === "all" ? "No cards match these filters." : "This list is empty. Open a card from the entire collection and add it to this list."}</p>}
         </section>
       </> : <section className="panel empty-collection"><div className="empty-icon">V</div><h2>Your collection will live here</h2><p className="sub">Import a public Moxfield collection to see card images, printings, prices, and advanced filters.</p></section>}
       {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="printing-modal" onClick={(event)=>event.stopPropagation()}>
         <button className="modal-close" type="button" onClick={()=>setSelected(null)}>×</button>
-        <div className="printing-feature"><img className="printing-art" src={imageOf(selected.printing,selected.name)} alt={selected.name}/><div><div className="eyebrow">Your selected printing</div><h2>{selected.name}</h2><p className="sub">Owned: {selected.quantity} · {selected.printing?.set_name || "Set unavailable"} · #{selected.printing?.collector_number || "—"}</p><div className="price-list"><span>Normal: <b>{selected.printing?.prices?.usd ? "$"+selected.printing.prices.usd : "—"}</b></span><span>Foil: <b>{selected.printing?.prices?.usd_foil ? "$"+selected.printing.prices.usd_foil : "—"}</b></span><span>Etched: <b>{selected.printing?.prices?.usd_etched ? "$"+selected.printing.prices.usd_etched : "—"}</b></span></div><p className="helper-text">Select the version that matches the physical card you own. Prices are reference market data and may be missing for some printings.</p></div></div>
+        <div className="printing-feature"><img className="printing-art" src={imageOf(selected.printing,selected.name)} alt={selected.name}/><div><div className="eyebrow">Your selected printing</div><h2>{selected.name}</h2><p className="sub">Owned: {selected.quantity} · {selected.printing?.set_name || "Set unavailable"} · #{selected.printing?.collector_number || "—"}</p><div className="price-list"><span>Normal: <b>{selected.printing?.prices?.usd ? "$"+selected.printing.prices.usd : "—"}</b></span><span>Foil: <b>{selected.printing?.prices?.usd_foil ? "$"+selected.printing.prices.usd_foil : "—"}</b></span><span>Etched: <b>{selected.printing?.prices?.usd_etched ? "$"+selected.printing.prices.usd_etched : "—"}</b></span></div><p className="helper-text">Select the version that matches the physical card you own. Prices are reference market data and may be missing for some printings.</p><label className="control-field deck-assign"><span>Add this card to a deck/list</span><select defaultValue="" onChange={(event)=>{addSelectedToDeck(event.target.value);event.target.value="";}}><option value="" disabled>Choose a deck…</option>{decks.map((deck)=><option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></label>{activeDeck !== "all" && <button type="button" className="text-button" onClick={()=>{removeFromDeck(selected.name);setSelected(null);}}>Remove from this list</button>}</div></div>
         <div className="printing-list-head"><h3>Available printings</h3><span>{printingLoading?"Loading versions…":`${printings.length} versions`}</span></div>
         <div className="printing-list">{printings.map((printing)=><button type="button" className={selected.printing?.id===printing.id?"printing-option active":"printing-option"} key={printing.id} onClick={()=>choosePrinting(printing)}>
           <img src={imageOf(printing,printing.name)} alt="" loading="lazy"/><span><b>{printing.set_name}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number} · {printing.rarity}{printing.finishes?.includes("foil")?" · Foil available":""}</small></span><strong>{printing.prices?.usd ? "$"+printing.prices.usd : "—"}</strong>
