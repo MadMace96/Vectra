@@ -264,7 +264,7 @@ export default function CollectionPage() {
   return (
     <main className="shell">
       <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA</span></a>
+        <a className="brand" href="/"><img className="brand-mark" src="/merx-mark.svg" alt="" /><span>MERX</span></a>
         <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">My decks</a></nav>
         <span className="status">Collection</span>
       </header>
