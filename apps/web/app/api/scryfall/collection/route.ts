@@ -41,7 +41,7 @@ async function fetchTcgCsv<T>(url: string): Promise<T | null> {
 
 async function supplementTcgCsvPrices(cards: any[]) {
   const candidates = cards.filter((card) =>
-    Number.isInteger(Number(card?.tcgplayer_id)) && card?.set &&
+    card?.tcgplayer_id != null && Number.isInteger(Number(card.tcgplayer_id)) && card?.set &&
     (!card.prices || card.prices.usd == null || card.prices.usd_foil == null || card.prices.usd_etched == null),
   );
   if (!candidates.length) return { checked: 0, matched: 0, filled: 0 };
