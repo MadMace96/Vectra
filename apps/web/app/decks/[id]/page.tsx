@@ -134,10 +134,12 @@ export default function DecksPage() {
       const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
       const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
       const byCardName = new Map(rows.filter((printing: any) => printing?.name).map((printing: any) => [printing.name, printing]));
-      const updateCard = (card: Card): Card => ({
-        ...card,
-        printing: (card.printing?.id ? byId.get(card.printing.id) : undefined) || byCardName.get(card.name) || card.printing,
-      });
+      const hasMarketPrice = (printing?: Printing) => printing?.prices?.usd != null || printing?.prices?.usd_foil != null;
+      const updateCard = (card: Card): Card => {
+        const exactPrinting = card.printing?.id ? byId.get(card.printing.id) : undefined;
+        const namedFallback = byCardName.get(card.name);
+        return { ...card, printing: hasMarketPrice(exactPrinting) ? exactPrinting : namedFallback || exactPrinting || card.printing };
+      };
       setCards((current) => current.map(updateCard));
       setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, cards: deck.cards?.map(updateCard) } : deck));
       setPriceRefreshAt(new Date().toLocaleString());
