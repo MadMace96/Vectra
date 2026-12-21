@@ -129,12 +129,17 @@ export default function CollectionPage() {
     const signature = printings.map((item) => item.id).sort().join(",");
     if (!signature || signature === lastTrackedSignature.current) return;
     lastTrackedSignature.current = signature;
-    fetch("/api/market/track", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ printings }),
-    }).then(async (response) => {
-      if (!response.ok) { lastTrackedSignature.current = ""; return; }
-    }).catch(() => { lastTrackedSignature.current = ""; });
+    (async () => {
+      try {
+        for (let offset = 0; offset < printings.length; offset += 500) {
+          const response = await fetch("/api/market/track", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ printings: printings.slice(offset, offset + 500) }),
+          });
+          if (!response.ok) throw new Error("Persistent tracking unavailable.");
+        }
+      } catch { lastTrackedSignature.current = ""; }
+    })();
   }, [cards, ready]);
   useEffect(() => {
     if (!selected) { setPrintings([]); return; }
