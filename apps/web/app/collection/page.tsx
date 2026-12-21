@@ -16,7 +16,7 @@ type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "pri
 const STORAGE_KEY = "vectra-collection";
 const PRICE_HISTORY_KEY = "vectra-price-history";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
-const marketPriceOf = (card: Card) => card.printing?.prices?.usd ?? card.printing?.prices?.usd_foil ?? null;
+const marketPriceOf = (card: Card) => card.printing?.prices?.usd ?? card.printing?.prices?.usd_foil ?? card.printing?.prices?.usd_etched ?? null;
 const priceOf = (card: Card) => Number(marketPriceOf(card) ?? 0);
 const imageOf = (printing?: Printing, name = "") => printing?.image_uris?.normal || printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name) + "&format=image&version=normal";
 
