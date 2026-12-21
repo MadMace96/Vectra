@@ -22,7 +22,7 @@ export default function DecksPage() {
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
   const [activeId, setActiveId] = useState("");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState("");\n  const [pricesLoading, setPricesLoading] = useState(false);\n  const [priceRefreshAt, setPriceRefreshAt] = useState("");
 
   useEffect(() => {
     try {
@@ -53,7 +53,7 @@ export default function DecksPage() {
     const term = search.trim().toLowerCase();
     return cards.filter((card) => !activeDeck?.cardNames.includes(card.name) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
   }, [cards, activeDeck, search]);
-  const deckValue = deckCards.reduce((sum, card) => sum + Number(card.printing?.prices?.usd || card.printing?.prices?.usd_foil || 0) * card.quantity, 0);
+  const deckValue = deckCards.reduce((sum, card) => sum + Number(card.printing?.prices?.usd || card.printing?.prices?.usd_foil || 0) * card.quantity, 0);\n  const unpricedCards = deckCards.filter((card) => !card.printing?.prices?.usd && !card.printing?.prices?.usd_foil).length;
 
   function createDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,7 +88,7 @@ export default function DecksPage() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection">My collection</a><a href="/decks" aria-current="page">Decks</a><a href="/#research">Research</a></nav>
+        <nav className="nav"><a href="/">Dashboard</a><a href="/collection">My collection</a><a href="/decks" aria-current="page">My decks</a><a href="/#research">Research</a></nav>
         <span className="status">Deck builder</span>
       </header>
       <section className="hero"><div className="eyebrow">Build / organize / plan</div><h1>Your decks</h1><p className="sub">Create deck lists, organize cards from your collection, and keep each build separate without removing cards from your inventory.</p></section>
@@ -110,7 +110,7 @@ export default function DecksPage() {
 
         <section className="deck-workspace">
           {!activeDeck ? <div className="deck-empty"><div className="empty-icon">V</div><h2>Create your first deck</h2><p className="sub">Use the form above to make a deck. Once created, you can add cards from your imported collection.</p><a className="scryfall-link" href="/collection">Go to my collection →</a></div> : <>
-            <div className="deck-workspace-head"><div><div className="eyebrow">Selected deck</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · Estimated value ${deckValue.toFixed(2)}</p></div><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div>
+            <div className="deck-workspace-head"><div><div className="eyebrow">Selected deck</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · Estimated owned value ${deckValue.toFixed(2)} · {unpricedCards} without price data</p><p className="small">{pricesLoading ? "Refreshing Scryfall prices…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Prices are Scryfall USD reference prices."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
             <div className="deck-add-panel"><label className="control-field"><span>Add cards from your collection</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
               {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
             </div>
