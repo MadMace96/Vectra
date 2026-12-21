@@ -41,7 +41,7 @@ export async function POST(req:NextRequest){
   if(source.kind==="deck"){
    const deck=await fetchDeck(source.id);sourceName=typeof deck.name==="string"?deck.name:undefined;
    addBoard(counts,deck.mainboard);addBoard(counts,deck.commanders);
-   if(counts.size===0&&deck.boards&&typeof deck.boards==="object"){addBoard(counts,deck.boards.mainboard?.cards);addBoard(counts,deck.boards.commanders?.cards);}
+   if(counts.size===0&&deck.boards&&typeof deck.boards==="object"){addBoard(counts,deck.boards.mainboard?.cards || deck.boards.mainboard);addBoard(counts,deck.boards.commanders?.cards || deck.boards.commanders);}
   }else{
    let page=1;let pages=1;do{const data=await fetchCollectionPage(source.id,page);if(!Array.isArray(data.data))throw new Error("Moxfield returned an unexpected collection format; its endpoint may have changed.");
     pages=Math.min(data.totalPages||1,100);for(const row of data.data){const name=(row.card?.name||row.name||"").trim();const quantity=Number(row.quantity??0);if(name&&Number.isFinite(quantity)&&quantity>0)counts.set(name,(counts.get(name)||0)+quantity);}
