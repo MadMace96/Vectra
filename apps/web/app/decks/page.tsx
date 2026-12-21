@@ -122,7 +122,8 @@ export default function DecksPage() {
       </header>
       <section className="hero"><div className="eyebrow">Build / organize / plan</div><h1>Your decks</h1><p className="sub">Create deck lists, organize cards from your collection, and keep each build separate without removing cards from your inventory.</p></section>
 
-      <section className="deck-import-panel"><div><h2>Import a Moxfield deck</h2><p className="small">Paste a public Moxfield deck share link to add its card list to Vectra.</p></div><form className="deck-create-form" onSubmit={importMoxfieldDeck}><input aria-label="Moxfield deck URL" type="url" placeholder="https://www.moxfield.com/decks/…" value={moxfieldUrl} onChange={(event) => setMoxfieldUrl(event.target.value)} required/><button className="primary-button" type="submit" disabled={importingDeck}>{importingDeck ? "Importing…" : "Import decklist"}</button></form></section>\n      <section className="deck-create-panel">
+      <section className="deck-import-panel"><div><h2>Import a Moxfield deck</h2><p className="small">Paste a public Moxfield deck share link to add its card list to Vectra.</p></div><form className="deck-create-form" onSubmit={importMoxfieldDeck}><input aria-label="Moxfield deck URL" type="url" placeholder="https://www.moxfield.com/decks/…" value={moxfieldUrl} onChange={(event) => setMoxfieldUrl(event.target.value)} required/><button className="primary-button" type="submit" disabled={importingDeck}>{importingDeck ? "Importing…" : "Import decklist"}</button></form></section>
+      <section className="deck-create-panel">
         <div><h2>Create a deck or list</h2><p className="small">Start a Commander build, a trade list, or any custom card group.</p></div>
         <form className="deck-create-form" onSubmit={createDeck}>
           <input aria-label="Deck name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Atraxa Superfriends" maxLength={60} required />
