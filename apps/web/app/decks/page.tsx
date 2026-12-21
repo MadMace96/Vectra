@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Printing = {
+  id?: string;
   set_name?: string;
   mana_cost?: string;
   cmc?: number;
@@ -111,6 +112,35 @@ export default function DecksPage() {
   const deckColors = COLOR_ORDER.filter((color)=>deckCards.some((card)=>card.printing?.color_identity?.includes(color)));
   const selectedFormat = activeDeck?.format || "Commander";
 
+  async function refreshActiveDeckPrices() {
+    if (!activeDeck || pricesLoading) return;
+    setPricesLoading(true);
+    setMessage("Refreshing TCGplayer-reported market prices…");
+    try {
+      const ids = deckCards.map((card) => card.printing?.id).filter((id): id is string => !!id);
+      const names = deckCards.filter((card) => !card.printing?.id).map((card) => card.name);
+      const response = await fetch("/api/scryfall/collection", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, names }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Market price refresh failed.");
+      const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
+      const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
+      const byName = new Map(rows.filter((printing) => printing?.set_name).map((printing) => [printing.set_name, printing]));
+      const byCardName = new Map(rows.filter((printing: any) => printing?.name).map((printing: any) => [printing.name, printing]));
+      const updateCard = (card: Card): Card => ({
+        ...card,
+        printing: (card.printing?.id ? byId.get(card.printing.id) : undefined) || byCardName.get(card.name) || card.printing,
+      });
+      setCards((current) => current.map(updateCard));
+      setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, cards: deck.cards?.map(updateCard) } : deck));
+      setPriceRefreshAt(new Date().toLocaleString());
+      setMessage("Updated market data for " + rows.length + " cards. Historical daily sampling is recorded on the collection page.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Market price refresh failed.");
+    } finally { setPricesLoading(false); }
+  }
   async function importMoxfieldDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setImportingDeck(true); setMessage("Importing public Moxfield deck…");
@@ -190,7 +220,7 @@ export default function DecksPage() {
 
         <section className="deck-workspace">
           {!activeDeck ? <div className="deck-empty"><div className="empty-icon">V</div><h2>Create your first deck</h2><p className="sub">Use the form above to make a deck. Once created, you can add cards from your imported collection.</p><a className="scryfall-link" href="/collection">Go to my collection →</a></div> : <>
-            <div className="deck-workspace-head"><div><div className="eyebrow">Deck overview / builder</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · {deckSize} total cards · TCGplayer Market Price total ${deckValue.toFixed(2)} · {unpricedCards} without market price · {missingCardData} without card metadata</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing TCGplayer market data…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Price source: TCGplayer market data via Scryfall. Some printings have no listed market price."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted([]);setDecks((current) => current.map((deck) => ({...deck,cards:deck.cards?.map((card) => ({...card,printing:undefined}))})));setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh market prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
+            <div className="deck-workspace-head"><div><div className="eyebrow">Deck overview / builder</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · {deckSize} total cards · TCGplayer Market Price total ${deckValue.toFixed(2)} · {unpricedCards} without market price · {missingCardData} without card metadata</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing TCGplayer market data…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Price source: TCGplayer market data via Scryfall. Some printings have no listed market price."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={refreshActiveDeckPrices}>Refresh market prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
             <section className="deck-insights">
               <div className="deck-settings">
                 <label className="control-field"><span>Format</span><select value={selectedFormat} onChange={(event)=>setDecks((current)=>current.map((deck)=>deck.id===activeId?{...deck,format:event.target.value}:deck))}>{FORMATS.map((format)=><option key={format} value={format}>{format}</option>)}</select></label>
