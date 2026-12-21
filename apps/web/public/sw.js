@@ -1,5 +1,5 @@
-const CACHE_NAME = "vectra-shell-v1";
-const APP_SHELL = ["/", "/collection", "/decks", "/manifest.webmanifest", "/vectra-icon.svg", "/vectra-mark.svg"];
+const CACHE_NAME = "merx-shell-v1";
+const APP_SHELL = ["/", "/collection", "/decks", "/manifest.webmanifest", "/merx-icon.svg", "/merx-mark.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
