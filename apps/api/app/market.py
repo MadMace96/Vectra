@@ -375,7 +375,7 @@ def get_market_signals(
             .where(PriceObservation.scryfall_id == printing.scryfall_id, PriceObservation.observed_on >= cutoff)
             .order_by(PriceObservation.observed_on.asc())
         ).all())
-        points = [{"date": row.observed_on, "price": float(row.market_usd) if row.market_usd is not None else None} for row in observations]
+        points = [{"date": row.observed_on, "price": float(row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd) if row.market_usd is not None or row.foil_usd is not None or row.etched_usd is not None else None} for row in observations]
         signal = evaluate_price_series(printing.name, points, datetime.now(timezone.utc).date())
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
