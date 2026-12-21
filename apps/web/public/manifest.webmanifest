@@ -5,5 +5,13 @@
   "start_url": "/",
   "display": "standalone",
   "background_color": "#090d18",
-  "theme_color": "#0b1020"
+  "theme_color": "#090d18",
+  "icons": [
+    {
+      "src": "/vectra-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
