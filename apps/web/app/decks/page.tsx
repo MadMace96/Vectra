@@ -4,15 +4,21 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Printing = {
   set_name?: string;
+  mana_cost?: string;
+  cmc?: number;
+  type_line?: string;
+  color_identity?: string[];
   prices?: { usd?: string | null; usd_foil?: string | null };
   image_uris?: { normal?: string };
   card_faces?: { image_uris?: { normal?: string } }[];
 };
 type Card = { name: string; quantity: number; printing?: Printing };
-type Deck = { id: string; name: string; cardNames: string[]; cards?: Card[]; sourceUrl?: string };
+type Deck = { id: string; name: string; cardNames: string[]; cards?: Card[]; sourceUrl?: string; format?: string; commander?: string };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
+const FORMATS = ["Commander", "Standard", "Pioneer", "Modern", "Legacy", "Vintage", "Pauper", "Historic", "Timeless", "Other"];
+const COLOR_ORDER = ["W", "U", "B", "R", "G"];
 const imageOf = (card: Card) => card.printing?.image_uris?.normal || card.printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(card.name) + "&format=image&version=normal";
 
 export default function DecksPage() {
@@ -38,7 +44,7 @@ export default function DecksPage() {
     try {
       const rawDecks = localStorage.getItem(DECKS_KEY);
       const parsedDecks = rawDecks ? JSON.parse(rawDecks) : [];
-      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : [],cards:Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})) : undefined,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined})));
+      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : [],cards:Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})) : undefined,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined,format:typeof d.format === "string" ? d.format : "Commander",commander:typeof d.commander === "string" ? d.commander : undefined})));
     } catch { localStorage.removeItem(DECKS_KEY); }
     setReady(true);
   }, []);
@@ -88,6 +94,22 @@ export default function DecksPage() {
   const deckValue = deckCards.reduce((sum, card) => sum + Number(card.printing?.prices?.usd || card.printing?.prices?.usd_foil || 0) * card.quantity, 0);
   const unpricedCards = deckCards.filter((card) => !card.printing?.prices?.usd && !card.printing?.prices?.usd_foil).length;
   const missingCardData = deckCards.filter((card) => !card.printing).length;
+  const deckSize = deckCards.reduce((sum, card) => sum + card.quantity, 0);
+  const manaCurve = Array.from({length:8}, (_, value) => ({
+    label: value === 7 ? "7+" : String(value),
+    count: deckCards.reduce((sum, card) => sum + (Number.isFinite(card.printing?.cmc) && Math.floor(card.printing!.cmc as number) === value ? card.quantity : value === 7 && Number(card.printing?.cmc) >= 7 ? card.quantity : 0), 0)
+  }));
+  const typeBreakdown = [
+    {label:"Creatures",match:(line:string)=>line.includes("creature")},
+    {label:"Instants",match:(line:string)=>line.includes("instant")},
+    {label:"Sorceries",match:(line:string)=>line.includes("sorcery")},
+    {label:"Artifacts",match:(line:string)=>line.includes("artifact")},
+    {label:"Enchantments",match:(line:string)=>line.includes("enchantment")},
+    {label:"Planeswalkers",match:(line:string)=>line.includes("planeswalker")},
+    {label:"Lands",match:(line:string)=>line.includes("land")}
+  ].map((type)=>({...type,count:deckCards.filter((card)=>type.match((card.printing?.type_line || "").toLowerCase())).reduce((sum,card)=>sum+card.quantity,0)})).filter((type)=>type.count>0);
+  const deckColors = COLOR_ORDER.filter((color)=>deckCards.some((card)=>card.printing?.color_identity?.includes(color)));
+  const selectedFormat = activeDeck?.format || "Commander";
 
   async function importMoxfieldDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,7 +127,7 @@ export default function DecksPage() {
           importedCards.forEach((card) => { card.printing = byName.get(card.name) as Printing | undefined; });
         }
       } catch { /* Deck import remains usable without price metadata. */ }
-      const deck = {id:"deck-"+Date.now().toString(36),name:result.name || "Imported Moxfield deck",cardNames:importedCards.map((card) => card.name),cards:importedCards,sourceUrl:moxfieldUrl.trim()};
+      const deck = {id:"deck-"+Date.now().toString(36),name:result.name || "Imported Moxfield deck",cardNames:importedCards.map((card) => card.name),cards:importedCards,sourceUrl:moxfieldUrl.trim(),format:"Commander"};
       setDecks((current) => [...current,deck]); setActiveId(deck.id); setMoxfieldUrl("");
       setMessage("Imported " + result.totalUnique + " cards (" + result.totalCards + " total) from Moxfield.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Moxfield deck import failed."); }
@@ -120,7 +142,7 @@ export default function DecksPage() {
       setMessage("A deck or list with that name already exists.");
       return;
     }
-    const deck: Deck = {id:"deck-" + Date.now().toString(36), name:trimmed, cardNames:[]};
+    const deck: Deck = {id:"deck-" + Date.now().toString(36), name:trimmed, cardNames:[],format:"Commander"};
     setDecks((current) => [...current, deck]);
     setActiveId(deck.id);
     setName("");
@@ -168,7 +190,24 @@ export default function DecksPage() {
 
         <section className="deck-workspace">
           {!activeDeck ? <div className="deck-empty"><div className="empty-icon">V</div><h2>Create your first deck</h2><p className="sub">Use the form above to make a deck. Once created, you can add cards from your imported collection.</p><a className="scryfall-link" href="/collection">Go to my collection →</a></div> : <>
-            <div className="deck-workspace-head"><div><div className="eyebrow">Deck overview / builder</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · TCGplayer Market Price total ${deckValue.toFixed(2)} · {unpricedCards} without market price · {missingCardData} without card metadata</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing TCGplayer market data…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Price source: TCGplayer market data via Scryfall. Some printings have no listed market price."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted([]);setDecks((current) => current.map((deck) => ({...deck,cards:deck.cards?.map((card) => ({...card,printing:undefined}))})));setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh market prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
+            <div className="deck-workspace-head"><div><div className="eyebrow">Deck overview / builder</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · {deckSize} total cards · TCGplayer Market Price total ${deckValue.toFixed(2)} · {unpricedCards} without market price · {missingCardData} without card metadata</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing TCGplayer market data…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Price source: TCGplayer market data via Scryfall. Some printings have no listed market price."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted([]);setDecks((current) => current.map((deck) => ({...deck,cards:deck.cards?.map((card) => ({...card,printing:undefined}))})));setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh market prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
+            <section className="deck-insights">
+              <div className="deck-settings">
+                <label className="control-field"><span>Format</span><select value={selectedFormat} onChange={(event)=>setDecks((current)=>current.map((deck)=>deck.id===activeId?{...deck,format:event.target.value}:deck))}>{FORMATS.map((format)=><option key={format} value={format}>{format}</option>)}</select></label>
+                <label className="control-field"><span>Commander / featured card</span><select value={activeDeck.commander || ""} onChange={(event)=>setDecks((current)=>current.map((deck)=>deck.id===activeId?{...deck,commander:event.target.value || undefined}:deck))}><option value="">Not selected</option>{deckCards.map((card)=><option key={card.name} value={card.name}>{card.name}</option>)}</select></label>
+              </div>
+              <div className="deck-stat-grid">
+                <div className="deck-stat"><small>Deck size</small><strong>{deckSize}</strong><span>cards including copies</span></div>
+                <div className="deck-stat"><small>Average mana value</small><strong>{deckSize ? (deckCards.reduce((sum,card)=>sum+(Number(card.printing?.cmc)||0)*card.quantity,0)/deckSize).toFixed(2) : "—"}</strong><span>based on card metadata</span></div>
+                <div className="deck-stat"><small>Color identity</small><strong className="deck-color-identity">{deckColors.length ? deckColors.join(" · ") : "—"}</strong><span>W · U · B · R · G</span></div>
+                <div className="deck-stat"><small>TCGplayer Market</small><strong>${deckValue.toFixed(2)}</strong><span>estimated total</span></div>
+              </div>
+              <div className="deck-analysis-grid">
+                <section className="deck-analysis-panel"><h3>Mana curve</h3><div className="mana-curve">{manaCurve.map((point)=><div className="mana-column" key={point.label}><span className="mana-count">{point.count || ""}</span><div className="mana-track"><div className="mana-bar" style={{height: (point.count ? Math.max(5,point.count/Math.max(1,...manaCurve.map((item)=>item.count))*100) : 0) + "%"}} /></div><small>{point.label}</small></div>)}</div><p className="small">Mana value · counts include card quantities</p></section>
+                <section className="deck-analysis-panel"><h3>Card type breakdown</h3>{typeBreakdown.length ? <div className="type-breakdown">{typeBreakdown.map((type)=><div className="type-row" key={type.label}><span>{type.label}</span><div className="type-track"><div className="type-fill" style={{width:(type.count/Math.max(1,deckSize)*100)+"%"}} /></div><b>{type.count}</b></div>)}</div> : <p className="small">Card type details will appear as metadata loads.</p>}</section>
+              </div>
+              <p className="deck-analysis-note">These are organizational statistics, not a rules or format legality check. Imported lists may contain cards outside the selected format.</p>
+            </section>
             <div className="deck-add-panel"><label className="control-field"><span>Search collection to add cards</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
               {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
             </div>
