@@ -11,10 +11,12 @@ type Printing = {
   card_faces?: { image_uris?: { normal?: string; small?: string } }[];
 };
 type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };
+type PricePoint = { date: string; usd: number | null; foil: number | null; etched: number | null };
 type Deck = { id: string; name: string; cardNames: string[] };
 const DECKS_KEY = "vectra-decks";
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
 const STORAGE_KEY = "vectra-collection";
+const PRICE_HISTORY_KEY = "vectra-price-history";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
 const marketPriceOf = (card: Card) => card.printing?.prices?.usd ?? card.printing?.prices?.usd_foil ?? null;
 const priceOf = (card: Card) => Number(marketPriceOf(card) ?? 0);
@@ -38,6 +40,8 @@ export default function CollectionPage() {
   const [printings, setPrintings] = useState<Printing[]>([]);
   const [printingLoading, setPrintingLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [priceHistory, setPriceHistory] = useState<Record<string, PricePoint[]>>({});
+  const [refreshingPrices, setRefreshingPrices] = useState(false);
 
   useEffect(() => {
     try {
@@ -52,6 +56,11 @@ export default function CollectionPage() {
       const parsedDecks = savedDecks ? JSON.parse(savedDecks) : [];
       if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : []})));
     } catch { localStorage.removeItem(DECKS_KEY); }
+    try {
+      const savedHistory = localStorage.getItem(PRICE_HISTORY_KEY);
+      const parsedHistory = savedHistory ? JSON.parse(savedHistory) : {};
+      if (parsedHistory && typeof parsedHistory === "object" && !Array.isArray(parsedHistory)) setPriceHistory(parsedHistory as Record<string, PricePoint[]>);
+    } catch { localStorage.removeItem(PRICE_HISTORY_KEY); }
     setReady(true);
   }, []);
 
@@ -59,8 +68,9 @@ export default function CollectionPage() {
     if (ready) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
       localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+      localStorage.setItem(PRICE_HISTORY_KEY, JSON.stringify(priceHistory));
     }
-  }, [cards, decks, ready]);
+  }, [cards, decks, priceHistory, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -83,6 +93,33 @@ export default function CollectionPage() {
     return () => { cancelled = true; };
   }, [ready, cards]);
 
+  useEffect(() => {
+    if (!ready || !cards.length || cards.some((card) => !card.metadataLoaded)) return;
+    const date = new Date().toISOString().slice(0, 10);
+    setPriceHistory((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const card of cards) {
+        const printing = card.printing;
+        if (!printing?.id) continue;
+        const usd = printing.prices?.usd == null ? null : Number(printing.prices.usd);
+        const foil = printing.prices?.usd_foil == null ? null : Number(printing.prices.usd_foil);
+        const etched = printing.prices?.usd_etched == null ? null : Number(printing.prices.usd_etched);
+        if (usd == null && foil == null && etched == null) continue;
+        const points = next[printing.id] || [];
+        const existing = points.findIndex((point) => point.date === date);
+        const point = { date, usd, foil, etched };
+        if (existing >= 0) {
+          if (JSON.stringify(points[existing]) === JSON.stringify(point)) continue;
+          next[printing.id] = points.map((item, index) => index === existing ? point : item);
+        } else {
+          next[printing.id] = [...points, point].slice(-365);
+        }
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [cards, ready]);
   useEffect(() => {
     if (!selected) { setPrintings([]); return; }
     let cancelled = false;
@@ -153,6 +190,32 @@ export default function CollectionPage() {
     finally { setLoading(false); }
   }
 
+  async function refreshPrices() {
+    if (!cards.length || refreshingPrices) return;
+    setRefreshingPrices(true);
+    setStatus("Refreshing TCGplayer-reported market prices…");
+    try {
+      const ids = cards.map((card) => card.printing?.id).filter((id): id is string => !!id);
+      const names = cards.filter((card) => !card.printing?.id).map((card) => card.name);
+      const response = await fetch("/api/scryfall/collection", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, names }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Market price refresh failed.");
+      const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
+      const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
+      const byName = new Map(rows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
+      setCards((current) => current.map((card) => ({
+        ...card,
+        printing: (card.printing?.id ? byId.get(card.printing.id) : undefined) || byName.get(card.name) || card.printing,
+        metadataLoaded: true,
+      })));
+      setStatus("Refreshed market data for " + rows.length + " printings. A daily price point is saved in this browser.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Market price refresh failed.");
+    } finally { setRefreshingPrices(false); }
+  }
   function createDeck() {
     const name = window.prompt("Name this deck or list:");
     if (!name || !name.trim()) return;
@@ -192,7 +255,7 @@ export default function CollectionPage() {
           <button className="primary-button" type="submit" disabled={loading}>{loading ? "Importing…" : "Import collection"}</button>
         </form>
         {status && <p className="import-status" role="status">{status}</p>}
-        <p className="helper-text">Read-only import. Collection is stored in this browser only. Market values use TCGplayer-reported USD data supplied through Scryfall; values are estimates, not guaranteed sale prices.</p>
+        <p className="helper-text">Read-only import. Collection is stored in this browser only. Market values use TCGplayer-reported USD data supplied through Scryfall. Daily history is currently saved in this browser; values are estimates, not guaranteed sale prices.</p>
       </section>
       ) : (
         <div className="collection-import-compact">
@@ -202,7 +265,7 @@ export default function CollectionPage() {
       )}
 
       {cards.length > 0 && <section className="deck-manager"><div className="deck-heading"><div><h2>Decks & lists</h2><p className="small">Organize cards into decks, trade piles, or custom lists.</p></div><button className="primary-button" type="button" onClick={createDeck}>+ New deck / list</button></div><div className="deck-tabs"><button type="button" className={activeDeck === "all" ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck("all")}>Entire collection <span>{cards.length}</span></button>{decks.map((deck) => <button type="button" key={deck.id} className={activeDeck === deck.id ? "deck-tab active" : "deck-tab"} onClick={() => setActiveDeck(deck.id)}>{deck.name} <span>{deck.cardNames.length}</span></button>)}</div>{activeDeck !== "all" && <div className="deck-actions"><span>{decks.find((d) => d.id === activeDeck)?.name || "Deck"}</span><button type="button" className="text-button" onClick={() => {if(window.confirm("Delete this deck/list? Cards remain in your collection.")){setDecks((current)=>current.filter((d)=>d.id!==activeDeck));setActiveDeck("all");}}}>Delete list</button></div>}</section>}
-      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div>{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
+      <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
       {cards.length>0 ? <>
         <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
           <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
@@ -225,14 +288,34 @@ export default function CollectionPage() {
       </> : <section className="panel empty-collection"><div className="empty-icon">V</div><h2>Your collection will live here</h2><p className="sub">Import a public Moxfield collection to see card images, printings, prices, and advanced filters.</p></section>}
       {selected && <div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="printing-modal" onClick={(event)=>event.stopPropagation()}>
         <button className="modal-close" type="button" onClick={()=>setSelected(null)}>×</button>
-        <div className="printing-feature"><img className="printing-art" src={imageOf(selected.printing,selected.name)} alt={selected.name}/><div><div className="eyebrow">Your selected printing</div><h2>{selected.name}</h2><p className="sub">Owned: {selected.quantity} · {selected.printing?.set_name || "Set unavailable"} · #{selected.printing?.collector_number || "—"}</p><div className="price-list"><span>TCGplayer Market Price: <b>{marketPriceOf(selected) ? "$"+marketPriceOf(selected) : "—"}</b></span><span>Foil Market: <b>{selected.printing?.prices?.usd_foil ? "$"+selected.printing.prices.usd_foil : "—"}</b></span><span>Etched Market: <b>{selected.printing?.prices?.usd_etched ? "$"+selected.printing.prices.usd_etched : "—"}</b></span></div><p className="helper-text">Select the version that matches the physical card you own. TCGplayer-reported market prices are estimates and may be missing for some printings.</p><label className="control-field deck-assign"><span>Add this card to a deck/list</span><select defaultValue="" onChange={(event)=>{addSelectedToDeck(event.target.value);event.target.value="";}}><option value="" disabled>Choose a deck…</option>{decks.map((deck)=><option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></label>{activeDeck !== "all" && <button type="button" className="text-button" onClick={()=>{removeFromDeck(selected.name);setSelected(null);}}>Remove from this list</button>}</div></div>
+        <div className="printing-feature"><img className="printing-art" src={imageOf(selected.printing,selected.name)} alt={selected.name}/><div><div className="eyebrow">Your selected printing</div><h2>{selected.name}</h2><p className="sub">Owned: {selected.quantity} · {selected.printing?.set_name || "Set unavailable"} · #{selected.printing?.collector_number || "—"}</p><div className="price-list"><span>TCGplayer Market Price: <b>{marketPriceOf(selected) ? "$"+marketPriceOf(selected) : "—"}</b></span><span>Foil Market: <b>{selected.printing?.prices?.usd_foil ? "$"+selected.printing.prices.usd_foil : "—"}</b></span><span>Etched Market: <b>{selected.printing?.prices?.usd_etched ? "$"+selected.printing.prices.usd_etched : "—"}</b></span></div><p className="helper-text">Select the version that matches the physical card you own. TCGplayer-reported market prices are estimates and may be missing for some printings.</p>
+<section className="price-history-panel">
+  <div className="printing-list-head"><h3>Price history</h3><span>{selected.printing?.id ? (priceHistory[selected.printing.id]?.length || 0) + " daily points" : "No printing selected"}</span></div>
+  {(() => {
+    const points = selected.printing?.id ? (priceHistory[selected.printing.id] || []).slice(-30) : [];
+    const values = points.map((point) => point.usd ?? point.foil ?? point.etched).filter((value): value is number => value != null && Number.isFinite(value));
+    const min = values.length ? Math.min(...values) : 0;
+    const max = values.length ? Math.max(...values) : 0;
+    const first = values[0];
+    const last = values[values.length - 1];
+    const change = first && first !== 0 && last != null ? ((last - first) / first) * 100 : null;
+    return points.length ? <>
+      <div className="price-history-bars">{points.map((point) => {
+        const value = point.usd ?? point.foil ?? point.etched;
+        const height = value == null ? 0 : max === min ? 65 : 12 + ((value - min) / (max - min)) * 88;
+        return <div className="price-history-bar-wrap" key={point.date} title={point.date + ": " + (value == null ? "unavailable" : "$" + value.toFixed(2))}><i style={{height: height + "%"}} /></div>;
+      })}</div>
+      <div className="price-history-summary"><span>{points[0].date} · ${first?.toFixed(2) || "—"}</span><b className={change == null ? "" : change >= 0 ? "price-up" : "price-down"}>{change == null ? "Not enough data" : (change >= 0 ? "+" : "") + change.toFixed(1) + "% over sampled period"}</b><span>{points[points.length - 1].date} · ${last?.toFixed(2) || "—"}</span></div>
+    </> : <p className="helper-text">No history yet. Refresh market prices to save today’s first price point. Vectra records one point per day when this collection is opened or refreshed.</p>;
+  })()}
+</section><label className="control-field deck-assign"><span>Add this card to a deck/list</span><select defaultValue="" onChange={(event)=>{addSelectedToDeck(event.target.value);event.target.value="";}}><option value="" disabled>Choose a deck…</option>{decks.map((deck)=><option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></label>{activeDeck !== "all" && <button type="button" className="text-button" onClick={()=>{removeFromDeck(selected.name);setSelected(null);}}>Remove from this list</button>}</div></div>
         <div className="printing-list-head"><h3>Available printings</h3><span>{printingLoading?"Loading versions…":`${printings.length} versions`}</span></div>
         <div className="printing-list">{printings.map((printing)=><button type="button" className={selected.printing?.id===printing.id?"printing-option active":"printing-option"} key={printing.id} onClick={()=>choosePrinting(printing)}>
           <img src={imageOf(printing,printing.name)} alt="" loading="lazy"/><span><b>{printing.set_name}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number} · {printing.rarity}{printing.finishes?.includes("foil")?" · Foil available":""}</small></span><strong>{printing.prices?.usd || printing.prices?.usd_foil ? "$"+(printing.prices.usd || printing.prices.usd_foil) : "—"}</strong>
         </button>)}</div>
         {selected.printing?.purchase_uris?.tcgplayer && <a className="scryfall-link" href={selected.printing.purchase_uris.tcgplayer} target="_blank" rel="noreferrer">View on TCGplayer ↗</a>} <a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected.name+'"')} target="_blank" rel="noreferrer">View all printings on Scryfall ↗</a>
       </div></div>}
-      <footer className="notice">Card metadata and market price snapshots are supplied by Scryfall; TCGplayer is the marketplace reference for USD market pricing. Collection quantities and selected printings are stored locally in this browser. Vectra does not execute trades.</footer>
+      <footer className="notice">Card metadata and TCGplayer-reported market price fields are supplied through Scryfall. Price history, collection quantities, and selected printings are currently stored locally in this browser and sampled when you open or refresh the collection. Automated cross-device history requires the Vectra PostgreSQL service. Vectra does not execute trades.</footer>
     </main>
   );
 }
