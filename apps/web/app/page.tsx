@@ -10,7 +10,8 @@ type Printing = {
   card_faces?: { image_uris?: { normal?: string } }[];
 };
 type OwnedCard = { name: string; quantity: number; printing?: Printing };
-type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };\ntype MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[] };
+type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };
+type MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[] };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -26,7 +27,9 @@ export default function Home() {
   const [cards, setCards] = useState<OwnedCard[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
   const [ready, setReady] = useState(false);
-  const [selected, setSelected] = useState<OwnedCard | null>(null);\n  const [signals, setSignals] = useState<MarketSignal[]>([]);\n  const [signalsStatus, setSignalsStatus] = useState("Loading tracked market signals…");
+  const [selected, setSelected] = useState<OwnedCard | null>(null);
+  const [signals, setSignals] = useState<MarketSignal[]>([]);
+  const [signalsStatus, setSignalsStatus] = useState("Loading tracked market signals…");
 
   useEffect(() => {
     try {
