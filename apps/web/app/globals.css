@@ -149,3 +149,15 @@
 @media(max-width:850px){.deck-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.deck-settings,.deck-analysis-grid{grid-template-columns:1fr}}
 @media(max-width:420px){.deck-stat-grid{grid-template-columns:1fr 1fr}.deck-stat{padding:10px}.deck-stat strong{font-size:17px}}
+
+/* TCGplayer-reported daily market price history */
+.collection-toolbar-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.price-history-panel{margin:20px 0;padding:15px;background:#0c1423;border:1px solid var(--line);border-radius:12px}
+.price-history-bars{height:120px;display:flex;align-items:flex-end;gap:4px;padding:12px 2px 4px;border-bottom:1px solid var(--line)}
+.price-history-bar-wrap{height:100%;flex:1;min-width:2px;display:flex;align-items:flex-end}
+.price-history-bar-wrap i{display:block;width:100%;min-height:2px;background:linear-gradient(180deg,#ffad70,#d95e28);border-radius:3px 3px 0 0}
+.price-history-summary{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:10px}
+.price-history-summary b{color:var(--text)}
+.price-history-summary .price-up{color:#64d6a1}
+.price-history-summary .price-down{color:#ff8d8d}
+@media(max-width:520px){.collection-toolbar-actions{width:100%;justify-content:space-between}.price-history-summary{flex-direction:column;gap:5px}}
