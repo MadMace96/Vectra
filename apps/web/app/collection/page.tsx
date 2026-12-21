@@ -19,6 +19,7 @@ const imageOf = (printing?: Printing, name = "") => printing?.image_uris?.normal
 export default function CollectionPage() {
   const [cards, setCards] = useState<Card[]>([]);
   const [url, setUrl] = useState("");
+  const [showImport, setShowImport] = useState(false);
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortBy>("name-asc");
   const [colorFilter, setColorFilter] = useState("all");
@@ -151,6 +152,7 @@ export default function CollectionPage() {
         <span className="status">Collection</span>
       </header>
       <section className="hero"><div className="eyebrow">Your cards / MTG</div><h1>My collection</h1><p className="sub">Filter by color, type, set, and rarity. Select a card to choose the exact printing and see current market prices.</p></section>
+      {cards.length === 0 || showImport ? (
       <section className="panel">
         <h2>Import from Moxfield</h2>
         <p className="helper-text">Paste a public Moxfield collection share link. Moxfield collections are private by default; make yours public before importing.</p>
@@ -161,6 +163,13 @@ export default function CollectionPage() {
         {status && <p className="import-status" role="status">{status}</p>}
         <p className="helper-text">Read-only import. Collection is stored in this browser only. Prices are Scryfall-reported USD reference prices, not guaranteed sale prices.</p>
       </section>
+      ) : (
+        <div className="collection-import-compact">
+          <span>{status || "Your Moxfield collection is loaded."}</span>
+          <button className="text-button" type="button" onClick={() => setShowImport(true)}>Update collection</button>
+        </div>
+      )}
+
       <div className="collection-toolbar"><div><h2>{cards.length.toLocaleString()} unique cards</h2><p className="small">{totalCards.toLocaleString()} total copies · Estimated collection value: ${collectionValue.toFixed(2)}</p></div>{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
       {cards.length>0 ? <>
         <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
