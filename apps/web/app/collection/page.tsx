@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Printing = {
   id: string; name: string; set: string; set_name: string; collector_number: string;
@@ -43,7 +43,7 @@ export default function CollectionPage() {
   const [marketStatusError, setMarketStatusError] = useState("");
   const lastTrackedSignature = useRef("");
 
-  async function refreshMarketStatus() {
+  const refreshMarketStatus = useCallback(async () => {
     try {
       const response = await fetch("/api/market/status", { cache: "no-store" });
       const result = await response.json();
@@ -53,11 +53,11 @@ export default function CollectionPage() {
     } catch (error) {
       setMarketStatusError(error instanceof Error ? error.message : "Market sync status unavailable.");
     }
-  }
+  }, []);
 
   useEffect(() => {
     if (ready) void refreshMarketStatus();
-  }, [ready]);
+  }, [ready, refreshMarketStatus]);
 
   useEffect(() => {
     try {
@@ -155,7 +155,7 @@ export default function CollectionPage() {
         setStatus("Collection is saved in this browser, but market tracking did not sync: " + (error instanceof Error ? error.message : "Unknown tracking error."));
       }
     })();
-  }, [cards, ready]);
+  }, [cards, ready, refreshMarketStatus]);
   useEffect(() => {
     if (!selected) { setPrintings([]); return; }
     let cancelled = false;
