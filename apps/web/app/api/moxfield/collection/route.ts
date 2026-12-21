@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { extractMoxfieldCollectionCards, extractMoxfieldDeckCards } from "../../../lib/moxfield.mjs";
+import { extractMoxfieldCollectionCards, extractMoxfieldDeckCards } from "../../../../lib/moxfield.mjs";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 type Page = { data?: unknown[]; totalPages?: number };
