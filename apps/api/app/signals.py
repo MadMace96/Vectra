@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date
-from math import exp, sqrt
 from statistics import pstdev
 from typing import Any
 
