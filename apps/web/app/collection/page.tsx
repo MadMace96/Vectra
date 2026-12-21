@@ -127,6 +127,7 @@ export default function CollectionPage() {
       try {
         const metadata = await enrich(imported.map((card) => card.name));
         setCards(imported.map((card,index) => ({...card,printing:metadata[index],metadataLoaded:true})));
+        setShowImport(false);
         setStatus(`Imported ${result.totalUnique} unique cards. Prices and printing data loaded where available.`);
       } catch {
         setStatus(`Imported ${result.totalUnique} unique cards. Some card details could not be loaded yet.`);
