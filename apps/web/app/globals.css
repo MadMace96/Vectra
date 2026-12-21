@@ -35,3 +35,14 @@
 .collection-import-compact{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:10px 0 18px;padding:10px 14px;background:#101827;border:1px solid var(--line);border-radius:12px;color:var(--muted);font-size:11px}
 .collection-import-compact .text-button{white-space:nowrap}
 @media(max-width:520px){.collection-import-compact{align-items:flex-start;flex-direction:column}}
+
+.deck-manager{margin:14px 0 18px;padding:16px;background:#101827;border:1px solid var(--line);border-radius:14px}
+.deck-heading{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.deck-heading h2{margin:0 0 4px;font-size:15px}
+.deck-tabs{display:flex;gap:8px;overflow-x:auto;padding:14px 0 2px}
+.deck-tab{display:flex;align-items:center;gap:9px;white-space:nowrap;padding:9px 12px;background:#0b1220;border:1px solid var(--line);border-radius:9px;color:var(--muted);font-size:11px;cursor:pointer}
+.deck-tab span{padding:2px 6px;background:#1c2a3d;border-radius:20px;color:var(--text);font-size:10px}
+.deck-tab.active{border-color:var(--accent);color:var(--text);background:#24180f}
+.deck-actions{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:10px;margin-top:10px;color:var(--muted);font-size:11px}
+.deck-assign{margin-top:14px;max-width:320px}
+@media(max-width:520px){.deck-heading{align-items:flex-start;flex-direction:column}.deck-heading .primary-button{width:100%}}
