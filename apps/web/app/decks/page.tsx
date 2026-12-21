@@ -24,7 +24,6 @@ export default function DecksPage() {
   const [activeId, setActiveId] = useState("");
   const [message, setMessage] = useState("");
   const [pricesLoading, setPricesLoading] = useState(false);
-  const [priceLookupAttempted, setPriceLookupAttempted] = useState(false);
   const [priceRefreshAt, setPriceRefreshAt] = useState("");
   const [priceLookupAttempted, setPriceLookupAttempted] = useState<string[]>([]);
   const [moxfieldUrl, setMoxfieldUrl] = useState("");
@@ -65,7 +64,7 @@ export default function DecksPage() {
           const byName = new Map(rows.filter((p: any) => p && typeof p.name === "string").map((p: any) => [p.name.trim().toLowerCase(), p]));
           if (!cancelled) {
             setDecks((current) => current.map((item) => item.id === deck.id ? {...item,cards:item.cards?.map((card) => ({...card,printing:(byName.get(card.name.trim().toLowerCase()) as Printing | undefined)?.prices?.usd || (byName.get(card.name.trim().toLowerCase()) as Printing | undefined)?.prices?.usd_foil ? byName.get(card.name.trim().toLowerCase()) as Printing : card.printing || byName.get(card.name.trim().toLowerCase()) as Printing | undefined}))} : item));
-            setMessage("Loaded card details for " + deck.name + ". Cards without a listed Scryfall price will remain marked unavailable.");
+            setMessage("Loaded card details for " + deck.name + ". Cards without a listed TCGplayer market price will remain marked unavailable.");
           }
         } catch (error) {
           if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load deck prices.");
@@ -163,21 +162,21 @@ export default function DecksPage() {
 
       <div className="decks-layout">
         <aside className="deck-sidebar">
-          <div className="deck-sidebar-title"><h2>Decks & lists</h2><span>{decks.length}</span></div>
+          <div className="deck-sidebar-title"><h2>My decks & lists</h2><span>{decks.length}</span></div>
           {decks.length === 0 ? <p className="small">You haven't created any decks yet.</p> : decks.map((deck) => <button type="button" key={deck.id} className={activeId === deck.id ? "deck-list-item active" : "deck-list-item"} onClick={() => {setActiveId(deck.id);setMessage("");}}><span>{deck.name}</span><small>{deck.cardNames.length} cards</small></button>)}
         </aside>
 
         <section className="deck-workspace">
           {!activeDeck ? <div className="deck-empty"><div className="empty-icon">V</div><h2>Create your first deck</h2><p className="sub">Use the form above to make a deck. Once created, you can add cards from your imported collection.</p><a className="scryfall-link" href="/collection">Go to my collection →</a></div> : <>
-            <div className="deck-workspace-head"><div><div className="eyebrow">Selected deck</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · Estimated value ${deckValue.toFixed(2)} · {unpricedCards} without price data · {missingCardData} without card metadata</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing Scryfall prices…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Prices are Scryfall USD reference prices; some printings have no listed price."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted([]);setDecks((current) => current.map((deck) => ({...deck,cards:deck.cards?.map((card) => ({...card,printing:undefined}))})));setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
-            <div className="deck-add-panel"><label className="control-field"><span>Add cards from your collection</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
+            <div className="deck-workspace-head"><div><div className="eyebrow">Deck overview / builder</div><h2>{activeDeck.name}</h2><p className="small">{deckCards.length} unique cards · Estimated value ${deckValue.toFixed(2)} · {unpricedCards} without market price · {missingCardData} without card metadata</p>{activeDeck.sourceUrl && <p className="small">Imported from <a className="scryfall-link" href={activeDeck.sourceUrl} target="_blank" rel="noreferrer">Moxfield ↗</a></p>}<p className="small">{pricesLoading ? "Refreshing TCGplayer market data…" : priceRefreshAt ? "Price data checked " + priceRefreshAt : "Price source: TCGplayer market data via Scryfall. Some printings have no listed market price."}</p></div><div className="deck-head-actions"><button type="button" className="text-button" disabled={pricesLoading} onClick={() => {setPriceLookupAttempted([]);setDecks((current) => current.map((deck) => ({...deck,cards:deck.cards?.map((card) => ({...card,printing:undefined}))})));setCards((current) => current.map((card) => ({...card,printing:undefined})));setPriceRefreshAt("");}}>Refresh market prices</button><button type="button" className="text-button" onClick={deleteDeck}>Delete deck</button></div></div>
+            <div className="deck-add-panel"><label className="control-field"><span>Search collection to add cards</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
               {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
             </div>
             <div className="deck-card-grid">{deckCards.map((card) => <article className="deck-card" key={card.name}><img src={imageOf(card)} alt={card.name} loading="lazy"/><b>{card.name}</b><small>×{card.quantity} · {card.printing?.set_name || "Set unavailable"}</small><button type="button" className="text-button" onClick={() => removeCard(card.name)}>Remove from deck</button></article>)}{deckCards.length === 0 && <p className="small">This deck is empty. Search your collection above and add cards to get started.</p>}</div>
           </>}
         </section>
       </div>
-      <footer className="notice">Decks imported from Moxfield are read-only snapshots; update by importing again. Decks and lists are saved in this browser alongside your collection. Cards removed from a deck remain in your collection.</footer>
+      <footer className="notice">Moxfield imports are read-only snapshots; re-import to refresh them. Decks and lists are saved in this browser alongside your collection. Cards removed from a deck remain in your collection.</footer>
     </main>
   );
 }
