@@ -17,7 +17,7 @@ async function fetchCollectionPage(id:string,page:number):Promise<Page>{
  throw new Error("Moxfield did not return this collection (HTTP "+status+"). Check that the link is a public collection share URL.");
 }
 async function fetchDeck(id:string):Promise<any>{
- const urls=["https://api2.moxfield.com/v2/decks/all/"+encodeURIComponent(id),"https://api2.moxfield.com/v3/decks/all/"+encodeURIComponent(id)];let status=0;
+ const urls=["https://api2.moxfield.com/v3/decks/all/"+encodeURIComponent(id),"https://api2.moxfield.com/v2/decks/all/"+encodeURIComponent(id)];let status=0;
  for(const url of urls){const response=await fetch(url,{headers:{Accept:"application/json","User-Agent":"Vectra-MTG-Collection-Importer/0.2 (read-only)"},cache:"no-store"});if(response.ok)return await response.json();status=response.status;if(status!==404)break;}
  if(status===403||status===429)throw new Error("Moxfield blocked or rate-limited this request. Confirm the deck is public and try again later.");
  throw new Error("Moxfield did not return this deck (HTTP "+status+"). Check that the link is a public deck URL.");
