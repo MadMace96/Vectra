@@ -46,3 +46,12 @@
 .deck-actions{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:10px;margin-top:10px;color:var(--muted);font-size:11px}
 .deck-assign{margin-top:14px;max-width:320px}
 @media(max-width:520px){.deck-heading{align-items:flex-start;flex-direction:column}.deck-heading .primary-button{width:100%}}
+
+/* Enlarged card preview on pointer hover */
+.inventory-card{position:relative;isolation:isolate;overflow:visible;transition:transform .18s ease,box-shadow .18s ease}
+.inventory-card .card-art{transform-origin:center center;transition:transform .2s ease,filter .2s ease;position:relative;z-index:1}
+@media (hover:hover) and (pointer:fine){
+  .inventory-card:hover{z-index:30;transform:translateY(-3px);box-shadow:0 14px 34px rgba(0,0,0,.35)}
+  .inventory-card:hover .card-art{transform:scale(1.48);z-index:40;filter:drop-shadow(0 12px 20px rgba(0,0,0,.65))}
+}
+@media (hover:none){.inventory-card:active .card-art{transform:scale(1.06)}}
