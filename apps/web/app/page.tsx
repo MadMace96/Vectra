@@ -1,53 +1,22 @@
-const movers = [
-  { name: "The One Ring", set: "The Lord of the Rings", price: "$—", change: "—", direction: "up", tag: "Awaiting feed" },
-  { name: "Smothering Tithe", set: "Ravnica Remastered", price: "$—", change: "—", direction: "down", tag: "Awaiting feed" },
-  { name: "Ancient Tomb", set: "Tempest", price: "$—", change: "—", direction: "up", tag: "Awaiting feed" },
-  { name: "Esper Sentinel", set: "Modern Horizons 2", price: "$—", change: "—", direction: "down", tag: "Awaiting feed" },
-];
-
+"use client";
+import { FormEvent, useEffect, useState } from "react";
+type Card = { name: string; quantity: number };
+type Result = { cards: Card[]; totalCards: number; totalUnique: number };
+const sample = ["The One Ring", "Smothering Tithe", "Ancient Tomb", "Esper Sentinel"];
+const art = (name: string) => "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(name) + "&format=image&version=normal";
+function CardImage({name}:{name:string}) { return <img className="card-art" src={art(name)} alt={name} loading="lazy"/>; }
 export default function Home() {
-  return (
-    <main className="shell">
-      <header className="topbar">
-        <div className="brand"><span className="mark">V</span><span>VECTRA</span></div>
-        <nav className="nav"><span>Overview</span><span>Markets</span><span>Research</span><span>Forecasts</span><span>Watchlist</span></nav>
-        <span className="status">Foundation build</span>
-      </header>
-
-      <section className="hero">
-        <div>
-          <div className="eyebrow">Collectibles intelligence / MTG</div>
-          <h1>See the move. Understand the why.</h1>
-          <p className="sub">A clearer view of the Magic market — connecting price movement, catalysts, research, and forecast outcomes in one place.</p>
-        </div>
-      </section>
-
-      <section className="grid" aria-label="Market overview">
-        <article className="panel"><div className="metric-label">Tracked cards</div><div className="metric">—</div><div className="metric-note">Connect a catalog and market feed</div></article>
-        <article className="panel"><div className="metric-label">Market movers · 24h</div><div className="metric">—</div><div className="metric-note">No live price source connected</div></article>
-        <article className="panel"><div className="metric-label">Catalysts identified</div><div className="metric">—</div><div className="metric-note">Evidence-backed research queue</div></article>
-        <article className="panel"><div className="metric-label">Forecast accuracy</div><div className="metric">—</div><div className="metric-note">Will populate after outcomes mature</div></article>
-      </section>
-
-      <div className="section-head"><h2>Market activity</h2><span className="small">Sample layout · not live data</span></div>
-      <section className="content-grid">
-        <article className="panel">
-          <div className="section-head" style={{ marginTop: 0 }}><h2>Cards to investigate</h2><span className="pill">MTG</span></div>
-          <table className="table">
-            <thead><tr><th>Card</th><th>Market price</th><th>24h move</th><th>Data status</th></tr></thead>
-            <tbody>{movers.map((card) => <tr key={card.name}><td><strong>{card.name}</strong><div className="small">{card.set}</div></td><td>{card.price}</td><td className={card.direction}> {card.change}</td><td><span className="pill">{card.tag}</span></td></tr>)}</tbody>
-          </table>
-          <div className="notice">Prices and percentage changes are intentionally blank. Vectra has not connected to a market-data provider yet; this screen is a product foundation, not a live market report.</div>
-        </article>
-        <article className="panel">
-          <div className="section-head" style={{ marginTop: 0 }}><h2>Research desk</h2><span className="small">Evidence first</span></div>
-          <div className="feed-item"><div className="feed-title">Catalyst timeline</div><div className="feed-desc">Connect announcements, set releases, tournament results, and other dated events to market observations.</div></div>
-          <div className="feed-item"><div className="feed-title">Source confidence</div><div className="feed-desc">Keep confirmed facts separate from attributed claims, analyst interpretation, and unverified signals.</div></div>
-          <div className="feed-item"><div className="feed-title">Forecast ledger</div><div className="feed-desc">Record the prediction, horizon, confidence, model version, and information cutoff — then score the result.</div></div>
-          <div className="feed-item"><div className="feed-title">Watchlist alerts</div><div className="feed-desc">Prioritize cards by movement, liquidity context, and catalyst relevance.</div></div>
-        </article>
-      </section>
-      <footer className="notice">Vectra is a research and market-intelligence tool. It does not execute trades. Forecasts are uncertain and must be evaluated against recorded outcomes.</footer>
-    </main>
-  );
+ const [url,setUrl]=useState(""); const [result,setResult]=useState<Result|null>(null); const [busy,setBusy]=useState(false); const [status,setStatus]=useState(""); const [filter,setFilter]=useState(""); const [selected,setSelected]=useState<string|null>(null);
+ useEffect(()=>{try{const s=localStorage.getItem("vectra-collection");if(s){const v=JSON.parse(s);setUrl(v.url);setResult(v.result);}}catch{}},[]);
+ async function sync(e:FormEvent){e.preventDefault();setBusy(true);setStatus("");try{const r=await fetch("/api/moxfield/collection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});const data=await r.json();if(!r.ok)throw new Error(data.error||"Import failed");setResult(data);localStorage.setItem("vectra-collection",JSON.stringify({url,result:data}));setStatus("Imported "+data.totalCards+" cards across "+data.totalUnique+" unique cards.");}catch(err){setStatus(err instanceof Error?err.message:"Import failed.");}finally{setBusy(false);}}
+ const cards=(result?.cards||[]).filter(c=>c.name.toLowerCase().includes(filter.toLowerCase()));
+ return <main className="shell"><header className="topbar"><a className="brand" href="#"><span className="mark">V</span>VECTRA</a><nav className="nav"><a href="#cards">Cards</a><a href="#collection">My collection</a><a href="#research">Research</a></nav><span className="status">Foundation build</span></header>
+ <section className="hero"><div className="eyebrow">Collectibles intelligence / MTG</div><h1>See the move. Understand the why.</h1><p className="sub">Market movement, catalysts, forecasts, and the cards you actually own — connected in one place.</p></section>
+ <section className="grid"><article className="panel"><div className="metric-label">Cards in collection</div><div className="metric">{result?result.totalUnique:"—"}</div><div className="metric-note">Unique card names imported</div></article><article className="panel"><div className="metric-label">Market movers · 24h</div><div className="metric">—</div><div className="metric-note">Live price feed not connected</div></article><article className="panel"><div className="metric-label">Catalysts identified</div><div className="metric">—</div><div className="metric-note">Evidence-backed research</div></article><article className="panel"><div className="metric-label">Forecast accuracy</div><div className="metric">—</div><div className="metric-note">Populates as outcomes mature</div></article></section>
+ <div className="section-head" id="cards"><h2>Cards to investigate</h2><span className="small">Card artwork powered by Scryfall</span></div><section className="featured-grid">{sample.map(n=><button className="featured-card" key={n} onClick={()=>setSelected(n)}><CardImage name={n}/><strong>{n}</strong></button>)}</section>
+ <section id="collection" className="collection-section"><div className="section-head"><h2>Your collection</h2><span className="pill">Moxfield import</span></div><div className="panel"><p className="sub">Paste your public Moxfield collection share link to import your card inventory and quantities.</p><form className="import-form" onSubmit={sync}><input type="url" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://www.moxfield.com/collection/your-id" aria-label="Moxfield collection URL"/><button className="primary-button" disabled={busy}>{busy?"Importing…":"Import collection"}</button></form><p className="helper-text">The collection must be public. Moxfield's collection endpoint is unofficial and may change or restrict automated access.</p>{status&&<p className="import-status">{status}</p>}
+ {result&&<><div className="collection-toolbar"><strong>{result.totalCards} total copies · {result.totalUnique} unique cards</strong><button className="text-button" onClick={()=>{localStorage.removeItem("vectra-collection");setResult(null);setUrl("");setStatus("Collection cleared from this browser.");}}>Clear collection</button></div><input className="search-input" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search your collection…"/><div className="collection-grid">{cards.map(c=><button className="inventory-card" key={c.name} onClick={()=>setSelected(c.name)}><CardImage name={c.name}/><span>{c.name}</span><b>×{c.quantity}</b></button>)}</div></>}</div></section>
+ <section className="content-grid" id="research"><article className="panel"><h2>Market activity</h2><p className="sub">Live prices and percentage changes will appear when a market-data provider is connected.</p></article><article className="panel"><h2>Research desk</h2><div className="feed-item"><b>Catalyst timeline</b><p className="feed-desc">Connect announcements and dated events to market observations.</p></div><div className="feed-item"><b>Forecast ledger</b><p className="feed-desc">Record predictions and score outcomes without hindsight bias.</p></div><div className="feed-item"><b>Owned-card signals</b><p className="feed-desc">Highlight collection cards affected by catalysts and market moves.</p></div></article></section>
+ {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><div className="card-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelected(null)}>×</button><CardImage name={selected}/><div><h2>{selected}</h2><p className="sub">Card image provided by Scryfall.</p><a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected+'"')} target="_blank" rel="noreferrer">View printings on Scryfall ↗</a></div></div></div>}
+ <footer className="notice">Vectra is a research and market-intelligence tool. It does not execute trades.</footer></main>;
 }
