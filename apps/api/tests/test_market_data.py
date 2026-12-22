@@ -54,7 +54,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.session.refresh(run)
         self.assertEqual(recovered, 1)
         self.assertEqual(run.status, "interrupted")
-        self.assertEqual(run.finished_at, now)
+        self.assertEqual(run.finished_at.replace(tzinfo=timezone.utc), now)
         self.assertIn("Recovered as interrupted", run.error_message)
 
     def test_coverage_uses_the_same_preferred_finish_as_forecasts(self):
