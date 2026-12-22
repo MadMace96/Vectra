@@ -12,6 +12,17 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_data")
         self.assertNotIn("projected_price", result)
 
+    def test_ninety_day_trend_is_reported_when_history_supports_it(self):
+        today = date(2026, 12, 21)
+        points = [
+            {"date": today - timedelta(days=99 - i), "price": 10 + i * 0.05}
+            for i in range(100)
+        ]
+        result = evaluate_price_series("Long History Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertIsNotNone(result["change_90d_pct"])
+        self.assertGreater(result["change_90d_pct"], 0)
+
     def test_positive_momentum_produces_upside_watch(self):
         today = date(2026, 12, 21)
         points = [{"date": today - timedelta(days=13-i), "price": 10 + i * 0.4} for i in range(14)]
@@ -220,6 +231,32 @@ class OpportunityClassificationTests(unittest.TestCase):
         self.assertEqual(recovery["supply_demand_profile"], "high_interest_premium_many_printings")
         self.assertEqual(recovery["recent_printings_share_pct"], 2.5)
         self.assertIn("not a buy signal", recovery["dip_explanation"])
+
+    def test_sustained_reprint_overhang_requires_persistent_30_and_90_day_weakness(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -9, "confidence_pct": 70,
+            "change_7d_pct": -6, "change_30d_pct": -14, "change_90d_pct": -22,
+            "latest_price": 18, "edhrec_rank": 500,
+            "printings_count": 35, "recent_printings_365d": 4, "supply_data_fresh": True,
+        })
+        self.assertEqual(result["dip_type"], "sustained_reprint_overhang_watch")
+        self.assertIn("do not reveal print-run size", result["dip_explanation"])
+
+    def test_recent_reprints_without_ninety_day_weakness_are_not_structural_overhang(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -7, "confidence_pct": 60,
+            "change_7d_pct": -5, "change_30d_pct": -8, "change_90d_pct": 12,
+            "recent_printings_365d": 4, "supply_data_fresh": True,
+        })
+        self.assertEqual(result["dip_type"], "multiple_recent_printings")
+
+    def test_negative_month_inside_positive_quarter_is_a_recovery_watch(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
+            "change_7d_pct": -5, "change_30d_pct": -7, "change_90d_pct": 15,
+            "supply_data_fresh": False,
+        })
+        self.assertEqual(result["dip_type"], "longer_term_recovery_watch")
 
     def test_missing_or_stale_supply_never_claims_reprint_pressure(self):
         result = classify_market_opportunity({
