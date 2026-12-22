@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import MARKET_FORECAST_MODEL_VERSION, snapshot_market_forecasts
+from app.market import MARKET_FORECAST_MODEL_VERSION, router, snapshot_market_forecasts
 from app.models import ForecastSnapshot, ForecastSnapshotRun, TrackedPrinting
 
 
@@ -61,6 +61,13 @@ class ForecastSnapshotTests(unittest.TestCase):
             "signal": "upside_watch",
             "news_catalysts": [{"title": "Example demand story", "impact_points": 1.0}],
         }
+
+    def test_snapshot_collection_is_an_authenticated_post_route(self):
+        route = next(
+            route for route in router.routes
+            if route.path == "/api/v1/market/forecasts/snapshot" and "POST" in (route.methods or set())
+        )
+        self.assertTrue(route.dependencies)
 
     def test_daily_snapshot_is_immutable_and_idempotent(self):
         payload = {
