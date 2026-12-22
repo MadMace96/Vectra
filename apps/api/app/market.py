@@ -1464,6 +1464,7 @@ def get_forecast_snapshot_evaluation(
             "price_only_errors": [],
             "zero_change_errors": [],
             "momentum_errors": [],
+            "momentum_final_errors": [],
             "direction_correct": 0,
             "news_overlay_lifts": [],
         })
@@ -1514,6 +1515,7 @@ def get_forecast_snapshot_evaluation(
                 momentum_forecast = float(raw_change_7d) * (run.horizon_days / 7.0)
                 if math.isfinite(momentum_forecast):
                     group["momentum_errors"].append(abs(momentum_forecast - actual_change))
+                    group["momentum_final_errors"].append(final_error)
             except (TypeError, ValueError, OverflowError):
                 pass
         predicted_direction = 1 if final_forecast > 0 else -1 if final_forecast < 0 else 0
@@ -1548,9 +1550,10 @@ def get_forecast_snapshot_evaluation(
             "model_vs_zero_change_mae_lift_pct": round(
                 mean(group["zero_change_errors"]) - mean(group["final_errors"]), 3
             ) if n else None,
+            "momentum_sample_count": len(group["momentum_errors"]),
             "momentum_baseline_mae_pct": round(mean(group["momentum_errors"]), 3) if group["momentum_errors"] else None,
             "model_vs_momentum_mae_lift_pct": round(
-                mean(group["momentum_errors"]) - mean(group["final_errors"]), 3
+                mean(group["momentum_errors"]) - mean(group["momentum_final_errors"]), 3
             ) if group["momentum_errors"] else None,
             "price_only_vs_zero_change_mae_lift_pct": round(
                 mean(group["zero_change_errors"]) - mean(group["price_only_errors"]), 3
