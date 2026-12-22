@@ -72,6 +72,9 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIsNotNone(result["zero_change_baseline_mae_pct"])
         self.assertIsNotNone(result["momentum_baseline_mae_pct"])
         self.assertIn(result["model_beats_zero_change_baseline"], (True, False))
+        self.assertGreater(result["up_directional_samples"], 0)
+        self.assertIsNotNone(result["up_directional_accuracy_pct"])
+        self.assertIsNotNone(result["forecast_error_p80_pct"])
         self.assertTrue(all(sample["target_date"] > sample["as_of"] for sample in result["recent_samples"]))
 
     def test_flat_series_is_neutral(self):
