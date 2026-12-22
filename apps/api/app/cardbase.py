@@ -20,7 +20,9 @@ router = APIRouter(
 
 CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices"
 MAX_BATCH_SIZE = 25
-REQUEST_INTERVAL_SECONDS = 1.1\n_import_lock = asyncio.Lock()\n_worker_scheduled = False
+REQUEST_INTERVAL_SECONDS = 1.1
+_import_lock = asyncio.Lock()
+_worker_scheduled = False
 
 
 def _as_date(value: Any) -> date | None:
@@ -118,7 +120,8 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     failed = int(db.scalar(select(func.count()).select_from(CardbaseImportState).where(CardbaseImportState.status == "failed")) or 0)
     imported_points = int(db.scalar(select(func.count()).select_from(ExternalPriceObservation)) or 0)
     distinct_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
-    latest = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))\n    latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    latest = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
     return {
         "provider": "cardbase",
         "tracked_printings": total,
@@ -137,7 +140,19 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "point_count": latest.point_count,
             "error": latest.error_message,
         } if latest else None,
-        "latest_job": {\n            "id": latest_job.id,\n            "status": latest_job.status,\n            "days": latest_job.days,\n            "started_at": latest_job.started_at.isoformat(),\n            "finished_at": latest_job.finished_at.isoformat() if latest_job.finished_at else None,\n            "attempted_printings": latest_job.attempted_printings,\n            "failed_printings": latest_job.failed_printings,\n            "imported_points": latest_job.imported_points,\n            "error": latest_job.error_message,\n        } if latest_job else None,\n        "worker_running": _worker_scheduled or _import_lock.locked(),\n        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
+        "latest_job": {
+            "id": latest_job.id,
+            "status": latest_job.status,
+            "days": latest_job.days,
+            "started_at": latest_job.started_at.isoformat(),
+            "finished_at": latest_job.finished_at.isoformat() if latest_job.finished_at else None,
+            "attempted_printings": latest_job.attempted_printings,
+            "failed_printings": latest_job.failed_printings,
+            "imported_points": latest_job.imported_points,
+            "error": latest_job.error_message,
+        } if latest_job else None,
+        "worker_running": _worker_scheduled or _import_lock.locked(),
+        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
     }
 
 
