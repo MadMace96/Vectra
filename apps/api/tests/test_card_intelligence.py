@@ -1,15 +1,21 @@
 import unittest
+from decimal import Decimal
 
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.card_intelligence import infer_mechanical_roles, upsert_scryfall_metadata
+from app.card_intelligence import _safe_mana_value, infer_mechanical_roles, upsert_scryfall_metadata
 from app.card_intelligence_models import Base, CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile
 from app.models import TrackedPrinting
 
 
 class CardIntelligenceTests(unittest.TestCase):
+    def test_scryfall_mana_value_is_safe_for_widened_numeric_column(self):
+        self.assertEqual(_safe_mana_value(100000.0), Decimal("100000.0"))
+        self.assertIsNone(_safe_mana_value(float("inf")))
+        self.assertIsNone(_safe_mana_value(1_000_000_000_000))
+
     def test_oracle_mana_value_supports_large_scryfall_values(self):
         from sqlalchemy import Numeric
         column_type = CardOracleProfile.__table__.c.mana_value.type
