@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.signals import evaluate_price_series
+from app.signals import apply_news_catalysts, evaluate_price_series
 
 
 class PriceSignalTests(unittest.TestCase):
@@ -26,6 +26,31 @@ class PriceSignalTests(unittest.TestCase):
         result = evaluate_price_series("Falling Card", points, today)
         self.assertEqual(result["signal"], "downside_watch")
         self.assertLess(result["projected_price"], result["latest_price"])
+
+
+    def test_unban_news_adds_bounded_positive_catalyst(self):
+        today = date(2026, 12, 21)
+        signal = evaluate_price_series("Griselbrand", [{"date": today - timedelta(days=13-i), "price": 10 + i * 0.1} for i in range(14)], today)
+        articles = [{"title": "Griselbrand unbanned in Commander", "summary": "The card is legal again.", "url": "https://example.com/unban", "source": "test", "category": "format_change", "matched_cards": ["Griselbrand"], "match_type": "title_mention", "published_at": today.isoformat()}]
+        adjusted = apply_news_catalysts(signal, articles, "Griselbrand", today)
+        self.assertEqual(adjusted["news_catalyst_score"], 2.5)
+        self.assertGreater(adjusted["projected_change_pct"], signal["projected_change_pct"])
+        self.assertEqual(len(adjusted["news_catalysts"]), 1)
+
+    def test_reprint_news_is_negative_and_price_reports_are_neutral(self):
+        today = date(2026, 12, 21)
+        base = evaluate_price_series("Sol Ring", [{"date": today - timedelta(days=13-i), "price": 10.0} for i in range(14)], today)
+        articles = [{"title": "Sol Ring reprinted", "summary": "New supply is coming.", "url": "https://example.com/reprint", "category": "reprint_watch", "matched_cards": ["Sol Ring"], "match_type": "title_mention", "published_at": today.isoformat()}]
+        adjusted = apply_news_catalysts(base, articles, "Sol Ring", today)
+        self.assertEqual(adjusted["news_catalyst_score"], -2.0)
+        self.assertEqual(adjusted["signal"], "neutral")
+
+    def test_news_cannot_adjust_insufficient_history(self):
+        today = date(2026, 12, 21)
+        base = evaluate_price_series("Example", [{"date": today - timedelta(days=i), "price": 10.0} for i in range(4)], today)
+        adjusted = apply_news_catalysts(base, [{"category": "format_change", "title": "Example unbanned", "matched_cards": ["Example"], "match_type": "title_mention"}], "Example", today)
+        self.assertEqual(adjusted["status"], "insufficient_data")
+        self.assertNotIn("news_catalyst_score", adjusted)
 
     def test_flat_series_is_neutral(self):
         today = date(2026, 12, 21)
