@@ -739,6 +739,116 @@ def evaluate_news_catalysts(
     }
 
 
+def summarize_market_evaluations(
+    evaluations: list[dict[str, Any]],
+    tracked_printings_checked: int,
+) -> dict[str, Any]:
+    """Aggregate model and baseline metrics using matched sample denominators."""
+    total = sum(item["evaluated_forecasts"] for item in evaluations)
+    directional_total = sum(item["directional_samples"] for item in evaluations)
+    correct = sum(item["directional_correct"] for item in evaluations)
+    up_samples = sum(item.get("up_directional_samples", 0) for item in evaluations)
+    up_correct = sum(item.get("up_directional_correct", 0) for item in evaluations)
+    down_samples = sum(item.get("down_directional_samples", 0) for item in evaluations)
+    down_correct = sum(item.get("down_directional_correct", 0) for item in evaluations)
+    error_p80s = [
+        item["forecast_error_p80_pct"]
+        for item in evaluations
+        if item.get("forecast_error_p80_pct") is not None
+    ]
+
+    weighted_errors = sum(
+        (item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"]
+        for item in evaluations
+    )
+    weighted_zero_errors = sum(
+        (item["zero_change_baseline_mae_pct"] or 0) * item["evaluated_forecasts"]
+        for item in evaluations
+    )
+    momentum_total = sum(item.get("momentum_baseline_samples", 0) for item in evaluations)
+    weighted_momentum_errors = sum(
+        (item["momentum_baseline_mae_pct"] or 0) * item.get("momentum_baseline_samples", 0)
+        for item in evaluations
+    )
+    weighted_paired_model_errors = sum(
+        (item.get("paired_model_mae_vs_momentum_pct") or 0) * item.get("momentum_baseline_samples", 0)
+        for item in evaluations
+    )
+    momentum_directional_total = sum(
+        item.get("momentum_baseline_directional_samples", 0) for item in evaluations
+    )
+    momentum_directional_correct = sum(
+        item.get("momentum_baseline_directional_correct", 0) for item in evaluations
+    )
+
+    model_mae = weighted_errors / total if total else None
+    zero_mae = weighted_zero_errors / total if total else None
+    momentum_mae = weighted_momentum_errors / momentum_total if momentum_total else None
+    paired_model_mae = weighted_paired_model_errors / momentum_total if momentum_total else None
+    beats_zero = model_mae < zero_mae if model_mae is not None and zero_mae is not None else None
+    beats_momentum = (
+        paired_model_mae < momentum_mae
+        if paired_model_mae is not None and momentum_mae is not None
+        else None
+    )
+
+    minimum_forecasts = 30
+    minimum_directional_samples = 20
+    if total < minimum_forecasts:
+        reliability_status = "insufficient_sample"
+    elif directional_total < minimum_directional_samples:
+        reliability_status = "insufficient_directional_sample"
+    elif momentum_total < minimum_forecasts:
+        reliability_status = "insufficient_baseline_sample"
+    elif beats_zero and beats_momentum:
+        reliability_status = "candidate_for_monitoring"
+    else:
+        reliability_status = "baseline_not_beaten"
+
+    candidates = sum(
+        1 for item in evaluations
+        if item.get("reliability_status") == "candidate_for_monitoring"
+    )
+    return {
+        "horizon_days": 30,
+        "tracked_printings_checked": tracked_printings_checked,
+        "printings_with_backtest": len(evaluations),
+        "printings_meeting_sample_threshold": sum(
+            1 for item in evaluations
+            if item.get("evaluated_forecasts", 0) >= minimum_forecasts
+        ),
+        "printings_candidate_for_monitoring": candidates,
+        "evaluated_forecasts": total,
+        "directional_samples": directional_total,
+        "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
+        "directional_coverage_pct": round(directional_total / total * 100, 1) if total else None,
+        "up_directional_samples": up_samples,
+        "up_directional_accuracy_pct": round(up_correct / up_samples * 100, 1) if up_samples else None,
+        "down_directional_samples": down_samples,
+        "down_directional_accuracy_pct": round(down_correct / down_samples * 100, 1) if down_samples else None,
+        "forecast_error_p80_pct": round(median(error_p80s), 1) if error_p80s else None,
+        "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
+        "zero_change_baseline_mae_pct": round(zero_mae, 2) if zero_mae is not None else None,
+        "zero_change_mae_lift_pct": round(zero_mae - model_mae, 2) if model_mae is not None and zero_mae is not None else None,
+        "momentum_baseline_name": "7-day momentum linear carry-forward",
+        "momentum_baseline_samples": momentum_total,
+        "momentum_baseline_mae_pct": round(momentum_mae, 2) if momentum_mae is not None else None,
+        "paired_model_mae_vs_momentum_pct": round(paired_model_mae, 2) if paired_model_mae is not None else None,
+        "momentum_baseline_mae_lift_pct": round(momentum_mae - paired_model_mae, 2) if momentum_mae is not None and paired_model_mae is not None else None,
+        "momentum_baseline_directional_samples": momentum_directional_total,
+        "momentum_baseline_directional_accuracy_pct": round(momentum_directional_correct / momentum_directional_total * 100, 1) if momentum_directional_total else None,
+        "model_beats_zero_change_baseline": beats_zero,
+        "model_beats_momentum_baseline": beats_momentum,
+        "reliability_status": reliability_status,
+        "minimum_forecasts_for_monitoring": minimum_forecasts,
+        "minimum_directional_samples_for_monitoring": minimum_directional_samples,
+        "minimum_baseline_samples_for_monitoring": minimum_forecasts,
+        "method": "Price-only walk-forward retrospective evaluation using earlier dated USD price observations. Each outcome is bounded to the requested 30-day horizon plus at most 7 days. The momentum baseline carries the prior 7-day percentage change forward linearly to the forecast horizon. Model and momentum MAE are compared on identical paired samples. Adjacent forecast windows overlap, so results are descriptive rather than independent-trial significance estimates. News is not replayed because historical catalyst snapshots are not yet archived. Historical fit is not a guarantee of future performance.",
+        "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
+        "status": "ready" if total else "collecting_history",
+    }
+
+
 @router.get("/evaluation")
 def evaluate_market_model(
     days: int = Query(default=365, ge=60, le=1825),
@@ -761,45 +871,7 @@ def evaluate_market_model(
             result["printing_id"] = printing.scryfall_id
             result["set_code"] = printing.set_code
             evaluations.append(result)
-    total = sum(item["evaluated_forecasts"] for item in evaluations)
-    directional_total = sum(item["directional_samples"] for item in evaluations)
-    correct = sum(item["directional_correct"] for item in evaluations)
-    up_samples = sum(item.get("up_directional_samples", 0) for item in evaluations)
-    up_correct = sum(item.get("up_directional_correct", 0) for item in evaluations)
-    down_samples = sum(item.get("down_directional_samples", 0) for item in evaluations)
-    down_correct = sum(item.get("down_directional_correct", 0) for item in evaluations)
-    error_p80s = [item["forecast_error_p80_pct"] for item in evaluations if item.get("forecast_error_p80_pct") is not None]
-    weighted_errors = sum((item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
-    weighted_zero_baseline_errors = sum((item["zero_change_baseline_mae_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
-    momentum_baseline_total = sum(item["momentum_baseline_samples"] for item in evaluations)
-    weighted_momentum_errors = sum((item["momentum_baseline_mae_pct"] or 0) * item["momentum_baseline_samples"] for item in evaluations)
-    momentum_directional_total = sum(item["momentum_baseline_directional_samples"] for item in evaluations)
-    momentum_directional_correct = sum(item["momentum_baseline_directional_correct"] for item in evaluations)
-    model_mae = weighted_errors / total if total else None
-    zero_baseline_mae = weighted_zero_baseline_errors / total if total else None
-    return {
-        "horizon_days": 30,
-        "tracked_printings_checked": len(tracked),
-        "printings_with_backtest": len(evaluations),
-        "evaluated_forecasts": total,
-        "directional_samples": directional_total,
-        "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
-        "up_directional_samples": up_samples,
-        "up_directional_accuracy_pct": round(up_correct / up_samples * 100, 1) if up_samples else None,
-        "down_directional_samples": down_samples,
-        "down_directional_accuracy_pct": round(down_correct / down_samples * 100, 1) if down_samples else None,
-        "forecast_error_p80_pct": round(median(error_p80s), 1) if error_p80s else None,
-        "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
-        "zero_change_baseline_mae_pct": round(zero_baseline_mae, 2) if zero_baseline_mae is not None else None,
-        "momentum_baseline_samples": momentum_baseline_total,
-        "momentum_baseline_mae_pct": round(weighted_momentum_errors / momentum_baseline_total, 2) if momentum_baseline_total else None,
-        "momentum_baseline_directional_samples": momentum_directional_total,
-        "momentum_baseline_directional_accuracy_pct": round(momentum_directional_correct / momentum_directional_total * 100, 1) if momentum_directional_total else None,
-        "model_beats_zero_change_baseline": model_mae < zero_baseline_mae if model_mae is not None and zero_baseline_mae is not None else None,
-        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier dated TCGplayer retail USD observations (Cardbase historical archive plus Scryfall daily snapshots where available), then compares its 30-day projection with the first available observation on or after day 30. Includes zero-change and prior-7-day-momentum baselines. Samples overlap across adjacent forecast dates, so results are descriptive rather than independent-trial significance estimates. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
-        "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
-        "status": "ready" if total else "collecting_history",
-    }
+    return summarize_market_evaluations(evaluations, len(tracked))
 
 
 def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str, dict[str, float]]:
