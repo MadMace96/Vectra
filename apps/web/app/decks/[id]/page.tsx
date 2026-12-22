@@ -174,7 +174,7 @@ export default function DecksPage() {
       const updateCard = (card: Card): Card => {
         const exactPrinting = card.printing?.id ? byId.get(card.printing.id) : undefined;
         const namedFallback = byCardName.get(card.name);
-        return { ...card, printing: hasMarketPrice(exactPrinting) ? exactPrinting : namedFallback || exactPrinting || card.printing };
+        return { ...card, printing: exactPrinting || namedFallback || card.printing };
       };
       setCards((current) => current.map(updateCard));
       setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, cards: deck.cards?.map(updateCard) } : deck));
