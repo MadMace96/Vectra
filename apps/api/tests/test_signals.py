@@ -12,6 +12,32 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_data")
         self.assertNotIn("projected_price", result)
 
+    def test_old_latest_observation_cannot_generate_a_current_forecast(self):
+        today = date(2026, 12, 22)
+        latest = today - timedelta(days=104)
+        points = [
+            {"date": latest - timedelta(days=99 - index), "price": 10 + index * 0.05}
+            for index in range(100)
+        ]
+        result = evaluate_price_series("Stale Historical Card", points, today)
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertEqual(result["price_freshness_status"], "stale")
+        self.assertEqual(result["latest_observation_age_days"], 104)
+        self.assertEqual(result["as_of"], latest.isoformat())
+        self.assertNotIn("projected_price", result)
+        self.assertIn("requires an observation within 7 days", result["reason"])
+
+    def test_recent_market_observation_is_explicitly_marked_fresh(self):
+        today = date(2026, 12, 22)
+        points = [
+            {"date": today - timedelta(days=6 - index), "price": 10 + index * 0.1}
+            for index in range(7)
+        ]
+        result = evaluate_price_series("Fresh Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertEqual(result["latest_observation_age_days"], 0)
+        self.assertEqual(result["price_freshness_status"], "fresh")
+
     def test_stale_gap_is_not_mislabeled_as_a_thirty_day_change(self):
         today = date(2026, 12, 22)
         points = [{"date": today - timedelta(days=91), "price": 8.0}]
