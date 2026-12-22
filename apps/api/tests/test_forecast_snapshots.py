@@ -7,8 +7,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import MARKET_FORECAST_MODEL_VERSION, router, snapshot_market_forecasts
-from app.models import ForecastSnapshot, ForecastSnapshotRun, TrackedPrinting
+from app.market import MARKET_FORECAST_MODEL_VERSION, get_forecast_snapshot_evaluation, router, snapshot_market_forecasts
+from app.models import ForecastSnapshot, ForecastSnapshotRun, PriceObservation, TrackedPrinting
 
 
 class ForecastSnapshotTests(unittest.TestCase):
@@ -61,6 +61,84 @@ class ForecastSnapshotTests(unittest.TestCase):
             "signal": "upside_watch",
             "news_catalysts": [{"title": "Example demand story", "impact_points": 1.0}],
         }
+
+    def test_live_snapshot_evaluation_uses_the_original_finish(self):
+        started = datetime(2026, 11, 1, 12, tzinfo=timezone.utc)
+        run = ForecastSnapshotRun(
+            snapshot_date=date(2026, 11, 1),
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=started,
+            finished_at=started,
+            status="completed",
+            tracked_count=2,
+            forecast_ready_count=2,
+            snapshot_count=2,
+            selection_policy="top_50_absolute_projected_change",
+        )
+        self.db.add(run)
+        self.db.flush()
+        self.db.add_all([
+            ForecastSnapshot(
+                run_id=run.id,
+                scryfall_id=self.printing_ids[0],
+                snapshot_at=started,
+                as_of=date(2026, 11, 1),
+                price_finish="normal",
+                latest_price=Decimal("10"),
+                projected_price=Decimal("11.5"),
+                projected_change_pct=Decimal("15"),
+                price_only_projected_change_pct=Decimal("18"),
+                news_catalyst_score=Decimal("1"),
+                confidence_pct=60,
+                signal="upside_watch",
+                feature_snapshot={},
+                forecast_payload={},
+            ),
+            ForecastSnapshot(
+                run_id=run.id,
+                scryfall_id=self.printing_ids[1],
+                snapshot_at=started,
+                as_of=date(2026, 11, 1),
+                price_finish="normal",
+                latest_price=Decimal("20"),
+                projected_price=Decimal("19"),
+                projected_change_pct=Decimal("-5"),
+                price_only_projected_change_pct=Decimal("-4"),
+                news_catalyst_score=Decimal("0"),
+                confidence_pct=55,
+                signal="downside_watch",
+                feature_snapshot={},
+                forecast_payload={},
+            ),
+            PriceObservation(
+                scryfall_id=self.printing_ids[0],
+                observed_on=date(2026, 12, 1),
+                captured_at=datetime(2026, 12, 1, 15, tzinfo=timezone.utc),
+                market_usd=Decimal("12"),
+                foil_usd=Decimal("100"),
+            ),
+            PriceObservation(
+                scryfall_id=self.printing_ids[1],
+                observed_on=date(2026, 12, 1),
+                captured_at=datetime(2026, 12, 1, 15, tzinfo=timezone.utc),
+                market_usd=None,
+                foil_usd=Decimal("30"),
+            ),
+        ])
+        self.db.commit()
+
+        result = get_forecast_snapshot_evaluation(limit_runs=40, db=self.db)
+        group = result["groups"][0]
+        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["snapshots_considered"], 2)
+        self.assertEqual(result["evaluated"], 1)
+        self.assertEqual(result["awaiting_price_observation"], 1)
+        self.assertEqual(group["mean_absolute_error_pct"], 5.0)
+        self.assertEqual(group["price_only_mean_absolute_error_pct"], 2.0)
+        self.assertEqual(group["zero_change_baseline_mae_pct"], 20.0)
+        self.assertEqual(group["directional_accuracy_pct"], 100.0)
+        self.assertEqual(group["news_overlay_mae_lift_pct"], -3.0)
 
     def test_snapshot_collection_is_an_authenticated_post_route(self):
         route = next(

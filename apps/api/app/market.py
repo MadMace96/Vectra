@@ -9,7 +9,7 @@ import secrets
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from statistics import median
+from statistics import mean, median
 from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import UUID
@@ -1384,4 +1384,170 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
         "snapshots_saved": len(forecasts),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
+    }
+
+
+
+@router.get("/forecasts/snapshots/evaluation")
+def get_forecast_snapshot_evaluation(
+    limit_runs: int = Query(default=40, ge=1, le=90),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Evaluate matured daily shortlist snapshots against the same saved finish."""
+    today = utc_now().date()
+    # Current snapshots use a 30-day horizon. Restrict the run lookup before
+    # loading price histories so recent, not-yet-matured rows do not dominate.
+    runs = list(db.scalars(
+        select(ForecastSnapshotRun)
+        .where(ForecastSnapshotRun.snapshot_date <= today - timedelta(days=30))
+        .order_by(ForecastSnapshotRun.snapshot_date.desc())
+        .limit(limit_runs)
+    ).all())
+    if not runs:
+        return {
+            "status": "warming_up",
+            "model_version": MARKET_FORECAST_MODEL_VERSION,
+            "matured_runs": 0,
+            "snapshots_considered": 0,
+            "evaluated": 0,
+            "awaiting_price_observation": 0,
+            "groups": [],
+            "note": "Forecast snapshots need to age through their 30-day horizon before live outcome evaluation is possible.",
+        }
+
+    run_by_id = {run.id: run for run in runs}
+    snapshots = list(db.scalars(
+        select(ForecastSnapshot)
+        .where(ForecastSnapshot.run_id.in_(list(run_by_id)))
+        .order_by(ForecastSnapshot.snapshot_at.desc())
+    ).all())
+    eligible = [
+        snapshot for snapshot in snapshots
+        if today >= snapshot.as_of + timedelta(days=run_by_id[snapshot.run_id].horizon_days)
+    ]
+    if not eligible:
+        return {
+            "status": "warming_up",
+            "model_version": MARKET_FORECAST_MODEL_VERSION,
+            "matured_runs": len(runs),
+            "snapshots_considered": len(snapshots),
+            "evaluated": 0,
+            "awaiting_price_observation": 0,
+            "groups": [],
+            "note": "No snapshots have reached their forecast horizon yet.",
+        }
+
+    target_dates = [
+        snapshot.as_of + timedelta(days=run_by_id[snapshot.run_id].horizon_days)
+        for snapshot in eligible
+    ]
+    histories = load_price_history_by_printing(
+        db,
+        list({snapshot.scryfall_id for snapshot in eligible}),
+        min(target_dates),
+    )
+    finish_fields = {"normal": "market_usd", "foil": "foil_usd", "etched": "etched_usd"}
+    grouped: dict[tuple[str, int], dict[str, Any]] = {}
+    awaiting_total = 0
+
+    for snapshot in eligible:
+        run = run_by_id[snapshot.run_id]
+        key = (run.model_version, run.horizon_days)
+        group = grouped.setdefault(key, {
+            "model_version": run.model_version,
+            "horizon_days": run.horizon_days,
+            "run_count": 0,
+            "snapshot_count": 0,
+            "evaluated": 0,
+            "awaiting_price_observation": 0,
+            "final_errors": [],
+            "price_only_errors": [],
+            "zero_change_errors": [],
+            "direction_correct": 0,
+            "news_overlay_lifts": [],
+        })
+        group["snapshot_count"] += 1
+
+        field = finish_fields.get(snapshot.price_finish)
+        if field is None or snapshot.latest_price is None or float(snapshot.latest_price) <= 0:
+            group["awaiting_price_observation"] += 1
+            awaiting_total += 1
+            continue
+
+        target_date = snapshot.as_of + timedelta(days=run.horizon_days)
+        last_allowed_date = target_date + timedelta(days=7)
+        actual_row = None
+        for row in histories.get(snapshot.scryfall_id, []):
+            if row.observed_on < target_date or row.observed_on > last_allowed_date:
+                continue
+            value = getattr(row, field, None)
+            if value is None:
+                continue
+            try:
+                candidate_price = float(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(candidate_price) and candidate_price > 0:
+                actual_row = row
+                break
+
+        if actual_row is None:
+            group["awaiting_price_observation"] += 1
+            awaiting_total += 1
+            continue
+
+        actual_price = float(getattr(actual_row, field))
+        actual_change = (actual_price / float(snapshot.latest_price) - 1.0) * 100.0
+        final_forecast = float(snapshot.projected_change_pct)
+        price_only_forecast = (
+            float(snapshot.price_only_projected_change_pct)
+            if snapshot.price_only_projected_change_pct is not None
+            else final_forecast
+        )
+        final_error = abs(final_forecast - actual_change)
+        price_only_error = abs(price_only_forecast - actual_change)
+        zero_error = abs(actual_change)
+        predicted_direction = 1 if final_forecast > 0 else -1 if final_forecast < 0 else 0
+        actual_direction = 1 if actual_change > 0 else -1 if actual_change < 0 else 0
+
+        group["evaluated"] += 1
+        group["final_errors"].append(final_error)
+        group["price_only_errors"].append(price_only_error)
+        group["zero_change_errors"].append(zero_error)
+        group["direction_correct"] += int(predicted_direction == actual_direction)
+        group["news_overlay_lifts"].append(price_only_error - final_error)
+
+    results = []
+    evaluated_total = 0
+    for group in grouped.values():
+        n = group["evaluated"]
+        evaluated_total += n
+        results.append({
+            "model_version": group["model_version"],
+            "horizon_days": group["horizon_days"],
+            "run_count": len({
+                snapshot.run_id for snapshot in eligible
+                if (run_by_id[snapshot.run_id].model_version, run_by_id[snapshot.run_id].horizon_days)
+                == (group["model_version"], group["horizon_days"])
+            }),
+            "snapshot_count": group["snapshot_count"],
+            "evaluated": n,
+            "awaiting_price_observation": group["awaiting_price_observation"],
+            "mean_absolute_error_pct": round(mean(group["final_errors"]), 3) if n else None,
+            "price_only_mean_absolute_error_pct": round(mean(group["price_only_errors"]), 3) if n else None,
+            "zero_change_baseline_mae_pct": round(mean(group["zero_change_errors"]), 3) if n else None,
+            "directional_accuracy_pct": round(group["direction_correct"] / n * 100, 1) if n else None,
+            "news_overlay_mae_lift_pct": round(mean(group["news_overlay_lifts"]), 3) if n else None,
+        })
+
+    results.sort(key=lambda item: (item["model_version"], item["horizon_days"]))
+    return {
+        "status": "evaluated" if evaluated_total else "awaiting_outcomes",
+        "matured_runs": len(runs),
+        "snapshots_considered": len(eligible),
+        "evaluated": evaluated_total,
+        "awaiting_price_observation": awaiting_total,
+        "outcome_grace_days": 7,
+        "groups": results,
+        "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after the target date. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
     }
