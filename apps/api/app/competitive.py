@@ -6,7 +6,6 @@ All records retain provider event time and retrieval time to support as-of
 analysis and prevent future-data leakage.
 """
 import hashlib
-import hmac
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -137,6 +136,7 @@ def import_topdeck_event(db: Session, payload: dict[str, Any]) -> dict[str, int]
 
     imported_decks = 0
     imported_cards = 0
+    occurrence_counts: dict[str, int] = {}
     for row in standings:
         if not isinstance(row, dict):
             continue
@@ -146,14 +146,12 @@ def import_topdeck_event(db: Session, payload: dict[str, Any]) -> dict[str, int]
         if not cards:
             continue
         list_hash = _key(repr(sorted((c["board"], c["card_name_key"], c["quantity"]) for c in cards)))
-        provider_player_id = str(row.get("id") or "")
-        if provider_player_id:
-            # Keyed pseudonym: raw provider IDs and player names never enter storage.
-            salt = (os.getenv("COMPETITIVE_HASH_SECRET") or os.getenv("VECTRA_API_TOKEN") or "merx-local-only").encode("utf-8")
-            deck_key = hmac.new(salt, f"{event.provider_event_id}:{provider_player_id}".encode("utf-8"), hashlib.sha256).hexdigest()
-        else:
-            standing = _positive_count(row.get("standing"))
-            deck_key = _key(f"{event.provider_event_id}:{standing}:{list_hash}")
+        # Use only public deck contents and tournament result fields for stable identity.
+        # Player names and IDs are deliberately ignored and never stored or hashed.
+        standing = _positive_count(row.get("standing"))
+        result_key = f"{event.provider_event_id}:{standing}:{row.get('wins')}:{row.get('draws')}:{row.get('losses')}:{list_hash}"
+        occurrence_counts[result_key] = occurrence_counts.get(result_key, 0) + 1
+        deck_key = _key(f"{result_key}:{occurrence_counts[result_key]}")
         deck = db.scalar(select(CompetitiveDeck).where(
             CompetitiveDeck.event_id == event.id,
             CompetitiveDeck.deck_key == deck_key,
