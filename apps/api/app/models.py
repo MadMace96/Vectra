@@ -44,6 +44,43 @@ class PriceObservation(Base):
     printing: Mapped[TrackedPrinting] = relationship(back_populates="observations")
 
 
+class CardbaseImportState(Base):
+    """Per-printing checkpoint for resumable Cardbase history imports."""
+    __tablename__ = "cardbase_import_states"
+
+    scryfall_id: Mapped[str] = mapped_column(ForeignKey("tracked_printings.scryfall_id", ondelete="CASCADE"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="running", index=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+    imported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    history_begins: Mapped[date | None] = mapped_column(Date)
+    as_of: Mapped[date | None] = mapped_column(Date)
+    series_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    point_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(String(1000))
+
+
+class ExternalPriceObservation(Base):
+    """Raw third-party historical price point; not USD-normalized until units are verified."""
+    __tablename__ = "external_price_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "scryfall_id", "vendor", "finish", "price_type", "currency", "observed_on",
+            name="uq_external_price_series_day",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scryfall_id: Mapped[str] = mapped_column(ForeignKey("tracked_printings.scryfall_id", ondelete="CASCADE"), nullable=False, index=True)
+    vendor: Mapped[str] = mapped_column(String(40), nullable=False)
+    finish: Mapped[str] = mapped_column(String(20), nullable=False)
+    price_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    observed_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    raw_price: Mapped[Decimal] = mapped_column(Numeric(20, 6), nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, default="cardbase")
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class NewsEvent(Base):
     """First-seen archive of research feed events for prospective catalyst evaluation."""
     __tablename__ = "market_news_events"
