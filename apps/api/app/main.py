@@ -14,6 +14,7 @@ from app.models import IngestionRun
 from app.cardbase import router as cardbase_router
 from app.competitive import router as competitive_router
 from app.card_intelligence import router as card_intelligence_router
+from app.market_drivers import router as market_drivers_router
 
 logger = logging.getLogger("merx.scheduler")
 EASTERN = ZoneInfo("America/New_York")
@@ -87,6 +88,7 @@ app.include_router(market_router)
 app.include_router(cardbase_router)
 app.include_router(competitive_router)
 app.include_router(card_intelligence_router)
+app.include_router(market_drivers_router)
 
 
 @app.on_event("startup")
