@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from botocore.exceptions import ClientError
@@ -115,7 +115,7 @@ def main() -> int:
 
     manifest = archive.write_month_partition(month, rows)
     archived_rows = archive.read_observations(
-        sorted({row.scryfall_id for row in rows}), month, end - __import__("datetime").timedelta(days=1)
+        sorted({row.scryfall_id for row in rows}), month, end - timedelta(days=1)
     )
     expected = sorted(row_signature(row) for row in rows)
     actual = sorted(row_signature(row) for row in archived_rows)
