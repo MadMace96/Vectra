@@ -129,7 +129,7 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
         "collector": {
             "status": "observed" if driver_by_dimension.get("collector") else "metadata_only" if printing_ids or collector_count else "not_measured",
             "evidence_count": len(printings) + collector_count + len(driver_by_dimension.get("collector", [])),
-            "sources": (["Scryfall printing metadata"] if printing_ids else []) + (["Scryfall collector attributes"] if collector_rows else []) + sorted({r.provider for r in driver_by_dimension.get("collector", [])}),
+            "sources": (["Scryfall printing metadata"] if printing_ids else []) + (["Scryfall collector attributes"] if collectible_rows else []) + sorted({r.provider for r in driver_by_dimension.get("collector", [])}),
             "latest_at": _latest([r.updated_at for r in printings] + [r.updated_at for r in collectible_rows] + [r.observed_at for r in driver_by_dimension.get("collector", [])]),
             "note": "Printing, rarity, treatment and art metadata describe potential appeal; they do not measure collector demand.",
         },
