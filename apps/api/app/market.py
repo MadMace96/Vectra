@@ -657,5 +657,10 @@ async def get_market_signals(
         "forecast_ready": len(forecasts),
         "insufficient_data": len(signals) - len(forecasts),
         "methodology": "Momentum and trend agreement adjusted for realized volatility, with a conservative recency-weighted news context overlay. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "research_articles": articles[:8],
+        "research_status": (
+            f"{min(len(articles), 8)} recent articles · exact-name collection matching"
+            if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
+        ),
         "signals": forecasts[:limit] + [item for item in signals if item.get("status") != "forecast"][:limit],
     }
