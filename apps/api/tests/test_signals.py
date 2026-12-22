@@ -47,9 +47,26 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(result["status"], "forecast")
         self.assertIsNotNone(result["price_high_90d"])
         self.assertIsNotNone(result["price_low_90d"])
+        self.assertEqual(result["range_observations_90d"], 90)
+        self.assertEqual(result["price_range_90d_status"], "complete")
         self.assertLess(result["drawdown_from_90d_high_pct"], 0)
         self.assertGreaterEqual(result["range_position_90d_pct"], 0)
         self.assertLessEqual(result["range_position_90d_pct"], 100)
+
+    def test_sparse_ninety_day_history_does_not_claim_a_reliable_price_range(self):
+        today = date(2026, 12, 22)
+        points = [{"date": today - timedelta(days=90), "price": 10.0}]
+        points.extend(
+            {"date": today - timedelta(days=7 - index), "price": 11.0 + index * 0.1}
+            for index in range(8)
+        )
+        result = evaluate_price_series("Sparse Range Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertEqual(result["range_observations_90d"], 8)
+        self.assertEqual(result["price_range_90d_status"], "sparse")
+        self.assertIsNone(result["price_high_90d"])
+        self.assertIsNone(result["drawdown_from_90d_high_pct"])
+        self.assertIsNotNone(result["change_90d_pct"])
 
     def test_partial_history_does_not_claim_a_full_ninety_day_price_range(self):
         today = date(2026, 12, 21)
@@ -63,6 +80,7 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIsNone(result["price_low_90d"])
         self.assertIsNone(result["drawdown_from_90d_high_pct"])
         self.assertIsNone(result["range_position_90d_pct"])
+        self.assertEqual(result["price_range_90d_status"], "partial")
 
     def test_positive_momentum_produces_upside_watch(self):
         today = date(2026, 12, 21)
@@ -302,6 +320,17 @@ class OpportunityClassificationTests(unittest.TestCase):
             "supply_data_fresh": False,
         })
         self.assertEqual(result["dip_type"], "longer_term_recovery_watch")
+
+    def test_high_demand_pullback_discloses_sparse_price_range_coverage(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
+            "change_7d_pct": -8, "change_30d_pct": 14, "change_90d_pct": 18,
+            "latest_price": 25, "edhrec_rank": 400,
+            "recent_printings_365d": 1, "supply_data_fresh": True,
+            "price_range_90d_status": "sparse",
+        })
+        self.assertEqual(result["dip_type"], "high_demand_pullback_watch")
+        self.assertIn("lacks enough observations to assess discount depth", result["dip_explanation"])
 
     def test_early_rebound_after_negative_quarter_is_not_high_demand_pullback(self):
         result = classify_market_opportunity({

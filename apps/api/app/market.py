@@ -42,7 +42,7 @@ MARKET_UNIVERSE_QUERIES = (
     {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
 )
 MARKET_UNIVERSE_PAGES_PER_QUERY = 3
-MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v4"
+MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v5"
 
 
 class TrackPrinting(BaseModel):
@@ -1585,7 +1585,8 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
                     "as_of", "price_finish", "input_watermark", "latest_price",
                     "change_7d_pct", "change_30d_pct", "change_90d_pct",
                     "price_high_90d", "price_low_90d", "drawdown_from_90d_high_pct",
-                    "range_position_90d_pct", "volatility_pct",
+                    "range_position_90d_pct", "range_observations_90d", "price_range_90d_status",
+                    "volatility_pct",
                     "observations", "history_days", "price_only_projected_change_pct",
                     "news_catalyst_score", "news_adjusted_projected_change_pct",
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
