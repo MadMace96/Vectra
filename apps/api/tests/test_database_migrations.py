@@ -80,7 +80,10 @@ class DatabaseMigrationTests(unittest.TestCase):
                 "ix_tracked_printings_scope",
                 {index["name"] for index in inspect(engine).get_indexes("tracked_printings")},
             )
-            self.assertNotIn("future_revision_table", inspect(engine).get_table_names())
+            migrated_tables = set(inspect(engine).get_table_names())
+            self.assertNotIn("future_revision_table", migrated_tables)
+            self.assertIn("forecast_snapshot_runs", migrated_tables)
+            self.assertIn("forecast_snapshots", migrated_tables)
         finally:
             Base.metadata.remove(future_table)
             engine.dispose()
