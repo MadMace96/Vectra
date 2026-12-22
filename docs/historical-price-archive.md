@@ -3,8 +3,8 @@
 ## Operating model
 
 PostgreSQL remains Vectra's operational store. The optional object archive stores
-monthly, gzip-compressed JSON Lines partitions under
-`external-price-observations/YYYY/MM.jsonl.gz`. Each row preserves the original
+monthly, gzip-compressed JSON Lines partitions split into 256 deterministic printing-ID shards under
+`external-price-observations/YYYY/MM/`. A month manifest is published last and lists only complete shards. Each row preserves the original
 printing ID, vendor, finish, price type, currency, observation date, raw decimal,
 provider, and capture timestamp. A sibling manifest records format version,
 row count, date bounds, and SHA-256 of the compressed object.
@@ -64,3 +64,22 @@ back and compares every natural key, raw decimal, provider, and capture time
 against PostgreSQL. A mismatch stops the process. The exporter never deletes
 PostgreSQL rows; a separate retention migration is still required and is not
 implemented in this phase.
+
+
+## Selective reads and request cost
+
+A single monolithic monthly gzip file would force every card-history request to
+download and decompress the entire month, even when the user requests one
+printing. That is not an acceptable query pattern. Format version 2 splits each
+month into 256 deterministic shards based on the printing ID. The reader derives
+the relevant shard IDs from the requested printings and fetches only those
+objects, with at most 16 concurrent reads. Each export uses a fresh versioned
+prefix, then atomically updates the month manifest, so readers never observe a
+mixture of old and new shard files during a replacement. This trades a bounded number of
+object requests for substantially less irrelevant data transfer and decompression.
+
+The archive remains disabled by default. Before enabling it in production, test
+representative single-card, 200-printing evaluation, and 2,000-printing signal
+requests against a populated test bucket. Record object GET count, compressed
+bytes read, p50/p95 endpoint latency, and forecast output parity against the
+PostgreSQL-only result. Tune shard count only from those measurements.
