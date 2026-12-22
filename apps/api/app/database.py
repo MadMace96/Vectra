@@ -51,6 +51,14 @@ def initialize_database() -> None:
             connection.execute(text(
                 "ALTER TABLE tracked_printings ADD COLUMN scope VARCHAR(20) NOT NULL DEFAULT 'user'"
             ))
+    if engine.dialect.name == "postgresql":
+        oracle_columns = {column["name"]: column for column in inspect(engine).get_columns("card_oracle_profiles")}
+        mana_value_type = str(oracle_columns.get("mana_value", {}).get("type", "")).lower()
+        if "numeric(8, 3)" in mana_value_type or "numeric(8,3)" in mana_value_type:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE card_oracle_profiles ALTER COLUMN mana_value TYPE NUMERIC(12, 3)"
+                ))
     with engine.begin() as connection:
         connection.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_tracked_printings_scope ON tracked_printings (scope)"
