@@ -261,6 +261,70 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(outcomes["sustained_reprint_overhang_watch"]["90_day_mean_actual_change_pct"], -25.0)
         self.assertEqual(outcomes["recovery_attempt_watch"]["90_day_continued_decline_rate_pct"], 100.0)
 
+    def test_candidate_rank_bands_measure_realized_move_and_directional_quality(self):
+        started = datetime(2026, 11, 1, 12, tzinfo=timezone.utc)
+        printing_ids = [
+            f"00000000-0000-0000-0000-{index:012d}"
+            for index in range(10, 16)
+        ]
+        self.db.add_all([
+            TrackedPrinting(
+                scryfall_id=printing_id, name=f"Ranked Card {index}", active=True,
+                created_at=started, last_seen_at=started,
+            )
+            for index, printing_id in enumerate(printing_ids)
+        ])
+        run = ForecastSnapshotRun(
+            snapshot_date=date(2026, 11, 1),
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=started,
+            finished_at=started,
+            status="completed",
+            tracked_count=6,
+            forecast_ready_count=6,
+            snapshot_count=6,
+            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+        )
+        self.db.add(run)
+        self.db.flush()
+        for index, printing_id in enumerate(printing_ids):
+            self.db.add(ForecastSnapshot(
+                run_id=run.id, scryfall_id=printing_id, snapshot_at=started,
+                as_of=date(2026, 11, 1), price_finish="normal",
+                latest_price=Decimal("10"), projected_price=Decimal("10.8"),
+                projected_change_pct=Decimal("8"), price_only_projected_change_pct=Decimal("8"),
+                news_catalyst_score=Decimal("0"), confidence_pct=60,
+                signal="upside_watch",
+                feature_snapshot={
+                    "opportunity_direction": "upside",
+                    "impact_score": float(6 - index),
+                },
+                forecast_payload={},
+            ))
+            actual_price = Decimal("11") if index < 3 else Decimal("10.1")
+            self.db.add(PriceObservation(
+                scryfall_id=printing_id, observed_on=date(2026, 12, 1),
+                captured_at=datetime(2026, 12, 1, 15, tzinfo=timezone.utc),
+                market_usd=actual_price,
+            ))
+        self.db.commit()
+
+        result = get_forecast_snapshot_evaluation(limit_runs=40, db=self.db)
+        rank_outcomes = result["groups"][0]["candidate_rank_outcomes"]
+        by_band = {
+            item["rank_band"]: item for item in rank_outcomes
+            if item["direction"] == "upside"
+        }
+        self.assertEqual(by_band["1-5"]["candidate_count"], 3)
+        self.assertEqual(by_band["6-10"]["candidate_count"], 3)
+        self.assertEqual(by_band["1-5"]["mean_absolute_actual_move_pct"], 10.0)
+        self.assertEqual(by_band["6-10"]["mean_absolute_actual_move_pct"], 1.0)
+        self.assertLess(
+            by_band["1-5"]["mean_absolute_error_pct"],
+            by_band["6-10"]["mean_absolute_error_pct"],
+        )
+
     def test_supply_collection_is_an_authenticated_post_route(self):
         route = next(
             route for route in router.routes
