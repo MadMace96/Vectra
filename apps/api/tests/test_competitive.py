@@ -36,7 +36,7 @@ class CompetitiveParsingTests(unittest.TestCase):
         self.assertEqual(event["provider_event_id"], "event-1")
         self.assertEqual(event["format"], "Modern")
         self.assertEqual(len(standings), 1)
-        self.assertNotIn("name", event)
+        self.assertNotIn("Private Player", repr(event))
 
     def test_future_event_is_rejected_to_protect_historical_evaluation(self):
         with self.assertRaisesRegex(ValueError, "future"):
