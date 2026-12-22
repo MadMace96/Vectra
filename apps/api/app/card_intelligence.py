@@ -6,16 +6,19 @@ so future improvements can be measured and backtested independently.
 """
 import hashlib
 import json
+import os
+import secrets
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field, HttpUrl
 
 from app.database import get_db
-from app.card_intelligence_models import CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
+from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
 
 router = APIRouter(prefix="/api/v1/intelligence", tags=["card intelligence"])
 ROLE_VERSION = "oracle-text-rules-v1"
@@ -170,7 +173,137 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
     else:
         for key, value in printing_values.items():
             setattr(printing, key, value)
+
+    collectible_values = {
+        "artist": str(card.get("artist") or "")[:180] or None,
+        "illustration_id": str(card.get("illustration_id") or "")[:36] or None,
+        "flavor_name": str(card.get("flavor_name") or "")[:300] or None,
+        "border_color": str(card.get("border_color") or "")[:30] or None,
+        "frame": str(card.get("frame") or "")[:30] or None,
+        "promo_types": card.get("promo_types") if isinstance(card.get("promo_types"), list) else [],
+        "full_art": bool(card.get("full_art", False)),
+        "textless": bool(card.get("textless", False)),
+        "story_spotlight": bool(card.get("story_spotlight", False)),
+        "variation": bool(card.get("variation", False)),
+        "security_stamp": str(card.get("security_stamp") or "")[:30] or None,
+        "watermark": str(card.get("watermark") or "")[:80] or None,
+        "flavor_text": _card_text(card, "flavor_text"),
+        "updated_at": now,
+    }
+    collectible = db.get(CardCollectibleProfile, scryfall_id)
+    collectible_cache = db.info.setdefault("_card_collectible_profiles", {})
+    if collectible is None:
+        collectible = collectible_cache.get(scryfall_id)
+    if collectible is None:
+        collectible = CardCollectibleProfile(scryfall_id=scryfall_id, **collectible_values)
+        db.add(collectible)
+        collectible_cache[scryfall_id] = collectible
+    else:
+        for key, value in collectible_values.items():
+            setattr(collectible, key, value)
+        collectible_cache[scryfall_id] = collectible
     return True
+
+
+
+
+
+class CulturalSignalInput(BaseModel):
+    scryfall_id: str | None = Field(default=None, min_length=1, max_length=36)
+    oracle_id: str | None = Field(default=None, min_length=1, max_length=36)
+    source: str = Field(min_length=2, max_length=80)
+    source_item_id: str = Field(min_length=1, max_length=180)
+    source_url: HttpUrl
+    category: str = Field(min_length=2, max_length=50)
+    theme_tags: list[str] = Field(default_factory=list, max_length=30)
+    headline: str = Field(min_length=3, max_length=500)
+    published_at: datetime | None = None
+    engagement_count: int | None = Field(default=None, ge=0)
+    mention_count: int | None = Field(default=None, ge=0)
+    sentiment: float | None = Field(default=None, ge=-1, le=1)
+    evidence_confidence: float = Field(default=0.5, ge=0, le=1)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+
+
+def require_intelligence_token(x_vectra_token: str | None = Header(default=None, alias="X-Vectra-Token")) -> None:
+    expected = os.getenv("VECTRA_API_TOKEN")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Cultural signal ingestion is not configured.")
+    if not x_vectra_token or not secrets.compare_digest(x_vectra_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid API token.")
+
+
+@router.post("/cultural-signals", dependencies=[Depends(require_intelligence_token)])
+def ingest_cultural_signal(payload: CulturalSignalInput, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Store sourced fandom/collector evidence; no unsourced popularity is inferred."""
+    if not payload.scryfall_id and not payload.oracle_id:
+        raise HTTPException(status_code=422, detail="Provide a printing ID or Oracle ID.")
+    if payload.scryfall_id and db.get(CardPrintingProfile, payload.scryfall_id) is None:
+        raise HTTPException(status_code=404, detail="Printing profile not found; sync its Scryfall metadata first.")
+    if payload.oracle_id and db.get(CardOracleProfile, payload.oracle_id) is None:
+        raise HTTPException(status_code=404, detail="Oracle profile not found; sync its Scryfall metadata first.")
+    source_url = str(payload.source_url)
+    if not source_url.startswith("https://"):
+        raise HTTPException(status_code=422, detail="Cultural evidence URLs must use HTTPS.")
+    if payload.scryfall_id and payload.oracle_id:
+        printing = db.get(CardPrintingProfile, payload.scryfall_id)
+        if printing.oracle_id and printing.oracle_id != payload.oracle_id:
+            raise HTTPException(status_code=422, detail="Printing and Oracle IDs do not refer to the same card.")
+    target_key = f"printing:{payload.scryfall_id}" if payload.scryfall_id else f"oracle:{payload.oracle_id}"
+    row = db.scalar(select(CardCulturalSignal).where(
+        CardCulturalSignal.source == payload.source,
+        CardCulturalSignal.source_item_id == payload.source_item_id,
+        CardCulturalSignal.target_key == target_key,
+    ))
+    values = payload.model_dump(exclude={"source_url"})
+    if payload.scryfall_id and not values.get("oracle_id"):
+        values["oracle_id"] = db.get(CardPrintingProfile, payload.scryfall_id).oracle_id
+    values["target_key"] = target_key
+    values["source_url"] = source_url
+    values["theme_tags"] = [tag[:80] for tag in payload.theme_tags]
+    if row is None:
+        row = CardCulturalSignal(**values)
+        db.add(row)
+    else:
+        for key, value in values.items():
+            setattr(row, key, value)
+        row.observed_at = utc_now()
+    db.commit()
+    return {"status": "stored", "signal_id": row.id, "source": row.source, "category": row.category}
+
+
+@router.get("/cards/{oracle_id}/cultural-signals")
+def get_cultural_signals(oracle_id: str, days: int = Query(default=90, ge=1, le=730), db: Session = Depends(get_db)) -> dict[str, Any]:
+    cutoff = utc_now() - timedelta(days=days)
+    rows = db.scalars(
+        select(CardCulturalSignal)
+        .where(
+            CardCulturalSignal.oracle_id == oracle_id,
+            CardCulturalSignal.observed_at >= cutoff,
+        )
+        .order_by(CardCulturalSignal.observed_at.desc())
+        .limit(100)
+    ).all()
+    return {
+        "oracle_id": oracle_id,
+        "lookback_days": days,
+        "evidence_count": len(rows),
+        "signals": [{
+            "source": row.source,
+            "source_item_id": row.source_item_id,
+            "source_url": row.source_url,
+            "category": row.category,
+            "theme_tags": row.theme_tags,
+            "headline": row.headline,
+            "published_at": row.published_at.isoformat() if row.published_at else None,
+            "observed_at": row.observed_at.isoformat(),
+            "engagement_count": row.engagement_count,
+            "mention_count": row.mention_count,
+            "sentiment": float(row.sentiment) if row.sentiment is not None else None,
+            "evidence_confidence": float(row.evidence_confidence),
+        } for row in rows],
+        "note": "Signals are source-attributed observations, not deduplicated unique collectors or proof of purchase demand.",
+    }
 
 
 @router.get("/cards/{oracle_id}")
@@ -188,6 +321,11 @@ def get_card_intelligence(oracle_id: str, db: Session = Depends(get_db)) -> dict
         .where(CardOracleSnapshot.oracle_id == oracle_id)
         .order_by(CardOracleSnapshot.captured_at.desc())
         .limit(25)
+    ).all()
+    collectible_rows = db.scalars(
+        select(CardCollectibleProfile)
+        .join(CardPrintingProfile, CardCollectibleProfile.scryfall_id == CardPrintingProfile.scryfall_id)
+        .where(CardPrintingProfile.oracle_id == oracle_id)
     ).all()
     return {
         "oracle_id": profile.oracle_id,
@@ -210,6 +348,22 @@ def get_card_intelligence(oracle_id: str, db: Session = Depends(get_db)) -> dict
             "profile_hash": row.profile_hash,
             "snapshot": row.snapshot,
         } for row in reversed(snapshots)],
+        "collector_attributes": [{
+            "scryfall_id": row.scryfall_id,
+            "artist": row.artist,
+            "illustration_id": row.illustration_id,
+            "flavor_name": row.flavor_name,
+            "border_color": row.border_color,
+            "frame": row.frame,
+            "promo_types": row.promo_types,
+            "full_art": row.full_art,
+            "textless": row.textless,
+            "story_spotlight": row.story_spotlight,
+            "variation": row.variation,
+            "security_stamp": row.security_stamp,
+            "watermark": row.watermark,
+            "flavor_text": row.flavor_text,
+        } for row in collectible_rows],
         "printings": [{
             "scryfall_id": row.scryfall_id,
             "set_code": row.set_code,
