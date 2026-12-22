@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
+from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -108,6 +109,7 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     now = utc_now()
     added = 0
     refreshed = 0
+    gameplay_profiles_updated = 0
     for card_id, card in discovered.items():
         row = db.get(TrackedPrinting, card_id)
         if row is None:
@@ -133,6 +135,8 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             row.active = True
             row.last_seen_at = now
             refreshed += 1
+        if upsert_scryfall_metadata(db, card):
+            gameplay_profiles_updated += 1
     if discovered:
         db.commit()
     return {
@@ -142,6 +146,7 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
         "discovered_printings": len(discovered),
         "new_market_printings": added,
         "refreshed_printings": refreshed,
+        "gameplay_profiles_updated": gameplay_profiles_updated,
         "errors": errors,
         "coverage_note": "Bounded Scryfall discovery ranked by EDHREC popularity and reported USD price; this is a growing candidate universe, not an exhaustive catalog of every paper printing.",
     }
@@ -291,6 +296,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
 
     updated = 0
     missing = 0
+    gameplay_profiles_updated = 0
     fallback_candidates: list[tuple[TrackedPrinting, dict[str, Any], PriceObservation]] = []
     fallback_handled: set[str] = set()
     today = datetime.now(timezone.utc).date()
@@ -313,6 +319,8 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
                     if not card:
                         missing += 1
                         continue
+                    if upsert_scryfall_metadata(db, card):
+                        gameplay_profiles_updated += 1
                     prices = card.get("prices") or {}
                     market = decimal_price(prices.get("usd"))
                     foil = decimal_price(prices.get("usd_foil"))
@@ -397,7 +405,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
         run.missing_price_count = missing
         run.finished_at = utc_now()
         db.commit()
-        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "market_universe": universe_sync}
+        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "gameplay_profiles_updated": gameplay_profiles_updated, "market_universe": universe_sync}
     except Exception as exc:
         db.rollback()
         run = db.get(IngestionRun, run.id)
