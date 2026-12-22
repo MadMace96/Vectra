@@ -59,6 +59,74 @@ def _canonical_price_points(points: list[dict[str, Any]]) -> list[dict[str, Any]
     return [selected[day][1] for day in sorted(selected)]
 
 
+def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
+    """Attach an explainable opportunity bucket and conservative dip taxonomy."""
+    if signal.get("status") != "forecast":
+        return signal
+
+    try:
+        projected = float(signal.get("projected_change_pct") or 0)
+    except (TypeError, ValueError, OverflowError):
+        projected = 0.0
+    if not math.isfinite(projected):
+        projected = 0.0
+
+    if projected >= 4.0:
+        direction = "upside"
+        dip_type = None
+        dip_explanation = None
+    elif projected <= -4.0:
+        direction = "downside"
+        recent_prints = signal.get("recent_printings_365d")
+        change_7d = signal.get("change_7d_pct")
+        change_30d = signal.get("change_30d_pct")
+        try:
+            recent_prints = int(recent_prints) if recent_prints is not None else None
+        except (TypeError, ValueError, OverflowError):
+            recent_prints = None
+
+        supply_fresh = bool(signal.get("supply_data_fresh"))
+        if supply_fresh and recent_prints is not None and recent_prints >= 3:
+            dip_type = "multiple_recent_printings"
+            dip_explanation = "Three or more distinct printings appeared in the last 365 days; additional supply may be pressuring price."
+        elif supply_fresh and recent_prints is not None and recent_prints >= 1:
+            dip_type = "recent_reprint_pressure"
+            dip_explanation = "A new printing appeared in the last 365 days; monitor whether added supply is overwhelming demand."
+        elif change_7d is not None and change_30d is not None and change_7d < 0 < change_30d:
+            try:
+                high_value = float(signal.get("latest_price") or 0) >= 10.0
+                edhrec_rank = int(signal.get("edhrec_rank")) if signal.get("edhrec_rank") is not None else None
+            except (TypeError, ValueError, OverflowError):
+                high_value, edhrec_rank = False, None
+            if supply_fresh and high_value and edhrec_rank is not None and edhrec_rank <= 1000:
+                dip_type = "high_demand_pullback_watch"
+                dip_explanation = "A $10+ card with a strong EDHREC popularity proxy is pulling back within a positive 30-day trend, with no recent reprint recorded. This is a watchlist candidate, not a buy signal."
+            else:
+                dip_type = "short_term_pullback"
+                dip_explanation = "The short-term price is falling while the 30-day trend remains positive; demand resilience still needs confirmation."
+        elif change_30d is not None and change_30d < 0:
+            dip_type = "persistent_downtrend"
+            dip_explanation = "Both the short-term forecast and 30-day trend are negative; recovery evidence is not established."
+        else:
+            dip_type = "unclassified_decline"
+            dip_explanation = "The decline does not yet have enough trend or supply evidence for a stronger classification."
+    else:
+        direction = "watch"
+        dip_type = None
+        dip_explanation = None
+
+    try:
+        confidence = max(0.0, min(100.0, float(signal.get("confidence_pct") or 0)))
+    except (TypeError, ValueError, OverflowError):
+        confidence = 0.0
+    signal["opportunity_direction"] = direction
+    signal["dip_type"] = dip_type
+    signal["dip_explanation"] = dip_explanation
+    # A transparent ranking heuristic, not a probability of profit.
+    signal["impact_score"] = round(abs(projected) * confidence / 100.0, 3)
+    return signal
+
+
 def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) -> dict[str, Any]:
     clean = _canonical_price_points(points)
     if not clean:
