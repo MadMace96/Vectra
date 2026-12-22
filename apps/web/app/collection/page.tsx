@@ -35,6 +35,7 @@ export default function CollectionPage() {
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Card | null>(null);
   const [printings, setPrintings] = useState<Printing[]>([]);
+  const [pendingPrinting, setPendingPrinting] = useState<Printing | null>(null);
   const [printingLoading, setPrintingLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [priceHistory, setPriceHistory] = useState<Record<string, PricePoint[]>>({});
@@ -317,8 +318,14 @@ export default function CollectionPage() {
     } finally { setRefreshingPrices(false); }
   }
   function choosePrinting(printing: Printing) {
-    setCards((current) => current.map((card) => card.name === printing.name ? {...card,printing} : card));
-    setSelected((current) => current ? {...current,printing} : current);
+    setPendingPrinting(printing);
+  }
+  function saveSelectedPrinting() {
+    if (!selected || !pendingPrinting) return;
+    setCards((current) => current.map((card) => card.name === selected.name ? {...card,printing:pendingPrinting,metadataLoaded:true} : card));
+    setSelected((current) => current ? {...current,printing:pendingPrinting} : current);
+    setPendingPrinting(null);
+    setStatus("Saved " + selected.name + " as " + (pendingPrinting.set_name || "the selected printing") + ".");
   }
   function clearCollection() {
     if (!window.confirm("Clear the collection saved in this browser?")) return;
@@ -373,7 +380,7 @@ export default function CollectionPage() {
         </details>
         <div className="results-line"><span>Showing {filtered.length.toLocaleString()} of {cards.length.toLocaleString()} unique names</span><span>{filtered.reduce((n,c)=>n+c.quantity,0).toLocaleString()} copies · Filtered TCGplayer Market Price: ${displayedValue.toFixed(2)}</span></div>
         <section className="collection-grid" aria-label="Collection cards">
-          {filtered.map((card)=><button className="inventory-card" type="button" key={card.name} onClick={()=>setSelected(card)}>
+          {filtered.map((card)=><button className="inventory-card" type="button" key={card.name} onClick={()=>{setSelected(card);setPendingPrinting(card.printing || null);}}>
             <img className="card-art" src={imageOf(card.printing,card.name)} alt={card.name} loading="lazy" />
             <b>×{card.quantity}</b><span>{card.name}</span><small className="inventory-meta">{card.printing?.set_name || "Loading set…"} · {card.printing?.rarity || "—"}</small><strong className="inventory-price">{marketPriceOf(card) ? "$"+marketPriceOf(card) : "No TCGplayer quote"}</strong>
           </button>)}
@@ -404,7 +411,7 @@ export default function CollectionPage() {
   })()}
 </section></div></div>
         <div className="printing-list-head"><h3>Available printings</h3><span>{printingLoading?"Loading versions…":`${printings.length} versions`}</span></div>
-        <div className="printing-list">{printings.map((printing)=><button type="button" className={selected.printing?.id===printing.id?"printing-option active":"printing-option"} key={printing.id} onClick={()=>choosePrinting(printing)}>
+        <div className="printing-list">{printings.map((printing)=><button type="button" className={(pendingPrinting?.id || selected.printing?.id)===printing.id?"printing-option active":"printing-option"} key={printing.id} onClick={()=>choosePrinting(printing)}>
           <img src={imageOf(printing,printing.name)} alt="" loading="lazy"/><span><b>{printing.set_name}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number} · {printing.rarity}{printing.finishes?.includes("foil")?" · Foil available":""}</small></span><strong>{printing.prices?.usd || printing.prices?.usd_foil || printing.prices?.usd_etched ? "$"+(printing.prices.usd || printing.prices.usd_foil || printing.prices.usd_etched) : "—"}</strong>
         </button>)}</div>
         {selected.printing?.purchase_uris?.tcgplayer && <a className="scryfall-link" href={selected.printing.purchase_uris.tcgplayer} target="_blank" rel="noreferrer">View on TCGplayer ↗</a>} <a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected.name+'"')} target="_blank" rel="noreferrer">View all printings on Scryfall ↗</a>
