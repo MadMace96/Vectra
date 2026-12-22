@@ -1757,42 +1757,105 @@ def get_forecast_snapshot_evaluation(
                 "rebounded": 0,
                 "continued_decline": 0,
                 "flat": 0,
+                "90_day_evaluated": 0,
+                "90_day_awaiting_maturity": 0,
+                "90_day_awaiting_price_observation": 0,
+                "90_day_actual_changes": [],
+                "90_day_rebounded": 0,
+                "90_day_continued_decline": 0,
+                "90_day_flat": 0,
             })
             classification_group["snapshot_count"] += 1
 
         field = finish_fields.get(snapshot.price_finish)
-        if field is None or snapshot.latest_price is None or float(snapshot.latest_price) <= 0:
-            group["awaiting_price_observation"] += 1
-            awaiting_total += 1
-            if classification_group is not None:
-                classification_group["awaiting_price_observation"] += 1
-            continue
+        try:
+            baseline_price = float(snapshot.latest_price) if snapshot.latest_price is not None else None
+            baseline_valid = baseline_price is not None and math.isfinite(baseline_price) and baseline_price > 0
+        except (TypeError, ValueError, OverflowError):
+            baseline_price = None
+            baseline_valid = False
+
+        def find_target_price(target: date) -> float | None:
+            if field is None or not baseline_valid:
+                return None
+            last_allowed = target + timedelta(days=7)
+            for history_row in histories.get(snapshot.scryfall_id, []):
+                if history_row.observed_on < target or history_row.observed_on > last_allowed:
+                    continue
+                raw_value = getattr(history_row, field, None)
+                try:
+                    candidate = float(raw_value) if raw_value is not None else None
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if candidate is not None and math.isfinite(candidate) and candidate > 0:
+                    return candidate
+            return None
 
         target_date = snapshot.as_of + timedelta(days=run.horizon_days)
-        last_allowed_date = target_date + timedelta(days=7)
-        actual_row = None
-        for row in histories.get(snapshot.scryfall_id, []):
-            if row.observed_on < target_date or row.observed_on > last_allowed_date:
-                continue
-            value = getattr(row, field, None)
-            if value is None:
-                continue
-            try:
-                candidate_price = float(value)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if math.isfinite(candidate_price) and candidate_price > 0:
-                actual_row = row
-                break
-
-        if actual_row is None:
+        actual_price = find_target_price(target_date)
+        if actual_price is None:
             group["awaiting_price_observation"] += 1
             awaiting_total += 1
             if classification_group is not None:
                 classification_group["awaiting_price_observation"] += 1
-            continue
+        else:
+            actual_change = (actual_price / baseline_price - 1.0) * 100.0
+            final_forecast = float(snapshot.projected_change_pct)
+            price_only_forecast = (
+                float(snapshot.price_only_projected_change_pct)
+                if snapshot.price_only_projected_change_pct is not None
+                else final_forecast
+            )
+            final_error = abs(final_forecast - actual_change)
+            price_only_error = abs(price_only_forecast - actual_change)
+            zero_error = abs(actual_change)
+            raw_change_7d = (snapshot.feature_snapshot or {}).get("change_7d_pct")
+            if raw_change_7d is not None:
+                try:
+                    momentum_forecast = float(raw_change_7d) * (run.horizon_days / 7.0)
+                    if math.isfinite(momentum_forecast):
+                        group["momentum_errors"].append(abs(momentum_forecast - actual_change))
+                        group["momentum_final_errors"].append(final_error)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            predicted_direction = 1 if final_forecast > 0 else -1 if final_forecast < 0 else 0
+            actual_direction = 1 if actual_change > 0 else -1 if actual_change < 0 else 0
 
-        actual_price = float(getattr(actual_row, field))
+            group["evaluated"] += 1
+            group["final_errors"].append(final_error)
+            group["price_only_errors"].append(price_only_error)
+            group["zero_change_errors"].append(zero_error)
+            group["direction_correct"] += int(predicted_direction == actual_direction)
+            group["news_overlay_lifts"].append(price_only_error - final_error)
+            if classification_group is not None:
+                classification_group["evaluated"] += 1
+                classification_group["actual_changes"].append(actual_change)
+                classification_group["absolute_errors"].append(final_error)
+                if actual_change > 0:
+                    classification_group["rebounded"] += 1
+                elif actual_change < 0:
+                    classification_group["continued_decline"] += 1
+                else:
+                    classification_group["flat"] += 1
+
+        if classification_group is not None:
+            long_target = snapshot.as_of + timedelta(days=90)
+            if today < long_target:
+                classification_group["90_day_awaiting_maturity"] += 1
+            else:
+                long_price = find_target_price(long_target)
+                if long_price is None:
+                    classification_group["90_day_awaiting_price_observation"] += 1
+                else:
+                    long_change = (long_price / baseline_price - 1.0) * 100.0
+                    classification_group["90_day_evaluated"] += 1
+                    classification_group["90_day_actual_changes"].append(long_change)
+                    if long_change > 0:
+                        classification_group["90_day_rebounded"] += 1
+                    elif long_change < 0:
+                        classification_group["90_day_continued_decline"] += 1
+                    else:
+                        classification_group["90_day_flat"] += 1
         actual_change = (actual_price / float(snapshot.latest_price) - 1.0) * 100.0
         final_forecast = float(snapshot.projected_change_pct)
         price_only_forecast = (
@@ -1814,23 +1877,6 @@ def get_forecast_snapshot_evaluation(
                 pass
         predicted_direction = 1 if final_forecast > 0 else -1 if final_forecast < 0 else 0
         actual_direction = 1 if actual_change > 0 else -1 if actual_change < 0 else 0
-
-        group["evaluated"] += 1
-        group["final_errors"].append(final_error)
-        group["price_only_errors"].append(price_only_error)
-        group["zero_change_errors"].append(zero_error)
-        group["direction_correct"] += int(predicted_direction == actual_direction)
-        group["news_overlay_lifts"].append(price_only_error - final_error)
-        if classification_group is not None:
-            classification_group["evaluated"] += 1
-            classification_group["actual_changes"].append(actual_change)
-            classification_group["absolute_errors"].append(final_error)
-            if actual_change > 0:
-                classification_group["rebounded"] += 1
-            elif actual_change < 0:
-                classification_group["continued_decline"] += 1
-            else:
-                classification_group["flat"] += 1
 
     results = []
     evaluated_total = 0
@@ -1876,6 +1922,14 @@ def get_forecast_snapshot_evaluation(
                     "30_day_rebound_rate_pct": round(outcome["rebounded"] / outcome["evaluated"] * 100, 1) if outcome["evaluated"] else None,
                     "30_day_continued_decline_rate_pct": round(outcome["continued_decline"] / outcome["evaluated"] * 100, 1) if outcome["evaluated"] else None,
                     "30_day_flat_rate_pct": round(outcome["flat"] / outcome["evaluated"] * 100, 1) if outcome["evaluated"] else None,
+                    "90_day_evaluated": outcome["90_day_evaluated"],
+                    "90_day_awaiting_maturity": outcome["90_day_awaiting_maturity"],
+                    "90_day_awaiting_price_observation": outcome["90_day_awaiting_price_observation"],
+                    "90_day_mean_actual_change_pct": round(mean(outcome["90_day_actual_changes"]), 3) if outcome["90_day_evaluated"] else None,
+                    "90_day_median_actual_change_pct": round(median(outcome["90_day_actual_changes"]), 3) if outcome["90_day_evaluated"] else None,
+                    "90_day_rebound_rate_pct": round(outcome["90_day_rebounded"] / outcome["90_day_evaluated"] * 100, 1) if outcome["90_day_evaluated"] else None,
+                    "90_day_continued_decline_rate_pct": round(outcome["90_day_continued_decline"] / outcome["90_day_evaluated"] * 100, 1) if outcome["90_day_evaluated"] else None,
+                    "90_day_flat_rate_pct": round(outcome["90_day_flat"] / outcome["90_day_evaluated"] * 100, 1) if outcome["90_day_evaluated"] else None,
                 }
                 for dip_type, outcome in sorted(group["downside_classifications"].items())
             ],
@@ -1890,5 +1944,5 @@ def get_forecast_snapshot_evaluation(
         "awaiting_price_observation": awaiting_total,
         "outcome_grace_days": 7,
         "groups": results,
-        "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after the target date. Downside classification rebound means the 30-day observed price finished above the snapshot price; continued decline means it finished below. These are descriptive rates, not proof of causation or investment probabilities, and require adequate sample counts. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
+        "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after each target date. 30-day and 90-day downside follow-through are measured against the original snapshot price; positive return means rebound and negative return means continued decline. The 90-day figures are realized outcomes, not a 90-day forecast. These are descriptive rates, not proof of causation or investment probabilities, and require adequate sample counts. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
     }
