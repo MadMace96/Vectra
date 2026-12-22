@@ -4,5 +4,8 @@
       "path": "/api/market/ingest",
       "schedule": "17 7 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": false
+  }
 }
