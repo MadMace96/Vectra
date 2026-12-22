@@ -69,6 +69,9 @@ class PriceSignalTests(unittest.TestCase):
         result = backtest_price_series("Rising Card", points, horizon_days=30)
         self.assertGreater(result["evaluated_forecasts"], 0)
         self.assertIsNotNone(result["mean_absolute_error_pct"])
+        self.assertIsNotNone(result["zero_change_baseline_mae_pct"])
+        self.assertIsNotNone(result["momentum_baseline_mae_pct"])
+        self.assertIn(result["model_beats_zero_change_baseline"], (True, False))
         self.assertTrue(all(sample["target_date"] > sample["as_of"] for sample in result["recent_samples"]))
 
     def test_flat_series_is_neutral(self):
