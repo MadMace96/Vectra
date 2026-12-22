@@ -374,3 +374,45 @@
 
 /* The result-count line must scroll with the collection, not pin over cards. */
 .results-line{position:static;top:auto;z-index:auto;backdrop-filter:none;background:transparent}
+
+
+/* MERX market-first dashboard */
+.market-hero{grid-template-columns:minmax(0,1fr) 260px}
+.market-hero-stats{display:grid;gap:10px;align-content:center}
+.market-hero-stats>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border:1px solid #52637e66;border-radius:11px;background:#101c2dbb}
+.market-hero-stats b{font-size:25px;color:#ffad70;font-variant-numeric:tabular-nums}
+.market-hero-stats span{font-size:11px;color:#c3ccda}
+.market-opportunities{margin:28px 0}
+.opportunity-filters{display:flex;gap:6px;flex-wrap:wrap}
+.opportunity-filters button{padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#101a2a;color:var(--muted);font-size:10px;cursor:pointer}
+.opportunity-filters button.active{border-color:#c9824e;color:#ffbd8a;background:#2b211c}
+.opportunity-group{margin:20px 0 28px}
+.opportunity-group-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.opportunity-group-heading h3{font-size:15px;margin:0}
+.opportunity-group-heading span{font-size:10px;color:var(--muted)}
+.opportunity-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.opportunity-card{display:grid;grid-template-columns:132px minmax(0,1fr);gap:13px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:13px;background:linear-gradient(145deg,#121e30,#0d1523)}
+.opportunity-art-wrap{position:relative;align-self:start}
+.opportunity-art{display:block;width:100%;aspect-ratio:5/7;object-fit:contain;border-radius:8px;background:#18253a}
+.opportunity-direction{position:absolute;left:5px;right:5px;bottom:6px;padding:5px 4px;border-radius:6px;text-align:center;font-size:9px;font-weight:800;background:#172438eF;color:#d5deeb}
+.opportunity-direction.up{background:#14382deF;color:#82e2b7}
+.opportunity-direction.down{background:#432323eF;color:#ffaaa4}
+.opportunity-content{display:flex;flex-direction:column;min-width:0}
+.opportunity-card-heading{display:flex;align-items:start;justify-content:space-between;gap:8px}
+.opportunity-card-heading h3{font-size:14px;line-height:1.3;margin:1px 0 4px;overflow-wrap:anywhere}
+.opportunity-card-heading small{font-size:9px;color:var(--muted)}
+.opportunity-change{font-size:17px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
+.opportunity-change.positive{color:#75d9a8}.opportunity-change.negative{color:#f18d88}
+.opportunity-prices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0;padding:9px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.opportunity-prices span{display:grid;gap:4px;min-width:0}
+.opportunity-prices small{font-size:8px;color:var(--muted)}
+.opportunity-prices b{font-size:11px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.opportunity-reasons{display:grid;gap:5px}
+.opportunity-reasons>b{font-size:10px;color:#ffbd8a}
+.opportunity-reasons p{margin:0;color:#b8c4d4;font-size:9px;line-height:1.45}
+.opportunity-reasons a{color:#ffbd8a;text-decoration:underline;text-underline-offset:2px}
+.opportunity-footer{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:10px;color:var(--muted);font-size:8px}
+.opportunity-footer span:first-child{color:#ffbd8a}
+.market-lower-grid{grid-template-columns:1fr 1fr}
+@media(max-width:900px){.market-hero{grid-template-columns:minmax(0,1fr) 210px}.opportunity-grid{grid-template-columns:1fr}}
+@media(max-width:620px){.market-hero{grid-template-columns:1fr}.market-hero-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.market-hero-stats>div{display:grid;gap:4px;padding:9px}.market-hero-stats b{font-size:20px}.market-hero-stats span{font-size:8px}.market-opportunities .dashboard-section-head{display:grid}.opportunity-filters{width:100%}.opportunity-filters button{flex:1;padding:9px 5px}.opportunity-card{grid-template-columns:100px minmax(0,1fr);gap:10px;padding:9px}.opportunity-card-heading h3{font-size:12px}.opportunity-change{font-size:14px}.opportunity-prices{gap:4px}.opportunity-prices b{font-size:9px}.opportunity-prices small{font-size:7px}.market-lower-grid{grid-template-columns:1fr}}
