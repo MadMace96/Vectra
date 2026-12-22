@@ -64,3 +64,49 @@ class CardOracleSnapshot(Base):
     profile_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
     snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+
+class CardCollectibleProfile(Base):
+    """Printing-level collector attributes; these describe appeal, not demand itself."""
+    __tablename__ = "card_collectible_profiles"
+
+    scryfall_id: Mapped[str] = mapped_column(ForeignKey("tracked_printings.scryfall_id", ondelete="CASCADE"), primary_key=True)
+    artist: Mapped[str | None] = mapped_column(String(180))
+    illustration_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    flavor_name: Mapped[str | None] = mapped_column(String(300))
+    border_color: Mapped[str | None] = mapped_column(String(30))
+    frame: Mapped[str | None] = mapped_column(String(30))
+    promo_types: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    full_art: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    textless: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    story_spotlight: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    variation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    security_stamp: Mapped[str | None] = mapped_column(String(30))
+    watermark: Mapped[str | None] = mapped_column(String(80))
+    flavor_text: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class CardCulturalSignal(Base):
+    """Timestamped, sourced fandom/collector attention evidence for a card or printing."""
+    __tablename__ = "card_cultural_signals"
+    __table_args__ = (UniqueConstraint("source", "source_item_id", "target_key", name="uq_card_cultural_source_target"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scryfall_id: Mapped[str | None] = mapped_column(ForeignKey("tracked_printings.scryfall_id", ondelete="CASCADE"), index=True)
+    oracle_id: Mapped[str | None] = mapped_column(ForeignKey("card_oracle_profiles.oracle_id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    source_item_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    theme_tags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    headline: Mapped[str] = mapped_column(String(500), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+    engagement_count: Mapped[int | None] = mapped_column(Integer)
+    mention_count: Mapped[int | None] = mapped_column(Integer)
+    sentiment: Mapped[float | None] = mapped_column(Numeric(5, 4))
+    evidence_confidence: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False, default=0.5)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
