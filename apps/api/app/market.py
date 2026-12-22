@@ -1633,7 +1633,7 @@ def get_market_signals(
 @router.post("/forecasts/snapshot", dependencies=[Depends(require_ingestion_token)])
 def snapshot_market_forecasts(
     db: Session = Depends(get_db),
-    rebuild_empty: bool = Query(default=False),
+    rebuild_empty: bool = False,
 ) -> dict[str, Any]:
     """Persist a daily snapshot; only an empty run may be explicitly re-evaluated."""
     generated_at = utc_now()
