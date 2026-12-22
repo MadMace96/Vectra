@@ -12,7 +12,7 @@ type Printing = {
 type OwnedCard = { name: string; quantity: number; printing?: Printing };
 type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };
 type MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[]; news_catalyst_score?: number; news_catalysts?: { title: string; url: string; label: string; impact_points: number }[] };
-type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
+type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };\ntype ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -32,7 +32,7 @@ export default function Home() {
   const [signals, setSignals] = useState<MarketSignal[]>([]);
   const [signalsStatus, setSignalsStatus] = useState("Loading tracked market signals…");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
-  const [researchStatus, setResearchStatus] = useState("Loading MTG research…");
+  const [researchStatus, setResearchStatus] = useState("Loading MTG research…");\n  const [evaluation, setEvaluation] = useState<ModelEvaluation | null>(null);
 
   useEffect(() => {
     try {
@@ -71,7 +71,7 @@ export default function Home() {
       .catch((error) => {
         if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable.");
       });
-    fetch("/api/market/research?limit=8", { cache: "no-store" })
+    fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Model evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => { if (!cancelled) setEvaluation({ status: "collecting_history", evaluated_forecasts: 0, directional_accuracy_pct: null, mean_absolute_error_pct: null, printings_with_backtest: 0 }); });\n    fetch("/api/market/research?limit=8", { cache: "no-store" })
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.detail || result.error || "Market research is unavailable.");
@@ -144,7 +144,7 @@ export default function Home() {
           <p className="sub">Momentum-based estimates from your tracked printings. Signals require at least seven daily observations; confidence is a data-quality score, not a probability of profit.</p>
           <div className="intel-status-list">
             <div><span className="intel-indicator active"/> <span><b>Price history</b><small>Daily TCGplayer Market Price via Scryfall / TCGCSV</small></span><em>Connected</em></div>
-            <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>
+            <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>\n            <div><span className="intel-indicator"/> <span><b>Historical validation</b><small>{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " walk-forward 30-day forecasts across " + evaluation.printings_with_backtest + " printings" : "Collecting enough daily history to test past forecasts"}</small></span><em>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "% direction" : "Pending"}</em></div>
           </div>
           <div className="market-signal-list">
             {signals.length ? signals.slice(0, 5).map((signal) => <div className="market-signal-row" key={signal.name}>
