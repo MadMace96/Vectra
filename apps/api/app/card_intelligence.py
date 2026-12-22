@@ -183,6 +183,12 @@ def get_card_intelligence(oracle_id: str, db: Session = Depends(get_db)) -> dict
         .where(CardPrintingProfile.oracle_id == oracle_id)
         .order_by(CardPrintingProfile.released_at.desc().nullslast())
     ).all()
+    snapshots = db.scalars(
+        select(CardOracleSnapshot)
+        .where(CardOracleSnapshot.oracle_id == oracle_id)
+        .order_by(CardOracleSnapshot.captured_at.desc())
+        .limit(25)
+    ).all()
     return {
         "oracle_id": profile.oracle_id,
         "name": profile.name,
@@ -199,6 +205,11 @@ def get_card_intelligence(oracle_id: str, db: Session = Depends(get_db)) -> dict
         "role_classifier": profile.role_version,
         "reserved_list": profile.reserved_list,
         "updated_at": profile.updated_at.isoformat(),
+        "history": [{
+            "captured_at": row.captured_at.isoformat(),
+            "profile_hash": row.profile_hash,
+            "snapshot": row.snapshot,
+        } for row in reversed(snapshots)],
         "printings": [{
             "scryfall_id": row.scryfall_id,
             "set_code": row.set_code,
