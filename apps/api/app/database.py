@@ -1,6 +1,6 @@
 import os
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 
@@ -41,7 +41,16 @@ def get_session_factory():
 def initialize_database() -> None:
     from app import models  # noqa: F401
 
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    # Lightweight additive migration for existing installations. create_all()
+    # creates new tables but intentionally does not add columns to old tables.
+    columns = {column["name"] for column in inspect(engine).get_columns("tracked_printings")}
+    if "scope" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE tracked_printings ADD COLUMN scope VARCHAR(20) NOT NULL DEFAULT 'user'"
+            ))
 
 
 def get_db():
