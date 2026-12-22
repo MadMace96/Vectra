@@ -23,6 +23,7 @@ MAX_BATCH_SIZE = 25
 REQUEST_INTERVAL_SECONDS = 1.1
 _import_lock = asyncio.Lock()
 _worker_scheduled = False
+_watchdog_task: asyncio.Task | None = None
 
 
 def _as_date(value: Any) -> date | None:
@@ -344,6 +345,34 @@ async def _run_full_import(job_id: int, days: int) -> None:
                 db.commit()
     finally:
         _worker_scheduled = False
+
+
+async def _cardbase_worker_watchdog() -> None:
+    """Resume a checkpointed import if a deployment kills its previous worker."""
+    global _worker_scheduled
+    while True:
+        await asyncio.sleep(30)
+        if _worker_scheduled or _import_lock.locked():
+            continue
+        factory = get_session_factory()
+        job_id = None
+        days = 183
+        with factory() as db:
+            latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+            latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+            if latest_job and latest_job.status == "running" and not _has_recent_worker_activity(latest_job, latest_state):
+                job_id = latest_job.id
+                days = latest_job.days
+                _worker_scheduled = True
+        if job_id is not None:
+            await _run_full_import(job_id, days)
+
+
+@router.on_event("startup")
+async def start_cardbase_worker_watchdog() -> None:
+    global _watchdog_task
+    if _watchdog_task is None or _watchdog_task.done():
+        _watchdog_task = asyncio.create_task(_cardbase_worker_watchdog())
 
 
 @router.post("/import/start", dependencies=[Depends(require_ingestion_token)])
