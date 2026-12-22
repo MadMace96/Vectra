@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db, get_session_factory
-from app.market import require_ingestion_token
+from app.market import build_market_signals_payload, require_ingestion_token
 from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting, utc_now
 
 router = APIRouter(
@@ -462,22 +462,36 @@ async def _import_batch(
     limit: int,
     days: int,
     retry_failed: bool,
+    printing_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     headers = _cardbase_headers()
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
 
-    attempted = select(CardbaseImportState.scryfall_id)
-    if not retry_failed:
-        attempted = attempted.where(CardbaseImportState.status.in_(("completed", "failed")))
+    if printing_ids is not None:
+        candidate_query = select(TrackedPrinting).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scryfall_id.in_(list(dict.fromkeys(printing_ids))),
+        )
+        if retry_failed:
+            candidate_query = candidate_query.join(
+                CardbaseImportState,
+                CardbaseImportState.scryfall_id == TrackedPrinting.scryfall_id,
+            ).where(CardbaseImportState.status == "failed")
+        candidates = list(db.scalars(
+            candidate_query.order_by(TrackedPrinting.scryfall_id.asc()).limit(limit)
+        ).all())
     else:
-        attempted = attempted.where(CardbaseImportState.status == "completed")
-
-    candidates = list(db.scalars(
-        select(TrackedPrinting)
-        .where(TrackedPrinting.active.is_(True), ~TrackedPrinting.scryfall_id.in_(attempted))
-        .order_by(TrackedPrinting.scryfall_id.asc())
-        .limit(limit)
-    ).all())
+        attempted = select(CardbaseImportState.scryfall_id)
+        if not retry_failed:
+            attempted = attempted.where(CardbaseImportState.status.in_(("completed", "failed")))
+        else:
+            attempted = attempted.where(CardbaseImportState.status == "completed")
+        candidates = list(db.scalars(
+            select(TrackedPrinting)
+            .where(TrackedPrinting.active.is_(True), ~TrackedPrinting.scryfall_id.in_(attempted))
+            .order_by(TrackedPrinting.scryfall_id.asc())
+            .limit(limit)
+        ).all())
 
     if not candidates:
         return {
@@ -705,6 +719,105 @@ async def _run_full_import(job_id: int, days: int, owner_token: str) -> None:
         _worker_scheduled = False
 
 
+async def _run_candidate_refresh(
+    job_id: int,
+    days: int,
+    printing_ids: list[str],
+    owner_token: str,
+) -> None:
+    """Refresh only a persisted shortlist cohort, with one bounded failed retry."""
+    global _worker_scheduled
+    factory = get_session_factory()
+    try:
+        async with _import_lock:
+            with factory() as db:
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
+                job = db.get(CardbaseImportJob, job_id)
+                if job is None:
+                    raise RuntimeError("Cardbase candidate refresh checkpoint disappeared.")
+                job.error_message = None
+                db.commit()
+
+                result = await _import_batch(
+                    db, len(printing_ids), days, False, printing_ids=printing_ids
+                )
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
+                job = db.get(CardbaseImportJob, job_id)
+                if job is None:
+                    raise RuntimeError("Cardbase candidate refresh checkpoint disappeared.")
+                job.attempted_printings += int(result.get("attempted", 0))
+                job.failed_printings += int(result.get("failed", 0))
+                job.imported_points += int(result.get("points_processed", 0))
+                if result.get("status") == "rate_limited":
+                    job.status = "running"
+                    job.finished_at = None
+                    job.error_message = "Cardbase rate limit reached; the bounded candidate cohort will resume after cooldown."
+                    db.commit()
+                    return
+                db.commit()
+
+                failed_ids = list(db.scalars(
+                    select(CardbaseImportState.scryfall_id).where(
+                        CardbaseImportState.scryfall_id.in_(printing_ids),
+                        CardbaseImportState.status == "failed",
+                    )
+                ).all())
+                if failed_ids:
+                    retry_result = await _import_batch(
+                        db, len(failed_ids), days, True, printing_ids=failed_ids
+                    )
+                    if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                        return
+                    job = db.get(CardbaseImportJob, job_id)
+                    if job is None:
+                        raise RuntimeError("Cardbase candidate refresh checkpoint disappeared.")
+                    job.attempted_printings += int(retry_result.get("attempted", 0))
+                    job.failed_printings += int(retry_result.get("failed", 0))
+                    job.imported_points += int(retry_result.get("points_processed", 0))
+                    if retry_result.get("status") == "rate_limited":
+                        job.status = "running"
+                        job.finished_at = None
+                        job.error_message = "Cardbase rate limit reached during the bounded retry; the cohort will resume after cooldown."
+                        db.commit()
+                        return
+                    db.commit()
+
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.failed_printings = int(db.scalar(
+                        select(func.count())
+                        .select_from(CardbaseImportState)
+                        .where(
+                            CardbaseImportState.scryfall_id.in_(printing_ids),
+                            CardbaseImportState.status == "failed",
+                        )
+                    ) or 0)
+                    job.status = "completed" if job.failed_printings == 0 else "completed_with_errors"
+                    job.finished_at = utc_now()
+                    db.commit()
+    except Exception as exc:
+        with factory() as db:
+            if _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.status = "failed"
+                    job.error_message = str(exc)[:1000]
+                    job.finished_at = utc_now()
+                    db.commit()
+    finally:
+        try:
+            with factory() as db:
+                _release_cardbase_worker_lease(db, owner_token, job_id)
+                db.commit()
+        except Exception:
+            pass
+        _worker_scheduled = False
+
+
 async def _cardbase_worker_watchdog() -> None:
     """Resume a checkpointed import only after acquiring its database lease."""
     global _worker_scheduled
@@ -716,6 +829,7 @@ async def _cardbase_worker_watchdog() -> None:
             factory = get_session_factory()
             job_id = None
             days = 183
+            scope_ids = None
             owner_token = secrets.token_urlsafe(32)
             with factory() as db:
                 latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
@@ -728,11 +842,15 @@ async def _cardbase_worker_watchdog() -> None:
                     db.commit()
                     job_id = latest_job.id
                     days = latest_job.days
+                    scope_ids = latest_job.scope_ids
                     _worker_scheduled = True
                 else:
                     db.rollback()
             if job_id is not None:
-                await _run_full_import(job_id, days, owner_token)
+                if scope_ids:
+                    await _run_candidate_refresh(job_id, days, scope_ids, owner_token)
+                else:
+                    await _run_full_import(job_id, days, owner_token)
         except Exception:
             continue
 
@@ -764,7 +882,10 @@ def start_full_cardbase_import(
             return {"status": "already_running", "job_id": latest.id}
         db.commit()
         _worker_scheduled = True
-        background_tasks.add_task(_run_full_import, latest.id, latest.days, owner_token)
+        if latest.scope_ids:
+            background_tasks.add_task(_run_candidate_refresh, latest.id, latest.days, latest.scope_ids, owner_token)
+        else:
+            background_tasks.add_task(_run_full_import, latest.id, latest.days, owner_token)
         return {
             "status": "resumed",
             "job_id": latest.id,
@@ -788,3 +909,106 @@ def start_full_cardbase_import(
         "days": days,
         "message": "Background import started under a database-backed lease. Progress is durable per printing and can resume after interruption.",
     }
+
+def _select_candidate_refresh_scope(
+    db: Session,
+    signals: list[dict[str, Any]],
+    now: datetime | None = None,
+    limit: int = 10,
+    refresh_interval_days: int = 7,
+) -> tuple[list[str], int, int]:
+    candidate_ids = list(dict.fromkeys(
+        str(item.get("printing_id")) for item in signals if item.get("printing_id")
+    ))
+    if not candidate_ids:
+        return [], 0, 0
+    refresh_cutoff = (now or utc_now()) - timedelta(days=refresh_interval_days)
+    recently_refreshed = set(db.scalars(
+        select(CardbaseImportState.scryfall_id).where(
+            CardbaseImportState.scryfall_id.in_(candidate_ids),
+            CardbaseImportState.status == "completed",
+            CardbaseImportState.imported_at >= refresh_cutoff,
+        )
+    ).all())
+    due_signals = [
+        item for item in signals
+        if item.get("printing_id") and str(item["printing_id"]) not in recently_refreshed
+    ]
+    upside = [item for item in due_signals if item.get("opportunity_direction") == "upside"]
+    downside = [item for item in due_signals if item.get("opportunity_direction") == "downside"]
+    selected = upside[:limit // 2] + downside[:limit // 2]
+    selected_ids = {str(item["printing_id"]) for item in selected}
+    remaining = sorted(
+        (item for item in due_signals if str(item["printing_id"]) not in selected_ids),
+        key=lambda item: (
+            float(item.get("impact_score") or 0),
+            float(item.get("confidence_pct") or 0),
+        ),
+        reverse=True,
+    )
+    selected.extend(remaining[:max(0, limit - len(selected))])
+    ids = list(dict.fromkeys(str(item["printing_id"]) for item in selected))[:limit]
+    upside_count = sum(1 for item in selected if item.get("opportunity_direction") == "upside")
+    downside_count = sum(1 for item in selected if item.get("opportunity_direction") == "downside")
+    return ids, upside_count, downside_count
+
+
+@router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
+def start_candidate_cardbase_refresh(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Refresh a small, balanced cohort of high-impact market candidates."""
+    global _worker_scheduled
+    latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    if (
+        _worker_scheduled or _import_lock.locked()
+        or (latest is not None and latest.status == "running")
+        or _has_recent_worker_activity(latest, latest_state)
+    ):
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+
+    payload = build_market_signals_payload(db, limit=15, days=90)
+    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    if not signals:
+        return {"status": "no_candidates", "candidate_count": 0, "refresh_limit": 10}
+
+    selected_ids_list, upside_count, downside_count = _select_candidate_refresh_scope(db, signals)
+    if not selected_ids_list:
+        return {
+            "status": "no_due_candidates",
+            "candidate_count": len(signals),
+            "refresh_limit": 10,
+            "refresh_interval_days": 7,
+        }
+
+    owner_token = secrets.token_urlsafe(32)
+    job = CardbaseImportJob(
+        status="running",
+        days=180,
+        started_at=utc_now(),
+        scope_ids=selected_ids_list,
+    )
+    db.add(job)
+    db.flush()
+    if not _acquire_cardbase_worker_lease(db, owner_token, job.id):
+        db.rollback()
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+    db.commit()
+    db.refresh(job)
+    _worker_scheduled = True
+    background_tasks.add_task(
+        _run_candidate_refresh, job.id, job.days, selected_ids_list, owner_token
+    )
+    return {
+        "status": "started",
+        "job_id": job.id,
+        "days": job.days,
+        "refreshing_printings": len(selected_ids_list),
+        "upside_printings": upside_count,
+        "downside_printings": downside_count,
+        "refresh_interval_days": 7,
+        "message": "Refreshing up to ten balanced high-impact candidates with recent Cardbase history.",
+    }
+

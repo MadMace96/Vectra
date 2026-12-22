@@ -57,6 +57,7 @@ class CardbaseImportJob(Base):
     failed_printings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     imported_points: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(String(1000))
+    scope_ids: Mapped[list[str] | None] = mapped_column(JSON)
 
 
 class CardbaseWorkerLease(Base):

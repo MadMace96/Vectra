@@ -3,13 +3,13 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
-from app.cardbase import _RequestPacer, _acquire_cardbase_worker_lease, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _upsert_series
+from app.cardbase import _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _upsert_series
 from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting
 
 
@@ -186,6 +186,83 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual((inserted, updated), (1, 0))
         rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
         self.assertEqual(rows[0].observed_on, date(2026, 7, 2))
+
+    def test_explicit_candidate_batch_refreshes_previously_completed_printing(self):
+        printing_id = "00000000-0000-0000-0000-000000000123"
+        now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        self.db.add(TrackedPrinting(
+            scryfall_id=printing_id, name="Candidate Card", set_code="tst",
+            collector_number="1", last_seen_at=now,
+        ))
+        self.db.add(CardbaseImportState(
+            scryfall_id=printing_id, status="completed",
+            attempted_at=now - timedelta(days=30),
+            imported_at=now - timedelta(days=30),
+        ))
+        self.db.commit()
+
+        payload = {
+            "data": {
+                "scryfall_id": printing_id,
+                "series": [{
+                    "vendor": "tcgplayer", "finish": "normal",
+                    "price_type": "retail", "currency": "USD",
+                    "points": [["2026-12-21", 12.5]],
+                }],
+            },
+            "meta": {"history_begins": "2026-12-21", "as_of": "2026-12-21"},
+        }
+        response = SimpleNamespace(
+            status_code=200, headers={},
+            raise_for_status=lambda: None,
+            json=lambda: payload,
+        )
+        with patch("app.cardbase._cardbase_headers", return_value={}), patch(
+            "app.cardbase._fetch_cardbase_response", new=AsyncMock(return_value=response)
+        ):
+            result = asyncio.run(_import_batch(
+                self.db, 1, 180, False, printing_ids=[printing_id]
+            ))
+
+        state = self.db.get(CardbaseImportState, printing_id)
+        self.assertEqual(result["attempted"], 1)
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(state.status, "completed")
+        self.assertGreater(state.imported_at.replace(tzinfo=timezone.utc), now - timedelta(days=30))
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(ExternalPriceObservation)), 1)
+
+    def test_candidate_refresh_scope_is_balanced_bounded_and_skips_recently_refreshed(self):
+        now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        self.db.add_all([
+            CardbaseImportState(
+                scryfall_id="up-0", status="completed",
+                attempted_at=now - timedelta(days=1),
+                imported_at=now - timedelta(days=1),
+            ),
+            CardbaseImportState(
+                scryfall_id="down-0", status="completed",
+                attempted_at=now - timedelta(days=1),
+                imported_at=now - timedelta(days=1),
+            ),
+        ])
+        self.db.commit()
+        signals = []
+        for index in range(8):
+            signals.append({
+                "printing_id": f"up-{index}", "opportunity_direction": "upside",
+                "impact_score": 20 - index, "confidence_pct": 60,
+            })
+            signals.append({
+                "printing_id": f"down-{index}", "opportunity_direction": "downside",
+                "impact_score": 20 - index, "confidence_pct": 60,
+            })
+
+        ids, upside, downside = _select_candidate_refresh_scope(self.db, signals, now=now)
+        self.assertEqual(len(ids), 10)
+        self.assertEqual(upside, 5)
+        self.assertEqual(downside, 5)
+        self.assertNotIn("up-0", ids)
+        self.assertNotIn("down-0", ids)
 
     def test_database_worker_lease_is_exclusive_and_fenced(self):
         now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
