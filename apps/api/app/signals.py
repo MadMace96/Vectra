@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 import math
 from statistics import pstdev
@@ -18,11 +18,49 @@ def _nearest_price(points: list[dict[str, Any]], target: date) -> float | None:
     return eligible[-1]["price"] if eligible else None
 
 
+def _canonical_price_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse duplicate calendar dates deterministically, preferring the latest capture."""
+    selected: dict[date, tuple[tuple[float, str, float], dict[str, Any]]] = {}
+    for point in points:
+        raw_date, raw_price = point.get("date"), point.get("price")
+        if raw_date is None or raw_price is None:
+            continue
+        try:
+            day = raw_date.date() if isinstance(raw_date, datetime) else raw_date
+            if isinstance(day, str):
+                day = date.fromisoformat(day[:10])
+            price = float(raw_price)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not isinstance(day, date) or not math.isfinite(price) or price <= 0:
+            continue
+
+        captured_at = point.get("captured_at")
+        capture_rank = float("-inf")
+        if isinstance(captured_at, datetime):
+            normalized = captured_at.replace(tzinfo=timezone.utc) if captured_at.tzinfo is None else captured_at.astimezone(timezone.utc)
+            capture_rank = normalized.timestamp()
+        elif isinstance(captured_at, str):
+            try:
+                parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+                normalized = parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+                capture_rank = normalized.timestamp()
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+        # Provider and price provide a stable tie-breaker for legacy points
+        # without capture timestamps; input ordering never decides the winner.
+        rank = (capture_rank, str(point.get("provider") or ""), price)
+        candidate = (rank, {"date": day, "price": price})
+        current = selected.get(day)
+        if current is None or rank > current[0]:
+            selected[day] = candidate
+
+    return [selected[day][1] for day in sorted(selected)]
+
+
 def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) -> dict[str, Any]:
-    clean = sorted(
-        [{"date": p["date"], "price": float(p["price"])} for p in points if p.get("price") is not None and float(p["price"]) > 0],
-        key=lambda item: item["date"],
-    )
+    clean = _canonical_price_points(points)
     if not clean:
         return {"name": name, "status": "insufficient_data", "reason": "No valid market observations yet."}
 
@@ -188,16 +226,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
     if horizon_days < 1:
         raise ValueError("horizon_days must be positive")
 
-    # Keep the last usable observation for each calendar day, then evaluate chronologically.
-    by_date: dict[date, float] = {}
-    for point in points:
-        raw_date, raw_price = point.get("date"), point.get("price")
-        if raw_date is None or raw_price is None:
-            continue
-        price = float(raw_price)
-        if price > 0:
-            by_date[raw_date] = price
-    clean = [{"date": day, "price": by_date[day]} for day in sorted(by_date)]
+    clean = _canonical_price_points(points)
 
     errors: list[float] = []
     zero_change_errors: list[float] = []
