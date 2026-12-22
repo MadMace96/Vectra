@@ -222,6 +222,8 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     user_tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "user")) or 0)
     market_universe = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "market")) or 0)
     observations = int(db.scalar(select(func.count()).select_from(PriceObservation)) or 0)
+    cardbase_observations = int(db.scalar(select(func.count()).select_from(ExternalPriceObservation)) or 0)
+    cardbase_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
     with_history = int(db.scalar(select(func.count(func.distinct(PriceObservation.scryfall_id))).select_from(PriceObservation)) or 0)
     latest_run = db.scalar(select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(1))
     return {
@@ -229,7 +231,9 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "user_tracked_printings": user_tracked,
         "market_universe_printings": market_universe,
         "printings_with_history": with_history,
-        "price_observations": observations,\n        "cardbase_historical_price_points": cardbase_observations,\n        "cardbase_printings_with_history": cardbase_printings,
+        "price_observations": observations,
+        "cardbase_historical_price_points": cardbase_observations,
+        "cardbase_printings_with_history": cardbase_printings,
         "latest_ingestion": {
             "status": latest_run.status,
             "started_at": latest_run.started_at.isoformat(),
