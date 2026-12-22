@@ -13,7 +13,7 @@ type MarketSignal = {
   news_catalysts?: { title: string; url: string; label: string; impact_points: number; source?: string; historical_prior?: { samples: number; average_change_pct: number; positive_share_pct: number } | null }[];
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
-type ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null };
+type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null };
 type CatalystEvaluation = { status: string; events_checked: number; events_with_matches: number; summary: Record<string, { samples: number; average_change_pct: number | null; positive_share_pct: number | null }> };
 
 const COLLECTION_KEY = "vectra-collection";
@@ -31,9 +31,10 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
   const reason = signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
   const predictedUp = signal.signal === "upside_watch";
   const predictedDown = signal.signal === "downside_watch";
-  const predictability = predictedUp ? evaluation?.up_directional_accuracy_pct : predictedDown ? evaluation?.down_directional_accuracy_pct : null;
+  const evaluationReady = !!evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20;
+  const predictability = !evaluationReady ? null : predictedUp ? evaluation?.up_directional_accuracy_pct : predictedDown ? evaluation?.down_directional_accuracy_pct : null;
   const predictabilitySamples = predictedUp ? evaluation?.up_directional_samples || 0 : predictedDown ? evaluation?.down_directional_samples || 0 : 0;
-  const errorBand = evaluation?.forecast_error_p80_pct == null ? null : evaluation.forecast_error_p80_pct + Math.abs(signal.news_catalyst_score || 0);
+  const errorBand = !evaluationReady || evaluation?.forecast_error_p80_pct == null ? null : evaluation.forecast_error_p80_pct;
   const rangeLowChange = errorBand == null ? null : Math.max(-99, movement - errorBand);
   const rangeHighChange = errorBand == null ? null : movement + errorBand;
   const rangeLowPrice = rangeLowChange == null || signal.latest_price == null ? null : signal.latest_price * (1 + rangeLowChange / 100);
@@ -45,7 +46,7 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
     <div className="opportunity-content">
       <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing").toUpperCase()} · {owned ? "Owned" : "Market watch"}</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
       <div className="opportunity-prices"><span><small>Now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day estimate</small><b>{money(signal.projected_price)}</b></span></div>
-      <div className="opportunity-prices forecast-range"><span><small>Forecast range · 30 days</small><b>{rangeLowPrice == null || rangeHighPrice == null ? "Building history" : money(rangeLowPrice) + " – " + money(rangeHighPrice)}</b><small>{rangeLowChange == null || rangeHighChange == null ? "Not enough backtest data" : (rangeLowChange > 0 ? "+" : "") + rangeLowChange.toFixed(1) + "% to " + (rangeHighChange > 0 ? "+" : "") + rangeHighChange.toFixed(1) + "%"}</small></span><span><small>Directional predictability</small><b>{predictability == null || predictabilitySamples < 20 ? "Building" : predictability.toFixed(1) + "%"}</b><small>{predictabilitySamples} historical {predictedUp ? "rise" : predictedDown ? "drop" : "direction"} tests</small></span></div>
+      <div className="opportunity-prices forecast-range"><span><small>Historical error guide · 30 days</small><b>{rangeLowPrice == null || rangeHighPrice == null ? "Building history" : money(rangeLowPrice) + " – " + money(rangeHighPrice)}</b><small>{rangeLowChange == null || rangeHighChange == null ? "Not enough reliable backtest data" : (rangeLowChange > 0 ? "+" : "") + rangeLowChange.toFixed(1) + "% to " + (rangeHighChange > 0 ? "+" : "") + rangeHighChange.toFixed(1) + "% · not a probability interval"}</small></span><span><small>Directional predictability</small><b>{predictability == null || predictabilitySamples < 20 ? "Building" : predictability.toFixed(1) + "%"}</b><small>{predictabilitySamples} historical {predictedUp ? "rise" : predictedDown ? "drop" : "direction"} tests</small></span></div>
       {reason ? <details className="opportunity-details"><summary>Why this signal?</summary><p>{reason}</p>{signal.news_catalysts?.[0] ? <a href={signal.news_catalysts[0].url} target="_blank" rel="noreferrer">{signal.news_catalysts[0].title} ↗</a> : null}</details> : null}
     </div>
   </article>;
@@ -97,7 +98,7 @@ export default function Home() {
 
   return <main className="shell dashboard-shell">
     <header className="topbar">
-      <a className="brand" href="/"><img className="brand-mark" src="/merx-mark.svg" alt=""/><span>MERX</span></a>
+      <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a>
       <nav className="nav"><a href="/" aria-current="page">Dashboard</a><a href="/collection">My collection</a><a href="/decks">My decks</a></nav>
       <span className="status">Market intelligence</span>
     </header>
@@ -107,7 +108,7 @@ export default function Home() {
         <div className="dashboard-actions"><a className="primary-button" href="/collection">My collection</a><a className="secondary-button" href="/decks">My decks</a></div>
       </div>
       <div className="market-hero-stats">
-        <div><b>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "—"}</b><span>30-day accuracy</span></div>
+        <div><b>{evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20 && evaluation.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "Building"}</b><span>Historical direction hit rate</span></div>
         <div><b>{evaluation?.evaluated_forecasts ?? "—"}</b><span>Tested forecasts</span></div>
         <div><b>{spikes + drops}</b><span>Market signals</span></div>
       </div>
@@ -121,12 +122,12 @@ export default function Home() {
       {filtered.length ? <>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>In your collection</h3><span>{owned.length} cards</span></div>{owned.length ? <div className="opportunity-grid">{owned.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned evaluation={evaluation}/> )}</div> : <p className="dashboard-empty compact-empty">No current signals for your cards.</p>}</div>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Other opportunities</h3><span>{watch.length} cards</span></div>{watch.length ? <div className="opportunity-grid">{watch.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={false} evaluation={evaluation}/>)}</div> : <p className="dashboard-empty compact-empty">No other signals right now.</p>}</div>
-      </> : <div className="dashboard-empty"><h3>No signals yet</h3><p>More price history is needed before MERX can make a useful estimate.</p></div>}
+      </> : <div className="dashboard-empty"><h3>No signals yet</h3><p>More price history is needed before Vectra Optima can make a useful estimate.</p></div>}
     </section>
 
     <section className="dashboard-lower-grid market-lower-grid">
       <article className="panel dashboard-intel-panel">
-        <div className="model-score-head"><div><div className="eyebrow">Model performance</div><h2>Prediction accuracy</h2></div><strong>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "—"}</strong></div>
+        <div className="model-score-head"><div><div className="eyebrow">Model performance</div><h2>Prediction accuracy</h2></div><strong>{evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20 && evaluation.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "Building"}</strong></div>
         <p className="model-score-note">{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " historical 30-day forecasts · " + evaluation.printings_with_backtest + " printings tested" : "Accuracy will appear when enough historical outcomes are available."}</p>
         {evaluation?.mean_absolute_error_pct != null ? <div className="model-score-meta"><span>Average forecast error</span><b>{evaluation.mean_absolute_error_pct.toFixed(2)}%</b></div> : null}
         {evaluation?.model_beats_zero_change_baseline != null ? <div className="model-score-meta"><span>Beats no-change baseline</span><b>{evaluation.model_beats_zero_change_baseline ? "Yes" : "Not yet"}</b></div> : null}
