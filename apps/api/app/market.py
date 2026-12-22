@@ -393,6 +393,16 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
     return result
 
 
+def _record_market_ingestion_failure(db: Session, run_id: int, error: Exception) -> None:
+    db.rollback()
+    failed_run = db.get(IngestionRun, run_id)
+    if failed_run is not None:
+        failed_run.status = "failed"
+        failed_run.finished_at = utc_now()
+        failed_run.error_message = str(error)[:1000]
+        db.commit()
+
+
 def _interrupt_stale_market_ingestions(db: Session, now: datetime, stale_minutes: int = 30) -> int:
     # Universe discovery should finish quickly; a populated full price refresh
     # is allowed substantially longer before it can be considered abandoned.
@@ -491,13 +501,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     except Exception as exc:
         # A failed flush/commit leaves SQLAlchemy's transaction unusable until
         # rollback. Reload the durable run row before recording the failure.
-        db.rollback()
-        failed_run = db.get(IngestionRun, run.id)
-        if failed_run is not None:
-            failed_run.status = "failed"
-            failed_run.finished_at = utc_now()
-            failed_run.error_message = str(exc)[:1000]
-            db.commit()
+        _record_market_ingestion_failure(db, run.id, exc)
         raise
     tracked = list(db.scalars(select(TrackedPrinting).where(TrackedPrinting.active.is_(True))).all())
     run.tracked_count = len(tracked)
