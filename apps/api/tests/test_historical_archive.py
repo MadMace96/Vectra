@@ -92,12 +92,18 @@ class HistoricalArchiveTests(unittest.TestCase):
         self.assertEqual(rows[0].scryfall_id, "printing-a")
         requested_keys = [call.kwargs["Key"] for call in self.client.get_object.call_args_list]
         self.assertEqual(len(requested_keys), 3)  # month index, one shard, one shard manifest
-        self.assertNotIn(self.archive.object_key(date(2026, 7, 1), _shard_for_printing(other_id)), requested_keys)
+        month_manifest = json.loads(objects[self.archive.month_manifest_key(date(2026, 7, 1))])
+        other_shard_key = next(
+            entry["object_key"] for entry in month_manifest["shards"]
+            if entry["shard"] == _shard_for_printing(other_id)
+        )
+        self.assertNotIn(other_shard_key, requested_keys)
 
     def test_rejects_manifest_checksum_mismatch(self):
         self.archive.write_month_partition(date(2026, 7, 1), [self.row])
         objects = self._connect_written_objects_for_readback()
-        shard = self.archive.object_key(date(2026, 7, 1), _shard_for_printing("printing-a"))
+        month_manifest = json.loads(objects[self.archive.month_manifest_key(date(2026, 7, 1))])
+        shard = month_manifest["shards"][0]["object_key"]
         shard_manifest_key = shard + ".manifest.json"
         bad_manifest = json.loads(objects[shard_manifest_key])
         bad_manifest["sha256_compressed"] = "0" * 64
@@ -128,6 +134,20 @@ class HistoricalArchiveTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "counts do not match"):
             self.archive.read_observations(["printing-a"], date(2026, 7, 1), date(2026, 7, 31))
+
+
+    def test_overwrite_creates_new_immutable_version_and_updates_manifest_last(self):
+        month = date(2026, 7, 1)
+        first = self.archive.write_month_partition(month, [self.row])
+        first_version = first["version_id"]
+        self.client.put_object.reset_mock()
+        second = self.archive.write_month_partition(month, [self.row])
+        self.assertNotEqual(first_version, second["version_id"])
+        self.assertNotEqual(first["shards"][0]["object_key"], second["shards"][0]["object_key"])
+        self.assertEqual(
+            self.client.put_object.call_args_list[-1].kwargs["Key"],
+            self.archive.month_manifest_key(month),
+        )
 
     def test_exporter_month_parser_and_year_rollover(self):
         self.assertEqual(parse_month("2026-12"), date(2026, 12, 1))
