@@ -77,7 +77,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         series = build_canonical_market_series(grouped["printing-b"])
         self.assertEqual(series["finish"], "normal")
         self.assertEqual(series["points"][0]["price"], 6.5)
-        self.assertEqual(series["input_watermark"], captured_at.isoformat())
+        self.assertEqual(series["input_watermark"], captured_at.replace(tzinfo=None).isoformat())
 
     def test_archived_usd_retail_history_fills_missing_price_dates(self):
         archived = [
