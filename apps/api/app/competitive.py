@@ -112,7 +112,7 @@ def _event_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], list[dict[s
         "game": str(data.get("game") or "Magic: The Gathering")[:80],
         "format": str(data.get("format") or "Unknown")[:60],
         "started_at": started_at,
-        "participant_count": len(standings),
+        "participant_count": _positive_count(data.get("participantCount") or data.get("participants") or data.get("registeredCount")),
         "top_cut_size": _positive_count(data.get("topCut")),
         "source_url": f"https://topdeck.gg/event/{event_id}",
     }
