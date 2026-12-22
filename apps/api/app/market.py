@@ -1634,8 +1634,9 @@ def get_market_signals(
 def snapshot_market_forecasts(
     db: Session = Depends(get_db),
     rebuild_empty: bool = False,
+    append_missing: bool = False,
 ) -> dict[str, Any]:
-    """Persist a daily snapshot; only an empty run may be explicitly re-evaluated."""
+    """Persist a daily snapshot; append only new candidates and never overwrite saved forecasts."""
     generated_at = utc_now()
     snapshot_date = generated_at.date()
     existing = db.scalar(
@@ -1646,12 +1647,19 @@ def snapshot_market_forecasts(
         )
     )
     rebuilding_empty = False
+    appending_missing = False
+    existing_rows = 0
+    existing_ids: set[str] = set()
     if existing is not None:
         existing_rows = int(db.scalar(
             select(func.count()).select_from(ForecastSnapshot).where(ForecastSnapshot.run_id == existing.id)
         ) or 0)
+        existing_ids = set(db.scalars(
+            select(ForecastSnapshot.scryfall_id).where(ForecastSnapshot.run_id == existing.id)
+        ).all())
         rebuilding_empty = bool(rebuild_empty and existing.snapshot_count == 0 and existing_rows == 0)
-        if not rebuilding_empty:
+        appending_missing = bool(append_missing and existing_rows == existing.snapshot_count)
+        if not rebuilding_empty and not appending_missing:
             return {
                 "status": "already_exists",
                 "run_id": existing.id,
@@ -1663,7 +1671,11 @@ def snapshot_market_forecasts(
             }
 
     payload = build_market_signals_payload(db, limit=15, days=90)
-    forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
+    candidate_forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
+    forecasts = [
+        item for item in candidate_forecasts
+        if not appending_missing or str(item.get("printing_id")) not in existing_ids
+    ]
     watermarks = []
     for item in forecasts:
         raw = item.get("input_watermark")
@@ -1675,6 +1687,8 @@ def snapshot_market_forecasts(
                 )
             except (TypeError, ValueError, OverflowError):
                 continue
+    if existing is not None and existing.source_watermark is not None:
+        watermarks.append(existing.source_watermark)
     source_watermark = max(watermarks) if watermarks else None
 
     if existing is None:
@@ -1699,7 +1713,7 @@ def snapshot_market_forecasts(
         run.status = "completed"
         run.tracked_count = int(payload["tracked"])
         run.forecast_ready_count = int(payload["forecast_ready"])
-        run.snapshot_count = len(forecasts)
+        run.snapshot_count = existing_rows + len(forecasts)
         run.selection_policy = "top_15_upside_and_15_downside_impact_confidence"
         run.source_watermark = source_watermark
     try:
@@ -1781,15 +1795,22 @@ def snapshot_market_forecasts(
         db.rollback()
         raise
 
+    result_status = (
+        "rebuilt_empty" if rebuilding_empty
+        else "appended" if appending_missing and forecasts
+        else "no_new_candidates" if appending_missing
+        else "created"
+    )
     return {
-        "status": "rebuilt_empty" if rebuilding_empty else "created",
+        "status": result_status,
         "run_id": run.id,
         "snapshot_date": snapshot_date.isoformat(),
         "model_version": MARKET_FORECAST_MODEL_VERSION,
         "horizon_days": 30,
         "tracked": int(payload["tracked"]),
         "forecast_ready": int(payload["forecast_ready"]),
-        "snapshots_saved": len(forecasts),
+        "snapshots_saved": run.snapshot_count,
+        "snapshots_added": len(forecasts),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
     }
