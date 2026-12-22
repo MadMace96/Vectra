@@ -41,12 +41,11 @@ jobs:
         run: |
           for attempt in $(seq 1 30); do
             response=$(curl --fail-with-body --silent --show-error \
-              -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?rebuild_empty=true" \
+              -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
               -H "X-Vectra-Token: $API_TOKEN" \
               -H "Accept: application/json")
             status=$(printf '%s' "$response" | jq -r '.status // empty')
-            saved=$(printf '%s' "$response" | jq -r '.snapshots_saved // 0')
-            if [ "$status" != "already_exists" ] || [ "$saved" -gt 0 ]; then
+            if [ "$status" != "already_exists" ]; then
               echo "$response"
               exit 0
             fi
