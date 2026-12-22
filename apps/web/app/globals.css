@@ -335,3 +335,34 @@
 .market-sync-status strong{font-size:12px;font-weight:650}
 .market-sync-metrics{display:flex;flex-wrap:wrap;gap:7px 14px;color:var(--muted);font-size:10px}
 @media(max-width:640px){.market-sync-status{align-items:flex-start;flex-wrap:wrap}.market-sync-status>div:first-child{width:100%}.market-sync-metrics{width:100%}}
+
+
+/* Persistent collection summary dock */
+.collection-summary-sticky{
+  position:fixed;
+  z-index:60;
+  left:50%;
+  bottom:0;
+  transform:translateX(-50%);
+  width:min(calc(100% - 28px),1180px);
+  margin:0;
+  padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+  border:1px solid #42516a;
+  border-bottom:0;
+  border-radius:14px 14px 0 0;
+  background:rgba(12,20,34,.96);
+  box-shadow:0 -12px 36px #0008;
+  backdrop-filter:blur(16px);
+}
+.collection-summary-sticky h2{margin:0 0 3px;font-size:16px}
+.collection-summary-sticky .small{margin:0;font-size:10px}
+.collection-summary-sticky .collection-toolbar-actions{justify-content:flex-end}
+.shell:has(.collection-summary-sticky){padding-bottom:112px}
+@media(max-width:620px){
+  .collection-summary-sticky{align-items:center;gap:8px;width:100%;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-left:0;border-right:0}
+  .collection-summary-sticky h2{font-size:14px}
+  .collection-summary-sticky .small{max-width:190px;line-height:1.4}
+  .collection-summary-sticky .collection-toolbar-actions{gap:8px}
+  .collection-summary-sticky .text-button{font-size:10px}
+  .shell:has(.collection-summary-sticky){padding-bottom:125px}
+}
