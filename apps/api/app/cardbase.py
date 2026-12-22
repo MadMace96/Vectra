@@ -910,6 +910,49 @@ def start_full_cardbase_import(
     }
 
 @router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
+def _select_candidate_refresh_scope(
+    db: Session,
+    signals: list[dict[str, Any]],
+    now: datetime | None = None,
+    limit: int = 10,
+    refresh_interval_days: int = 7,
+) -> tuple[list[str], int, int]:
+    candidate_ids = list(dict.fromkeys(
+        str(item.get("printing_id")) for item in signals if item.get("printing_id")
+    ))
+    if not candidate_ids:
+        return [], 0, 0
+    refresh_cutoff = (now or utc_now()) - timedelta(days=refresh_interval_days)
+    recently_refreshed = set(db.scalars(
+        select(CardbaseImportState.scryfall_id).where(
+            CardbaseImportState.scryfall_id.in_(candidate_ids),
+            CardbaseImportState.status == "completed",
+            CardbaseImportState.imported_at >= refresh_cutoff,
+        )
+    ).all())
+    due_signals = [
+        item for item in signals
+        if item.get("printing_id") and str(item["printing_id"]) not in recently_refreshed
+    ]
+    upside = [item for item in due_signals if item.get("opportunity_direction") == "upside"]
+    downside = [item for item in due_signals if item.get("opportunity_direction") == "downside"]
+    selected = upside[:limit // 2] + downside[:limit // 2]
+    selected_ids = {str(item["printing_id"]) for item in selected}
+    remaining = sorted(
+        (item for item in due_signals if str(item["printing_id"]) not in selected_ids),
+        key=lambda item: (
+            float(item.get("impact_score") or 0),
+            float(item.get("confidence_pct") or 0),
+        ),
+        reverse=True,
+    )
+    selected.extend(remaining[:max(0, limit - len(selected))])
+    ids = list(dict.fromkeys(str(item["printing_id"]) for item in selected))[:limit]
+    upside_count = sum(1 for item in selected if item.get("opportunity_direction") == "upside")
+    downside_count = sum(1 for item in selected if item.get("opportunity_direction") == "downside")
+    return ids, upside_count, downside_count
+
+
 def start_candidate_cardbase_refresh(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -930,46 +973,14 @@ def start_candidate_cardbase_refresh(
     if not signals:
         return {"status": "no_candidates", "candidate_count": 0, "refresh_limit": 10}
 
-    candidate_ids = list(dict.fromkeys(
-        str(item.get("printing_id")) for item in signals if item.get("printing_id")
-    ))
-    refresh_cutoff = utc_now() - timedelta(days=7)
-    recently_refreshed = set(db.scalars(
-        select(CardbaseImportState.scryfall_id).where(
-            CardbaseImportState.scryfall_id.in_(candidate_ids),
-            CardbaseImportState.status == "completed",
-            CardbaseImportState.imported_at >= refresh_cutoff,
-        )
-    ).all()) if candidate_ids else set()
-
-    due_signals = [
-        item for item in signals
-        if item.get("printing_id") and str(item["printing_id"]) not in recently_refreshed
-    ]
-    if not due_signals:
+    selected_ids_list, upside_count, downside_count = _select_candidate_refresh_scope(db, signals)
+    if not selected_ids_list:
         return {
             "status": "no_due_candidates",
             "candidate_count": len(signals),
             "refresh_limit": 10,
             "refresh_interval_days": 7,
         }
-
-    upside = [item for item in due_signals if item.get("opportunity_direction") == "upside"]
-    downside = [item for item in due_signals if item.get("opportunity_direction") == "downside"]
-    selected = upside[:5] + downside[:5]
-    selected_ids = {str(item["printing_id"]) for item in selected}
-    remaining = sorted(
-        (item for item in due_signals if str(item["printing_id"]) not in selected_ids),
-        key=lambda item: (
-            float(item.get("impact_score") or 0),
-            float(item.get("confidence_pct") or 0),
-        ),
-        reverse=True,
-    )
-    selected.extend(remaining[:max(0, 10 - len(selected))])
-    selected_ids_list = list(dict.fromkeys(str(item["printing_id"]) for item in selected))[:10]
-    if not selected_ids_list:
-        return {"status": "no_due_candidates", "candidate_count": len(signals), "refresh_limit": 10}
 
     owner_token = secrets.token_urlsafe(32)
     job = CardbaseImportJob(
@@ -994,8 +1005,8 @@ def start_candidate_cardbase_refresh(
         "job_id": job.id,
         "days": job.days,
         "refreshing_printings": len(selected_ids_list),
-        "upside_printings": sum(1 for item in selected if item.get("opportunity_direction") == "upside"),
-        "downside_printings": sum(1 for item in selected if item.get("opportunity_direction") == "downside"),
+        "upside_printings": upside_count,
+        "downside_printings": downside_count,
         "refresh_interval_days": 7,
         "message": "Refreshing up to ten balanced high-impact candidates with recent Cardbase history.",
     }
