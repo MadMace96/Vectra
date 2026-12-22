@@ -39,7 +39,7 @@ def get_session_factory():
 
 
 def initialize_database() -> None:
-    from app import models, competitive_models  # noqa: F401
+    from app import models, competitive_models, card_intelligence_models  # noqa: F401
 
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
