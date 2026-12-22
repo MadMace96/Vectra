@@ -92,3 +92,70 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         "drivers": drivers,
         "method": "Momentum + trend agreement, adjusted for observed volatility. Not machine learning; no catalyst or supply data included.",
     }
+
+
+def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]], card_name: str, today: date) -> dict[str, Any]:
+    """Apply small, explainable news adjustments; article mentions are leads, not causal proof."""
+    if signal.get("status") != "forecast":
+        return signal
+    import re
+    from datetime import datetime, timezone
+    name_key = card_name.casefold().strip()
+    impacts: list[dict[str, Any]] = []
+    score = 0.0
+    seen: set[str] = set()
+    for article in articles:
+        matched = [str(value).casefold().strip() for value in article.get("matched_cards", [])]
+        if name_key not in matched:
+            continue
+        url = str(article.get("url") or "")
+        if url in seen:
+            continue
+        seen.add(url)
+        category = str(article.get("category") or "market_commentary")
+        title = str(article.get("title") or "")
+        summary = str(article.get("summary") or "")
+        searchable = (title + " " + summary).casefold()
+        strength = 1.0 if article.get("match_type") == "title_mention" else 0.55
+        impact, label = 0.0, "Context only"
+        if category == "format_change":
+            if re.search(r"\b(unban|unbanned|unbanning|legal again|removed from the banlist)\b", searchable):
+                impact, label = 2.5, "Legality / demand catalyst"
+            elif re.search(r"\b(banned|ban announcement|banlist)\b", searchable) and not re.search(r"\b(unban|unbanned|unbanning)\b", searchable):
+                impact, label = -2.5, "Legality / demand risk"
+        elif category == "reprint_watch":
+            impact, label = -2.0, "Reprint / supply risk"
+        elif category == "commander_demand":
+            impact, label = 1.0, "Commander demand watch"
+        published = article.get("published_at")
+        if published:
+            try:
+                try:
+                    parsed = parsedate_to_datetime(published)
+                except (TypeError, ValueError):
+                    parsed = datetime.fromisoformat(str(published).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                age = max(0, (today - parsed.date()).days)
+                decay = max(0.25, 1.0 - age / 30.0)
+            except (TypeError, ValueError, OverflowError):
+                decay = 0.5
+        else:
+            decay = 0.5
+        contribution = impact * strength * decay
+        score += contribution
+        impacts.append({"title": title, "url": url, "source": article.get("source"), "category": category,
+                        "label": label, "match_type": article.get("match_type"), "impact_points": round(contribution, 2)})
+    adjustment = max(-3.5, min(3.5, score))
+    latest = float(signal["latest_price"])
+    adjusted_change = max(-25.0, min(25.0, float(signal.get("projected_change_pct") or 0) + adjustment))
+    signal["projected_change_pct"] = round(adjusted_change, 1)
+    signal["projected_price"] = round(latest * (1 + adjusted_change / 100.0), 2)
+    signal["signal"] = "upside_watch" if adjusted_change >= 4 else "downside_watch" if adjusted_change <= -4 else "neutral"
+    signal["news_catalyst_score"] = round(adjustment, 2)
+    signal["news_catalysts"] = impacts[:5]
+    signal["method"] = "Price momentum + trend agreement + conservative, recency-weighted news catalyst adjustment. News is contextual evidence, not causal proof; no sales-volume or inventory data."
+    labels = list(dict.fromkeys(item["label"] for item in impacts if item["label"] != "Context only"))
+    if impacts:
+        signal.setdefault("drivers", []).append("news context: " + (", ".join(labels) if labels else "related mention; directional impact unconfirmed"))
+    return signal
