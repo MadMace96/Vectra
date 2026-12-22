@@ -79,7 +79,7 @@ class HistoricalArchiveTests(unittest.TestCase):
             "price_type": "retail", "currency": "USD", "observed_on": "2026-07-28",
             "raw_price": "12.340000", "provider": "cardbase",
             "captured_at": "2026-07-29T00:00:00+00:00",
-        }).encode() + b"\\n"
+        }).encode() + b"\n"
         compressed = gzip.compress(raw, mtime=0)
         manifest = {
             "format_version": 1,
