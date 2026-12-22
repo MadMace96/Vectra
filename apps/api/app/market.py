@@ -226,6 +226,17 @@ def load_price_history_by_printing(
             and row.currency.strip().upper() == "USD"
             and (row.scryfall_id, row.vendor, row.finish, row.price_type, row.currency, row.observed_on) not in db_keys
         )
+
+    # Prefer MTGJSON's current 90-day TCGplayer series for a printing. Do not
+    # splice its dollar-denominated series together with older Cardbase raw
+    # values, whose unit scale is intentionally not assumed.
+    mtgjson_printings = {row.scryfall_id for row in external_rows if row.provider == "mtgjson"}
+    if mtgjson_printings:
+        external_rows = [
+            row for row in external_rows
+            if row.provider == "mtgjson" or row.scryfall_id not in mtgjson_printings
+        ]
+
     finish_fields = {
         "normal": "market_usd",
         "nonfoil": "market_usd",
@@ -351,6 +362,12 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
         (ExternalPriceObservation.finish == "etched", "etched"),
         else_="other",
     )
+    mtgjson_printings = select(ExternalPriceObservation.scryfall_id).where(
+        ExternalPriceObservation.vendor == "tcgplayer",
+        ExternalPriceObservation.price_type == "retail",
+        ExternalPriceObservation.currency == "USD",
+        ExternalPriceObservation.provider == "mtgjson",
+    )
     rows = db.execute(
         select(
             ExternalPriceObservation.scryfall_id,
@@ -366,6 +383,10 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
             ExternalPriceObservation.currency == "USD",
             ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
             ExternalPriceObservation.observed_on >= current_day - timedelta(days=179),
+            or_(
+                ExternalPriceObservation.provider == "mtgjson",
+                ~ExternalPriceObservation.scryfall_id.in_(mtgjson_printings),
+            ),
         )
         .group_by(ExternalPriceObservation.scryfall_id, normalized_finish)
     ).all()
