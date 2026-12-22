@@ -97,7 +97,7 @@ def main() -> int:
         return 0
 
     archive = S3HistoricalPriceArchive.from_env()
-    key = archive.object_key(month)
+    key = archive.month_manifest_key(month)
     try:
         archive.client.head_object(Bucket=archive.bucket, Key=key)
         exists = True
@@ -114,7 +114,9 @@ def main() -> int:
         )
 
     manifest = archive.write_month_partition(month, rows)
-    archived_rows = archive._get_month(month)
+    archived_rows = archive.read_observations(
+        sorted({row.scryfall_id for row in rows}), month, end - __import__("datetime").timedelta(days=1)
+    )
     expected = sorted(row_signature(row) for row in rows)
     actual = sorted(row_signature(row) for row in archived_rows)
     if expected != actual:
@@ -124,8 +126,9 @@ def main() -> int:
         )
     summary.update({
         "object_key": key,
-        "compressed_sha256": manifest["sha256_compressed"],
-        "compressed_object_bytes": len(archive.client.get_object(Bucket=archive.bucket, Key=key)["Body"].read()),
+        "compressed_sha256": manifest["sha256_shards"],
+        "compressed_object_bytes": manifest["compressed_bytes"],
+        "shards_written": manifest["shard_count"],
         "read_back_verified": True,
     })
     print(json.dumps(summary, indent=2))
