@@ -424,7 +424,9 @@ def evaluate_market_model(
         "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
         "status": "ready" if total else "collecting_history",
     }
-\n\n@router.get("/signals")
+
+
+@router.get("/signals")
 async def get_market_signals(
     limit: int = Query(default=50, ge=1, le=200),
     days: int = Query(default=90, ge=7, le=365),
