@@ -694,9 +694,13 @@ async def _run_full_import(job_id: int, days: int, owner_token: str) -> None:
                     job.finished_at = utc_now()
                     db.commit()
     finally:
-        with factory() as db:
-            _release_cardbase_worker_lease(db, owner_token, job_id)
-            db.commit()
+        try:
+            with factory() as db:
+                _release_cardbase_worker_lease(db, owner_token, job_id)
+                db.commit()
+        except Exception:
+            # The lease expires automatically if the database is unavailable.
+            pass
         _worker_scheduled = False
 
 
