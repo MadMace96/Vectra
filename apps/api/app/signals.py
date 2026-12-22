@@ -151,16 +151,39 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
         elif (
             supply_fresh and recent_prints is not None and recent_prints <= 1
             and high_value and edhrec_rank is not None and edhrec_rank <= 1000
-            and change_7d is not None and change_30d is not None
-            and change_7d < 0 < change_30d
+            and change_7d is not None and change_30d is not None and change_90d is not None
+            and change_7d < 0 < change_30d and change_90d > 0
         ):
             dip_type = "high_demand_pullback_watch"
+            drawdown = signal.get("drawdown_from_90d_high_pct")
+            range_position = signal.get("range_position_90d_pct")
+            price_context = ""
+            try:
+                drawdown_value = float(drawdown) if drawdown is not None else None
+                position_value = float(range_position) if range_position is not None else None
+                if drawdown_value is not None and math.isfinite(drawdown_value):
+                    price_context += f" The current price is {abs(drawdown_value):.1f}% below its 90-day high."
+                if position_value is not None and math.isfinite(position_value):
+                    price_context += f" It is at {position_value:.1f}% of its 90-day low-to-high range."
+            except (TypeError, ValueError, OverflowError):
+                price_context = ""
             dip_explanation = (
                 "A $10+ card with a strong EDHREC popularity proxy is pulling "
-                "back within a positive 30-day trend, with no more than one "
-                "recent printing recorded. Many lifetime printings alone do "
-                "not invalidate demand resilience. This is a watchlist candidate, "
-                "not a buy signal."
+                "back within positive 30-day and 90-day trends, with no more "
+                "than one recent printing recorded. Many lifetime printings "
+                "alone do not invalidate demand resilience." + price_context +
+                " This is a watchlist candidate, not a buy signal."
+            )
+        elif (
+            change_7d is not None and change_30d is not None and change_90d is not None
+            and change_7d < 0 < change_30d and change_90d < 0
+        ):
+            dip_type = "recovery_attempt_watch"
+            dip_explanation = (
+                "The 30-day trend has turned positive, but the 90-day trend "
+                "remains negative and the latest 7-day move has weakened. "
+                "This may be an early recovery attempt, not yet a confirmed "
+                "high-demand pullback or a buying opportunity."
             )
         elif (
             supply_fresh and recent_prints is not None and recent_prints >= 1
