@@ -12,7 +12,8 @@ type Printing = {
 type OwnedCard = { name: string; quantity: number; printing?: Printing };
 type Deck = { id: string; name: string; format?: string; commander?: string; cardNames?: string[]; cards?: OwnedCard[] };
 type MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[]; news_catalyst_score?: number; news_catalysts?: { title: string; url: string; label: string; impact_points: number }[] };
-type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };\ntype ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number };
+type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
+type ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -32,7 +33,8 @@ export default function Home() {
   const [signals, setSignals] = useState<MarketSignal[]>([]);
   const [signalsStatus, setSignalsStatus] = useState("Loading tracked market signals…");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
-  const [researchStatus, setResearchStatus] = useState("Loading MTG research…");\n  const [evaluation, setEvaluation] = useState<ModelEvaluation | null>(null);
+  const [researchStatus, setResearchStatus] = useState("Loading MTG research…");
+  const [evaluation, setEvaluation] = useState<ModelEvaluation | null>(null);
 
   useEffect(() => {
     try {
