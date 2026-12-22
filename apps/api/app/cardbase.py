@@ -1,17 +1,19 @@
 import asyncio
 import os
+import secrets
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db, get_session_factory
 from app.market import require_ingestion_token
-from app.models import CardbaseImportJob, CardbaseImportState, ExternalPriceObservation, TrackedPrinting, utc_now
+from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting, utc_now
 
 router = APIRouter(
     prefix="/api/v1/market/cardbase",
@@ -22,9 +24,102 @@ CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices
 MAX_BATCH_SIZE = 25
 REQUEST_INTERVAL_SECONDS = 1.1
 MAX_CONCURRENT_REQUESTS = 5
+WORKER_LEASE_NAME = "cardbase-import"
+WORKER_LEASE_SECONDS = 300
 _import_lock = asyncio.Lock()
 _worker_scheduled = False
 _watchdog_task: asyncio.Task | None = None
+
+
+def _acquire_cardbase_worker_lease(
+    db: Session,
+    owner_token: str,
+    job_id: int,
+    now: datetime | None = None,
+) -> bool:
+    current = now or utc_now()
+    expires = current + timedelta(seconds=WORKER_LEASE_SECONDS)
+    lease = db.get(CardbaseWorkerLease, WORKER_LEASE_NAME)
+    if lease is None:
+        db.add(CardbaseWorkerLease(
+            lease_name=WORKER_LEASE_NAME,
+            owner_token=owner_token,
+            job_id=job_id,
+            expires_at=expires,
+            heartbeat_at=current,
+            updated_at=current,
+        ))
+        try:
+            db.flush()
+            return True
+        except IntegrityError:
+            db.rollback()
+            return False
+
+    result = db.execute(
+        update(CardbaseWorkerLease)
+        .where(
+            CardbaseWorkerLease.lease_name == WORKER_LEASE_NAME,
+            CardbaseWorkerLease.expires_at <= current,
+        )
+        .values(
+            owner_token=owner_token,
+            job_id=job_id,
+            expires_at=expires,
+            heartbeat_at=current,
+            updated_at=current,
+        )
+    )
+    return result.rowcount == 1
+
+
+def _heartbeat_cardbase_worker_lease(
+    db: Session,
+    owner_token: str,
+    job_id: int,
+    now: datetime | None = None,
+) -> bool:
+    current = now or utc_now()
+    result = db.execute(
+        update(CardbaseWorkerLease)
+        .where(
+            CardbaseWorkerLease.lease_name == WORKER_LEASE_NAME,
+            CardbaseWorkerLease.owner_token == owner_token,
+            CardbaseWorkerLease.job_id == job_id,
+            CardbaseWorkerLease.expires_at > current,
+        )
+        .values(
+            expires_at=current + timedelta(seconds=WORKER_LEASE_SECONDS),
+            heartbeat_at=current,
+            updated_at=current,
+        )
+    )
+    return result.rowcount == 1
+
+
+def _release_cardbase_worker_lease(
+    db: Session,
+    owner_token: str,
+    job_id: int,
+    now: datetime | None = None,
+) -> bool:
+    current = now or utc_now()
+    result = db.execute(
+        update(CardbaseWorkerLease)
+        .where(
+            CardbaseWorkerLease.lease_name == WORKER_LEASE_NAME,
+            CardbaseWorkerLease.owner_token == owner_token,
+            CardbaseWorkerLease.job_id == job_id,
+        )
+        .values(
+            owner_token=None,
+            job_id=None,
+            expires_at=current,
+            heartbeat_at=current,
+            updated_at=current,
+        )
+    )
+    return result.rowcount == 1
 
 
 def _as_date(value: Any) -> date | None:
