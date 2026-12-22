@@ -2,6 +2,7 @@ import asyncio
 from bisect import bisect_left
 import html
 import hashlib
+import math
 import os
 import re
 import secrets
@@ -256,10 +257,17 @@ def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, 
         ("foil", "foil_usd"),
         ("etched", "etched_usd"),
     )
+    def usable(value: Any) -> bool:
+        try:
+            price = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return math.isfinite(price) and price > 0
+
     selected_finish = None
     selected_field = None
     for finish, field in finish_fields:
-        if any(getattr(row, field, None) is not None for row in history):
+        if any(usable(getattr(row, field, None)) for row in history):
             selected_finish, selected_field = finish, field
             break
 
@@ -271,12 +279,9 @@ def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, 
         value = getattr(row, selected_field, None)
         if value is None:
             continue
-        try:
-            price = float(value)
-        except (TypeError, ValueError, OverflowError):
+        if not usable(value):
             continue
-        if price <= 0:
-            continue
+        price = float(value)
         points.append({"date": row.observed_on, "price": price})
 
     return {"finish": selected_finish, "points": points}
