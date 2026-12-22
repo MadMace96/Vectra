@@ -163,6 +163,8 @@ def main() -> None:
     job_id = latest_job.get("id")
     if not job_id:
         raise RuntimeError("No Cardbase job exists to provide a bounded printing cohort.")
+    if latest_job.get("status") not in {"completed", "completed_with_errors"}:
+        raise RuntimeError(f"Latest Cardbase job {job_id} is not complete yet.")
     scope = api_get(session, api_url, token, f"/jobs/{job_id}/scope")
     printings = scope.get("printings") or []
     if not printings:
