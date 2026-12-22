@@ -88,7 +88,14 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
     mana_cost = _card_text(card, "mana_cost")
     keywords = card.get("keywords") if isinstance(card.get("keywords"), list) else []
     if oracle_id:
-        profile = db.get(CardOracleProfile, oracle_id)
+        # Several printings can share one Oracle ID in the same Scryfall sync.
+        # Cache pending ORM objects too: autoflush is disabled in the API sessions.
+        profile_cache = db.info.setdefault("_card_oracle_profiles", {})
+        profile = profile_cache.get(oracle_id)
+        if profile is None:
+            profile = db.get(CardOracleProfile, oracle_id)
+            if profile is not None:
+                profile_cache[oracle_id] = profile
         values = {
             "name": str(card.get("name") or "Unknown card")[:300],
             "mana_cost": mana_cost[:120] if mana_cost else None,
@@ -106,7 +113,9 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
             "updated_at": now,
         }
         if profile is None:
-            db.add(CardOracleProfile(oracle_id=oracle_id, **values))
+            profile = CardOracleProfile(oracle_id=oracle_id, **values)
+            db.add(profile)
+            profile_cache[oracle_id] = profile
         else:
             for key, value in values.items():
                 setattr(profile, key, value)
