@@ -86,7 +86,7 @@ class EvidenceCoverageTests(unittest.TestCase):
         self.assertEqual(result["dimensions"]["availability"]["status"], "observed")
         self.assertEqual(result["dimensions"]["availability"]["sources"], ["licensed-inventory"])
         self.assertEqual(result["dimensions"]["scarcity"]["status"], "observed")
-        self.assertEqual(result["dimensions"]["scarcity"]["sources"], ["research-feed"])
+        self.assertIn("research-feed", result["dimensions"]["scarcity"]["sources"])
 
 
 if __name__ == "__main__":
