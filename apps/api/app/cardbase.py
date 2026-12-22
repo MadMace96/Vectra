@@ -953,7 +953,6 @@ def _select_candidate_refresh_scope(
     return ids, upside_count, downside_count
 
 
-@router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
 def _select_independent_refresh_scope(
     db: Session,
     now: datetime | None = None,
@@ -1045,6 +1044,7 @@ def start_independent_cardbase_refresh(
 
 
 
+@router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
 def start_candidate_cardbase_refresh(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
