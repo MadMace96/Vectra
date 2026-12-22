@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest.mock import patch
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
@@ -339,6 +339,47 @@ class ForecastSnapshotTests(unittest.TestCase):
         )
         self.assertTrue(route.dependencies)
 
+    def test_empty_daily_snapshot_can_be_rebuilt_after_history_repair(self):
+        generated_at = datetime.now(timezone.utc)
+        existing = ForecastSnapshotRun(
+            snapshot_date=generated_at.date(),
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=generated_at,
+            finished_at=generated_at,
+            status="completed",
+            tracked_count=2,
+            forecast_ready_count=0,
+            snapshot_count=0,
+            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+        )
+        self.db.add(existing)
+        self.db.commit()
+        payload = {
+            "tracked": 2,
+            "forecast_ready": 2,
+            "signals": [
+                self.forecast(self.printing_ids[0], "2026-12-22T15:30:00+00:00", 12.5),
+                self.forecast(self.printing_ids[1], "2026-12-22T16:00:00+00:00", -8.0),
+            ],
+        }
+        with patch("app.market.build_market_signals_payload", return_value=payload) as build:
+            rebuilt = snapshot_market_forecasts(self.db, rebuild_empty=True)
+            repeated = snapshot_market_forecasts(self.db, rebuild_empty=True)
+
+        build.assert_called_once_with(self.db, limit=15, days=90)
+        self.assertEqual(rebuilt["status"], "rebuilt_empty")
+        self.assertEqual(rebuilt["run_id"], existing.id)
+        self.assertEqual(rebuilt["snapshots_saved"], 2)
+        self.assertEqual(repeated["status"], "already_exists")
+        run = self.db.get(ForecastSnapshotRun, existing.id)
+        self.assertEqual(run.forecast_ready_count, 2)
+        self.assertEqual(run.snapshot_count, 2)
+        self.assertEqual(
+            self.db.scalar(select(func.count()).select_from(ForecastSnapshot).where(ForecastSnapshot.run_id == existing.id)),
+            2,
+        )
+
     def test_daily_snapshot_is_immutable_and_idempotent(self):
         payload = {
             "tracked": 2,
@@ -351,6 +392,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         with patch("app.market.build_market_signals_payload", return_value=payload) as build:
             created = snapshot_market_forecasts(self.db)
             repeated = snapshot_market_forecasts(self.db)
+            repeated_with_rebuild = snapshot_market_forecasts(self.db, rebuild_empty=True)
 
         build.assert_called_once_with(self.db, limit=15, days=90)
         self.assertEqual(created["status"], "created")
@@ -358,6 +400,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(created["model_version"], MARKET_FORECAST_MODEL_VERSION)
         self.assertEqual(repeated["status"], "already_exists")
         self.assertEqual(repeated["run_id"], created["run_id"])
+        self.assertEqual(repeated_with_rebuild["status"], "already_exists")
 
         run = self.db.get(ForecastSnapshotRun, created["run_id"])
         snapshots = list(self.db.scalars(

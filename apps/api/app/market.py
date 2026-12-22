@@ -1631,8 +1631,11 @@ def get_market_signals(
 
 
 @router.post("/forecasts/snapshot", dependencies=[Depends(require_ingestion_token)])
-def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Persist one immutable daily snapshot of up to 15 upside and 15 downside candidates."""
+def snapshot_market_forecasts(
+    db: Session = Depends(get_db),
+    rebuild_empty: bool = False,
+) -> dict[str, Any]:
+    """Persist a daily snapshot; only an empty run may be explicitly re-evaluated."""
     generated_at = utc_now()
     snapshot_date = generated_at.date()
     existing = db.scalar(
@@ -1642,16 +1645,22 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
             ForecastSnapshotRun.horizon_days == 30,
         )
     )
+    rebuilding_empty = False
     if existing is not None:
-        return {
-            "status": "already_exists",
-            "run_id": existing.id,
-            "snapshot_date": existing.snapshot_date.isoformat(),
-            "model_version": existing.model_version,
-            "snapshots_saved": existing.snapshot_count,
-            "tracked": existing.tracked_count,
-            "forecast_ready": existing.forecast_ready_count,
-        }
+        existing_rows = int(db.scalar(
+            select(func.count()).select_from(ForecastSnapshot).where(ForecastSnapshot.run_id == existing.id)
+        ) or 0)
+        rebuilding_empty = bool(rebuild_empty and existing.snapshot_count == 0 and existing_rows == 0)
+        if not rebuilding_empty:
+            return {
+                "status": "already_exists",
+                "run_id": existing.id,
+                "snapshot_date": existing.snapshot_date.isoformat(),
+                "model_version": existing.model_version,
+                "snapshots_saved": existing.snapshot_count,
+                "tracked": existing.tracked_count,
+                "forecast_ready": existing.forecast_ready_count,
+            }
 
     payload = build_market_signals_payload(db, limit=15, days=90)
     forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
@@ -1668,20 +1677,31 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
                 continue
     source_watermark = max(watermarks) if watermarks else None
 
-    run = ForecastSnapshotRun(
-        snapshot_date=snapshot_date,
-        model_version=MARKET_FORECAST_MODEL_VERSION,
-        horizon_days=30,
-        started_at=generated_at,
-        finished_at=generated_at,
-        status="completed",
-        tracked_count=int(payload["tracked"]),
-        forecast_ready_count=int(payload["forecast_ready"]),
-        snapshot_count=len(forecasts),
-        selection_policy="top_15_upside_and_15_downside_impact_confidence",
-        source_watermark=source_watermark,
-    )
-    db.add(run)
+    if existing is None:
+        run = ForecastSnapshotRun(
+            snapshot_date=snapshot_date,
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=generated_at,
+            finished_at=generated_at,
+            status="completed",
+            tracked_count=int(payload["tracked"]),
+            forecast_ready_count=int(payload["forecast_ready"]),
+            snapshot_count=len(forecasts),
+            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+            source_watermark=source_watermark,
+        )
+        db.add(run)
+    else:
+        run = existing
+        run.started_at = generated_at
+        run.finished_at = generated_at
+        run.status = "completed"
+        run.tracked_count = int(payload["tracked"])
+        run.forecast_ready_count = int(payload["forecast_ready"])
+        run.snapshot_count = len(forecasts)
+        run.selection_policy = "top_15_upside_and_15_downside_impact_confidence"
+        run.source_watermark = source_watermark
     try:
         db.flush()
         for item in forecasts:
@@ -1762,7 +1782,7 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
         raise
 
     return {
-        "status": "created",
+        "status": "rebuilt_empty" if rebuilding_empty else "created",
         "run_id": run.id,
         "snapshot_date": snapshot_date.isoformat(),
         "model_version": MARKET_FORECAST_MODEL_VERSION,
