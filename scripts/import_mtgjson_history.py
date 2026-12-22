@@ -83,20 +83,24 @@ def load_prices_build_date(prices_path: Path) -> date:
 
 
 def load_scryfall_set_codes(session: requests.Session, printings: list[dict[str, Any]]) -> dict[str, str]:
-    identifiers = [{"id": item["scryfall_id"]} for item in printings]
-    response = session.post(
-        SCRYFALL_COLLECTION,
-        json={"identifiers": identifiers},
-        headers={"User-Agent": "Vectra-MTGJSON-History/1.0", "Accept": "application/json"},
-        timeout=(10, 90),
-    )
-    response.raise_for_status()
-    payload = response.json()
-    set_codes = {
-        str(card["id"]): str(card["set"]).upper()
-        for card in payload.get("data", [])
-        if card.get("id") and card.get("set")
-    }
+    set_codes: dict[str, str] = {}
+    printing_ids = [str(item["scryfall_id"]) for item in printings]
+    # Scryfall's collection endpoint accepts at most 75 identifiers per request.
+    for start in range(0, len(printing_ids), 75):
+        identifiers = [{"id": item} for item in printing_ids[start:start + 75]]
+        response = session.post(
+            SCRYFALL_COLLECTION,
+            json={"identifiers": identifiers},
+            headers={"User-Agent": "Vectra-MTGJSON-History/1.0", "Accept": "application/json"},
+            timeout=(10, 90),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        set_codes.update({
+            str(card["id"]): str(card["set"]).upper()
+            for card in payload.get("data", [])
+            if card.get("id") and card.get("set")
+        })
     return set_codes
 
 
@@ -185,18 +189,14 @@ def main() -> None:
     session = requests.Session()
     session.headers.update({"User-Agent": "Vectra-MTGJSON-History/1.0", "Accept": "application/json"})
 
-    status = api_get(session, api_url, token, "/status")
-    latest_job = status.get("latest_job") or {}
-    job_id = latest_job.get("id")
-    if not job_id:
-        raise RuntimeError("No Cardbase job exists to provide a bounded printing cohort.")
-    if latest_job.get("status") not in {"completed", "completed_with_errors"}:
-        raise RuntimeError(f"Latest Cardbase job {job_id} is not complete yet.")
-    scope = api_get(session, api_url, token, f"/jobs/{job_id}/scope")
+    scope_limit = int(os.environ.get("MTGJSON_SCOPE_LIMIT", "200"))
+    if not 1 <= scope_limit <= 200:
+        raise RuntimeError("MTGJSON_SCOPE_LIMIT must be between 1 and 200.")
+    scope = api_get(session, api_url, token, f"/mtgjson/scope?limit={scope_limit}")
     printings = scope.get("printings") or []
     if not printings:
-        raise RuntimeError(f"Cardbase job {job_id} has no saved printing scope.")
-    print(f"Using Cardbase job {job_id}: {len(printings)} printings.")
+        raise RuntimeError("No active, recently priced printings remain in the MTGJSON history scope.")
+    print(f"Using independent MTGJSON cohort: {len(printings)} printings (limit {scope_limit}).")
 
     set_codes = load_scryfall_set_codes(session, printings)
     uuid_to_scryfall = map_mtgjson_uuids(session, printings, set_codes)
@@ -240,7 +240,6 @@ def main() -> None:
 
     print(json.dumps({
         "status": "complete",
-        "cardbase_job_id": job_id,
         "cohort_printings": len(printings),
         "mapped_printings": len(uuid_to_scryfall),
         "points_found": len(points),
