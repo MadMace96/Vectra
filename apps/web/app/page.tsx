@@ -27,12 +27,12 @@ const cardArt = (signal: MarketSignal) => signal.printing_id
 function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; owned: boolean; evaluation: ModelEvaluation | null }) {
   const actualUp = (signal.change_7d_pct ?? 0) >= 15;
   const actualDown = (signal.change_7d_pct ?? 0) <= -15;
-  const up = actualUp || signal.signal === "upside_watch";
-  const down = actualDown || signal.signal === "downside_watch";
+  const up = actualUp || signal.opportunity_direction === "upside";
+  const down = actualDown || signal.opportunity_direction === "downside";
   const movement = signal.projected_change_pct ?? 0;
   const reason = signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
-  const predictedUp = signal.signal === "upside_watch";
-  const predictedDown = signal.signal === "downside_watch";
+  const predictedUp = signal.opportunity_direction === "upside";
+  const predictedDown = signal.opportunity_direction === "downside";
   const evaluationReady = !!evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20;
   const predictability = !evaluationReady ? null : predictedUp ? evaluation?.up_directional_accuracy_pct : predictedDown ? evaluation?.down_directional_accuracy_pct : null;
   const predictabilitySamples = predictedUp ? evaluation?.up_directional_samples || 0 : predictedDown ? evaluation?.down_directional_samples || 0 : 0;
@@ -92,11 +92,11 @@ export default function Home() {
   }, []);
 
   const ranked = useMemo(() => [...signals].sort((a, b) => (b.impact_score ?? Math.abs(b.projected_change_pct || 0)) - (a.impact_score ?? Math.abs(a.projected_change_pct || 0))), [signals]);
-  const filtered = ranked.filter((item) => filter === "all" || (filter === "spikes" ? item.signal === "upside_watch" || (item.change_7d_pct ?? 0) >= 15 : item.signal === "downside_watch" || (item.change_7d_pct ?? 0) <= -15));
+  const filtered = ranked.filter((item) => filter === "all" || (filter === "spikes" ? item.opportunity_direction === "upside" : item.opportunity_direction === "downside"));
   const owned = filtered.filter((item) => ownedNames.has(item.name.toLowerCase().trim()));
   const watch = filtered.filter((item) => !ownedNames.has(item.name.toLowerCase().trim()));
-  const spikes = ranked.filter((item) => item.signal === "upside_watch" || (item.change_7d_pct ?? 0) >= 15).length;
-  const drops = ranked.filter((item) => item.signal === "downside_watch" || (item.change_7d_pct ?? 0) <= -15).length;
+  const spikes = ranked.filter((item) => item.opportunity_direction === "upside").length;
+  const drops = ranked.filter((item) => item.opportunity_direction === "downside").length;
 
   return <main className="shell dashboard-shell">
     <header className="topbar">
