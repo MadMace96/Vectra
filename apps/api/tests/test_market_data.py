@@ -4,7 +4,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -122,6 +122,41 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(coverage["30d"]["printings_with_history"], 2)
         self.assertEqual(coverage["30d"]["eligible_price_points"], 10)
         self.assertEqual(coverage["30d"]["printings_meeting_forecast_minimum"], 1)
+
+    def test_history_loader_excludes_unsupported_cardbase_finishes(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        self.session.add_all([
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 20),
+                raw_price=Decimal("10.00"), provider="cardbase", captured_at=now,
+            ),
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="oversized",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 20),
+                raw_price=Decimal("99.00"), provider="cardbase", captured_at=now,
+            ),
+        ])
+        self.session.commit()
+
+        executed_sql = []
+        def capture_sql(_connection, _cursor, statement, _parameters, _context, _executemany):
+            if "external_price_observations" in statement:
+                executed_sql.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", capture_sql)
+        try:
+            grouped = load_price_history_by_printing(
+                self.session, ["printing-a"], date(2026, 12, 20)
+            )
+        finally:
+            event.remove(self.engine, "before_cursor_execute", capture_sql)
+
+        series = build_canonical_market_series(grouped["printing-a"])
+        self.assertEqual(series["finish"], "normal")
+        # The existing Scryfall value remains authoritative for this date.
+        self.assertEqual(series["points"][0]["price"], 11.0)
+        self.assertTrue(any("external_price_observations.finish IN" in sql for sql in executed_sql))
 
     def test_cutoff_excludes_older_observations(self):
         grouped = load_price_history_by_printing(
