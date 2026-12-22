@@ -228,7 +228,7 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(result["attempted"], 1)
         self.assertEqual(result["completed"], 1)
         self.assertEqual(state.status, "completed")
-        self.assertGreater(state.imported_at, now - timedelta(days=30))
+        self.assertGreater(state.imported_at.replace(tzinfo=timezone.utc), now - timedelta(days=30))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(ExternalPriceObservation)), 1)
 
     def test_candidate_refresh_scope_is_balanced_bounded_and_skips_recently_refreshed(self):
