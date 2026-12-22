@@ -10,6 +10,13 @@ from app.models import TrackedPrinting
 
 
 class CardIntelligenceTests(unittest.TestCase):
+    def test_oracle_mana_value_supports_large_scryfall_values(self):
+        from sqlalchemy import Numeric
+        column_type = CardOracleProfile.__table__.c.mana_value.type
+        self.assertIsInstance(column_type, Numeric)
+        self.assertEqual(column_type.precision, 12)
+        self.assertEqual(column_type.scale, 3)
+
     def test_roles_are_explainable_text_hints(self):
         roles = infer_mechanical_roles(
             "Artifact Creature — Construct",

@@ -17,7 +17,7 @@ class CardOracleProfile(Base):
     oracle_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(300), nullable=False, index=True)
     mana_cost: Mapped[str | None] = mapped_column(String(120))
-    mana_value: Mapped[float | None] = mapped_column(Numeric(8, 3))
+    mana_value: Mapped[float | None] = mapped_column(Numeric(12, 3))
     type_line: Mapped[str | None] = mapped_column(String(300))
     oracle_text: Mapped[str | None] = mapped_column(Text)
     colors: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
