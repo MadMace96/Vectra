@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.card_intelligence import infer_mechanical_roles, upsert_scryfall_metadata
-from app.card_intelligence_models import Base, CardOracleProfile, CardPrintingProfile
+from app.card_intelligence_models import Base, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile
 from app.models import TrackedPrinting
 
 
@@ -66,9 +66,14 @@ class CardIntelligenceTests(unittest.TestCase):
             db.commit()
             self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleProfile)), 1)
             self.assertEqual(db.scalar(select(func.count()).select_from(CardPrintingProfile)), 2)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleSnapshot)), 1)
+            changed = {**card, "legalities": {"modern": "not_legal", "commander": "legal"}, "oracle_text": "Draw two cards."}
+            upsert_scryfall_metadata(db, changed)
+            db.commit()
+            self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleSnapshot)), 2)
             profile = db.get(CardOracleProfile, "oracle-123")
-            self.assertEqual(profile.legalities["modern"], "legal")
-            self.assertIn("mana_ramp", profile.mechanical_roles)
+            self.assertEqual(profile.legalities["modern"], "not_legal")
+            self.assertIn("card_draw", profile.mechanical_roles)
         engine.dispose()
 
 
