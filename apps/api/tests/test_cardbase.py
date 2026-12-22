@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
-from app.cardbase import _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _upsert_series
+from app.cardbase import _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _select_independent_refresh_scope, _upsert_series
 from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting
 
 
@@ -230,6 +230,36 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(state.status, "completed")
         self.assertGreater(state.imported_at.replace(tzinfo=timezone.utc), now - timedelta(days=30))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(ExternalPriceObservation)), 1)
+
+    def test_independent_refresh_scope_prioritizes_user_printings_and_skips_recent_attempts(self):
+        now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        user_old = "00000000-0000-0000-0000-000000000101"
+        market_old = "00000000-0000-0000-0000-000000000102"
+        user_recent = "00000000-0000-0000-0000-000000000103"
+        self.db.add_all([
+            TrackedPrinting(scryfall_id=user_old, name="User Old", scope="user", last_seen_at=now),
+            TrackedPrinting(scryfall_id=market_old, name="Market Old", scope="market", last_seen_at=now),
+            TrackedPrinting(scryfall_id=user_recent, name="User Recent", scope="user", last_seen_at=now),
+        ])
+        self.db.add_all([
+            CardbaseImportState(
+                scryfall_id=user_old, status="completed",
+                attempted_at=now - timedelta(days=30), imported_at=now - timedelta(days=30),
+            ),
+            CardbaseImportState(
+                scryfall_id=market_old, status="completed",
+                attempted_at=now - timedelta(days=60), imported_at=now - timedelta(days=60),
+            ),
+            CardbaseImportState(
+                scryfall_id=user_recent, status="completed",
+                attempted_at=now - timedelta(days=1), imported_at=now - timedelta(days=1),
+            ),
+        ])
+        self.db.commit()
+
+        selected = _select_independent_refresh_scope(self.db, now=now, limit=2)
+        self.assertEqual(selected, [user_old, market_old])
+        self.assertNotIn(user_recent, selected)
 
     def test_candidate_refresh_scope_is_balanced_bounded_and_skips_recently_refreshed(self):
         now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
