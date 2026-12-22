@@ -316,8 +316,8 @@ class ForecastSnapshotTests(unittest.TestCase):
             item["rank_band"]: item for item in rank_outcomes
             if item["direction"] == "upside"
         }
-        self.assertEqual(by_band["1-5"]["candidate_count"], 3)
-        self.assertEqual(by_band["6-10"]["candidate_count"], 3)
+        self.assertEqual(by_band["1-5"]["candidate_count"], 5)
+        self.assertEqual(by_band["6-10"]["candidate_count"], 5)
         self.assertEqual(by_band["1-5"]["mean_absolute_actual_move_pct"], 10.0)
         self.assertEqual(by_band["6-10"]["mean_absolute_actual_move_pct"], 1.0)
         self.assertLess(
