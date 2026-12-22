@@ -6,6 +6,7 @@ All records retain provider event time and retrieval time to support as-of
 analysis and prevent future-data leakage.
 """
 import hashlib
+import hmac
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -100,6 +101,8 @@ def _event_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], list[dict[s
     if not timestamp:
         raise ValueError("Tournament payload is missing startDate.")
     started_at = datetime.fromtimestamp(float(timestamp), tz=timezone.utc)
+    if started_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise ValueError("Tournament start time is in the future; refusing to import it into historical analysis.")
     standings = payload.get("standings") if isinstance(payload.get("standings"), list) else data.get("standings", [])
     if not isinstance(standings, list):
         standings = []
@@ -142,10 +145,15 @@ def import_topdeck_event(db: Session, payload: dict[str, Any]) -> dict[str, int]
         cards = parse_deck_cards(structured, decklist)
         if not cards:
             continue
-        player_token = str(row.get("id") or row.get("name") or "")
-        deck_material = player_token if player_token else repr(cards)
-        deck_key = _key(f"{event.provider_event_id}:{deck_material}")
         list_hash = _key(repr(sorted((c["board"], c["card_name_key"], c["quantity"]) for c in cards)))
+        provider_player_id = str(row.get("id") or "")
+        if provider_player_id:
+            # Keyed pseudonym: raw provider IDs and player names never enter storage.
+            salt = (os.getenv("COMPETITIVE_HASH_SECRET") or os.getenv("VECTRA_API_TOKEN") or "merx-local-only").encode("utf-8")
+            deck_key = hmac.new(salt, f"{event.provider_event_id}:{provider_player_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+        else:
+            standing = _positive_count(row.get("standing"))
+            deck_key = _key(f"{event.provider_event_id}:{standing}:{list_hash}")
         deck = db.scalar(select(CompetitiveDeck).where(
             CompetitiveDeck.event_id == event.id,
             CompetitiveDeck.deck_key == deck_key,
