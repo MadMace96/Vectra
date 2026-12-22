@@ -10,7 +10,7 @@ type MarketSignal = {
   change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number;
   observations?: number; history_days?: number; as_of?: string; drivers?: string[];
   news_catalyst_score?: number; price_only_projected_change_pct?: number;
-  news_catalysts?: { title: string; url: string; label: string; impact_points: number; source?: string }[];
+  news_catalysts?: { title: string; url: string; label: string; impact_points: number; source?: string; historical_prior?: { samples: number; average_change_pct: number; positive_share_pct: number } | null }[];
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number };
@@ -35,7 +35,7 @@ function OpportunityCard({ signal, owned }: { signal: MarketSignal; owned: boole
       <div className="opportunity-prices"><span><small>Market now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day model</small><b>{money(signal.projected_price)}</b></span><span><small>7-day move</small><b>{signal.change_7d_pct == null ? "—" : (signal.change_7d_pct > 0 ? "+" : "") + signal.change_7d_pct.toFixed(1) + "%"}</b></span></div>
       <div className="opportunity-reasons"><b>Why MERX is watching</b>
         {(signal.drivers?.length ? signal.drivers : ["Price history is accumulating; no validated directional driver yet."]).map((reason, index) => <p key={index}>• {reason}</p>)}
-        {signal.news_catalysts?.slice(0, 3).map((item) => <p className="opportunity-catalyst" key={item.url}>• {item.label}: <a href={item.url} target="_blank" rel="noreferrer">{item.title} ↗</a></p>)}
+        {signal.news_catalysts?.slice(0, 3).map((item) => <p className="opportunity-catalyst" key={item.url}>• {item.label}: <a href={item.url} target="_blank" rel="noreferrer">{item.title} ↗</a>{item.historical_prior ? " · Prior " + item.historical_prior.samples + "-sample 7-day category outcome: " + (item.historical_prior.average_change_pct > 0 ? "+" : "") + item.historical_prior.average_change_pct.toFixed(1) + "% average" : ""}</p>)}
       </div>
       <div className="opportunity-footer"><span>{owned ? "In your collection" : "Not in your collection"}</span><span>Data confidence: {signal.confidence_pct ?? "—"}% · As of {signal.as_of || "—"}</span></div>
     </div>
