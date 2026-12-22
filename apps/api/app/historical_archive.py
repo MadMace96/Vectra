@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import os
+from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -104,10 +105,12 @@ class S3HistoricalPriceArchive:
         return f"{cls.month_prefix(month)}/manifest.json"
 
     @classmethod
-    def object_key(cls, month: date, shard: int) -> str:
+    def object_key(cls, month: date, shard: int, version_id: str) -> str:
         if not 0 <= shard < ARCHIVE_SHARD_COUNT:
             raise ValueError("Archive shard is outside the supported range.")
-        return f"{cls.month_prefix(month)}/{shard:03d}.jsonl.gz"
+        if not version_id or any(character not in "0123456789abcdef" for character in version_id):
+            raise ValueError("Archive version ID must be lowercase hexadecimal.")
+        return f"{cls.month_prefix(month)}/versions/{version_id}/{shard:03d}.jsonl.gz"
 
     def write_month_partition(self, month: date, rows: Iterable[object]) -> dict[str, object]:
         """Write all non-empty shards and publish the month manifest last."""
@@ -119,6 +122,7 @@ class S3HistoricalPriceArchive:
             grouped.setdefault(_shard_for_printing(item["scryfall_id"]), []).append(item)
 
         shard_entries = []
+        version_id = uuid4().hex
         natural_keys: set[tuple[str, ...]] = set()
         for shard, normalized in sorted(grouped.items()):
             normalized.sort(key=lambda item: (
@@ -140,7 +144,7 @@ class S3HistoricalPriceArchive:
             )
             compressed = gzip.compress(raw, compresslevel=9, mtime=0)
             checksum = hashlib.sha256(compressed).hexdigest()
-            key = self.object_key(month, shard)
+            key = self.object_key(month, shard, version_id)
             first_date = min(item["observed_on"] for item in normalized)
             last_date = max(item["observed_on"] for item in normalized)
             shard_manifest = {
@@ -180,6 +184,7 @@ class S3HistoricalPriceArchive:
         manifest = {
             "format_version": ARCHIVE_FORMAT_VERSION,
             "month": month.strftime("%Y-%m"),
+            "version_id": version_id,
             "row_count": len(natural_keys),
             "shard_count": len(shard_entries),
             "shards": shard_entries,
@@ -215,8 +220,13 @@ class S3HistoricalPriceArchive:
         if not isinstance(shards, list):
             raise ValueError(f"Historical archive shard index is invalid for {key}.")
         shard_ids = [int(item["shard"]) for item in shards]
-        if len(shard_ids) != len(set(shard_ids)) or any(
-            shard < 0 or shard >= ARCHIVE_SHARD_COUNT for shard in shard_ids
+        version_id = str(manifest.get("version_id", ""))
+        if (
+            len(version_id) != 32
+            or any(character not in "0123456789abcdef" for character in version_id)
+            or len(shard_ids) != len(set(shard_ids))
+            or any(shard < 0 or shard >= ARCHIVE_SHARD_COUNT for shard in shard_ids)
+            or any(item.get("object_key") != self.object_key(month, int(item["shard"]), version_id) for item in shards)
         ):
             raise ValueError(f"Historical archive shard index contains invalid entries for {key}.")
         if (
@@ -234,7 +244,9 @@ class S3HistoricalPriceArchive:
     def _get_shard(
         self, month: date, shard: int, expected: dict[str, object]
     ) -> list[ArchivedPriceObservation]:
-        key = self.object_key(month, shard)
+        key = str(expected.get("object_key", ""))
+        if not key.startswith(self.month_prefix(month) + "/versions/"):
+            raise ValueError(f"Historical archive shard path mismatch for {key}.")
         response = self.client.get_object(Bucket=self.bucket, Key=key)
         compressed = response["Body"].read()
         manifest_response = self.client.get_object(Bucket=self.bucket, Key=key + ".manifest.json")
