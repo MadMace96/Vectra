@@ -1460,7 +1460,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     cutoff = as_of_date - timedelta(days=max(int(days), 90) + 7)
     tracked = list(db.scalars(
         select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
-        .order_by(TrackedPrinting.last_seen_at.desc()).limit(2000)
+        .order_by(
+            case((TrackedPrinting.scope == "market", 0), else_=1),
+            TrackedPrinting.last_seen_at.desc(),
+        ).limit(2000)
     ).all())
     signals = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
@@ -1472,6 +1475,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         signal["input_watermark"] = series["input_watermark"]
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
+        signal["scope"] = printing.scope
         signals.append(signal)
 
     # Attach exact Oracle-level supply metrics only when the Scryfall supply
