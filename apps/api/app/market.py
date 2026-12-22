@@ -328,7 +328,7 @@ async def get_market_research(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     tracked_rows = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.name.asc()).limit(500)
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.name.asc()).limit(2000)
     ).all())
     tracked_names = list(dict.fromkeys(row.name for row in tracked_rows))
     printings_by_name: dict[str, list[dict[str, str]]] = {}
@@ -631,7 +631,7 @@ async def get_market_signals(
 ) -> dict[str, Any]:
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     tracked = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.last_seen_at.desc()).limit(500)
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.last_seen_at.desc()).limit(2000)
     ).all())
     signals = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
