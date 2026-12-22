@@ -34,6 +34,13 @@ SCRYFALL_SEARCH_URL = "https://api.scryfall.com/cards/search"
 MARKET_UNIVERSE_QUERIES = (
     # Commander/EDH demand: popular cards with meaningful market value.
     {"q": "game:paper usd>=1", "order": "edhrec", "dir": "desc"},
+    # Cross-format demand: keep tournament formats represented independently
+    # so Commander popularity cannot crowd out competitive staples.
+    {"q": "game:paper legal:standard usd>=0.5", "order": "usd", "dir": "desc"},
+    {"q": "game:paper legal:pioneer usd>=1", "order": "usd", "dir": "desc"},
+    {"q": "game:paper legal:modern usd>=1", "order": "usd", "dir": "desc"},
+    {"q": "game:paper legal:legacy usd>=1", "order": "usd", "dir": "desc"},
+    {"q": "game:paper legal:pauper usd>=0.25", "order": "usd", "dir": "desc"},
     # High-end printings where a small percentage move can matter.
     {"q": "game:paper usd>=3", "order": "usd", "dir": "desc"},
     # Recent releases and newly relevant cards.
@@ -41,7 +48,9 @@ MARKET_UNIVERSE_QUERIES = (
     # Low-priced cards that can become early-stage spike candidates.
     {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
 )
-MARKET_UNIVERSE_PAGES_PER_QUERY = 3
+# Two pages per query keeps discovery bounded while spreading coverage across
+# Commander, major competitive formats, price tiers, and recent releases.
+MARKET_UNIVERSE_PAGES_PER_QUERY = 2
 MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v7"
 
 
