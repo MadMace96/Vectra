@@ -139,6 +139,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(group["zero_change_baseline_mae_pct"], 20.0)
         self.assertEqual(group["model_vs_zero_change_mae_lift_pct"], 15.0)
         self.assertAlmostEqual(group["momentum_baseline_mae_pct"], 7.143, places=3)
+        self.assertEqual(group["momentum_sample_count"], 1)
         self.assertAlmostEqual(group["model_vs_momentum_mae_lift_pct"], 2.143, places=3)
         self.assertEqual(group["price_only_vs_zero_change_mae_lift_pct"], 18.0)
         self.assertEqual(group["directional_accuracy_pct"], 100.0)
