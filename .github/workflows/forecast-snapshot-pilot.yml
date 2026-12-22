@@ -39,11 +39,22 @@ jobs:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \
-            --retry 2 --retry-delay 10 \
-            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?rebuild_empty=true" \
-            -H "X-Vectra-Token: $API_TOKEN" \
-            -H "Accept: application/json"
+          for attempt in $(seq 1 30); do
+            response=$(curl --fail-with-body --silent --show-error \
+              -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?rebuild_empty=true" \
+              -H "X-Vectra-Token: $API_TOKEN" \
+              -H "Accept: application/json")
+            status=$(printf '%s' "$response" | jq -r '.status // empty')
+            saved=$(printf '%s' "$response" | jq -r '.snapshots_saved // 0')
+            if [ "$status" != "already_exists" ] || [ "$saved" -gt 0 ]; then
+              echo "$response"
+              exit 0
+            fi
+            echo "Waiting for the deployed API to support safe empty-snapshot rebuilds (attempt $attempt/30)."
+            sleep 10
+          done
+          echo "The API did not rebuild the empty daily snapshot within five minutes."
+          exit 1
       - name: Capture forecast readiness
         env:
           API_URL: https://merx-api-production.up.railway.app
