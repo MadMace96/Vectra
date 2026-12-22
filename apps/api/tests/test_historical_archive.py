@@ -83,7 +83,7 @@ class HistoricalArchiveTests(unittest.TestCase):
         )
         other = SimpleNamespace(**{**vars(self.row), "scryfall_id": other_id})
         self.archive.write_month_partition(date(2026, 7, 1), [self.row, other])
-        self._connect_written_objects_for_readback()
+        objects = self._connect_written_objects_for_readback()
 
         rows = self.archive.read_observations(
             ["printing-a"], date(2026, 7, 1), date(2026, 7, 31)
