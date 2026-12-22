@@ -1,0 +1,41 @@
+# Historical price archive design
+
+## Operating model
+
+PostgreSQL remains Vectra's operational store. The optional object archive stores
+monthly, gzip-compressed JSON Lines partitions under
+\`external-price-observations/YYYY/MM.jsonl.gz\`. Each row preserves the original
+printing ID, vendor, finish, price type, currency, observation date, raw decimal,
+provider, and capture timestamp. A sibling manifest records format version,
+row count, date bounds, and SHA-256 of the compressed object.
+
+This first phase is deliberately read-only from the application's perspective:
+the forecast history loader can read archived partitions when the feature flag
+is explicitly enabled, and PostgreSQL rows win on duplicate natural keys.
+Only TCGplayer retail USD rows are admitted to the existing USD forecast series.
+All other vendor/currency/price-type records remain preserved in the archive
+without being mixed into USD price calculations.
+
+## Configuration
+
+The feature is disabled unless \`HISTORICAL_ARCHIVE_ENABLED=true\`. When enabled,
+configure the S3-compatible bucket, endpoint, access key, secret key, and region
+using the \`HISTORICAL_ARCHIVE_*\` environment variables. Cloudflare R2 is the
+intended first provider; its endpoint is S3-compatible.
+
+No bucket is created by this code. No credentials are provisioned. No production
+rows are copied, removed, or compacted by this change.
+
+## Safety gates before retention migration
+
+A future migration tool must:
+1. Export a complete month from PostgreSQL without mutating source rows.
+2. Upload the compressed partition and manifest.
+3. Read the object back and verify checksum, row count, key dimensions, and date bounds.
+4. Compare archive natural keys and exact decimal values with PostgreSQL.
+5. Exercise the forecast loader against both stores and compare outputs.
+6. Require a separate explicit operator action before deleting any source rows.
+7. Keep recent hot data in PostgreSQL and preserve all raw historical observations.
+
+Do not use lossy weekly/monthly averages: daily observations are needed for
+volatility, spikes, backtesting, and forecast evaluation.
