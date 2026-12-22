@@ -1547,6 +1547,14 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     }
 
 
+def _scryfall_search_total(response: httpx.Response) -> int:
+    """Scryfall returns 404 when a search has zero matches; treat that as a valid zero."""
+    if response.status_code == 404:
+        return 0
+    response.raise_for_status()
+    return int(response.json().get("total_cards") or 0)
+
+
 @router.post("/supply/collect", dependencies=[Depends(require_ingestion_token)])
 async def collect_candidate_supply_metrics(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Refresh bounded Scryfall printing counts for today's highest-impact candidates."""
@@ -1587,17 +1595,14 @@ async def collect_candidate_supply_metrics(db: Session = Depends(get_db)) -> dic
                     SCRYFALL_SEARCH_URL,
                     params={"q": f"oracleid:{oracle_id}", "unique": "prints", "order": "released", "dir": "desc"},
                 )
-                all_response.raise_for_status()
-                all_payload = all_response.json()
-                total_printings = int(all_payload.get("total_cards") or 0)
+                total_printings = _scryfall_search_total(all_response)
                 await asyncio.sleep(0.1)
 
                 recent_response = await client.get(
                     SCRYFALL_SEARCH_URL,
                     params={"q": f"oracleid:{oracle_id} released>={cutoff}", "unique": "prints"},
                 )
-                recent_response.raise_for_status()
-                recent_printings = int(recent_response.json().get("total_cards") or 0)
+                recent_printings = _scryfall_search_total(recent_response)
 
                 profile = db.get(CardOracleProfile, oracle_id)
                 if profile is None:
