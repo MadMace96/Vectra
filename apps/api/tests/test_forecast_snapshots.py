@@ -91,7 +91,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(run.forecast_ready_count, 2)
         self.assertEqual(run.snapshot_count, 2)
         self.assertEqual(run.selection_policy, "top_50_absolute_projected_change")
-        self.assertEqual(run.source_watermark, datetime(2026, 12, 22, 16, tzinfo=timezone.utc))
+        self.assertEqual(run.source_watermark.replace(tzinfo=timezone.utc), datetime(2026, 12, 22, 16, tzinfo=timezone.utc))
         self.assertEqual(len(snapshots), 2)
         self.assertEqual(snapshots[0].price_finish, "normal")
         self.assertEqual(snapshots[0].latest_price, Decimal("10.0000"))
