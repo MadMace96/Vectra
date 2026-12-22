@@ -13,8 +13,8 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, select
+from sqlalchemy.orm import aliased, Session
 
 from app.database import get_db
 from app.competitive_models import CompetitiveDeck, CompetitiveDeckCard, CompetitiveEvent, utc_now
@@ -298,5 +298,125 @@ def competitive_card_adoption(
             "top_cut_share_pct": round(int(row.top_cut_decks or 0) / int(row.deck_count or 1) * 100, 2) if row.deck_count else None,
         } for row in rows],
         "methodology": "Adoption is the share of imported decklists containing a card in the selected format and window. It is not the share of all tournament entrants unless all entrants submitted public decklists. Top-cut share is descriptive and not a causal win-rate estimate.",
+        "source": TOPDECK_CREDIT,
+    }
+
+
+@router.get("/partners")
+def competitive_card_partners(
+    card_name: str = Query(min_length=1, max_length=300),
+    format: str = Query(min_length=2, max_length=60),
+    days: int = Query(default=90, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=200),
+    min_pair_decks: int = Query(default=2, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Rank mainboard co-occurrence with support, confidence and lift.
+
+    This is observed decklist association, not proof of causal synergy. The
+    denominator is only imported public decklists in the requested format.
+    """
+    normalized = card_name.casefold().strip()
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    card_a = aliased(CompetitiveDeckCard)
+    card_b = aliased(CompetitiveDeckCard)
+
+    total_decks = int(db.scalar(
+        select(func.count(func.distinct(CompetitiveDeck.id)))
+        .join(CompetitiveDeckCard, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
+        .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
+    ) or 0)
+    all_counts = db.execute(
+        select(
+            CompetitiveDeckCard.card_name_key,
+            func.min(CompetitiveDeckCard.card_name).label("card_name"),
+            func.count(func.distinct(CompetitiveDeck.id)).label("deck_count"),
+        )
+        .join(CompetitiveDeck, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
+        .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
+        .group_by(CompetitiveDeckCard.card_name_key)
+    ).all()
+    counts = {row.card_name_key: {"name": row.card_name, "decks": int(row.deck_count or 0)} for row in all_counts}
+    card_decks = counts.get(normalized, {}).get("decks", 0)
+    if not card_decks or not total_decks:
+        return {
+            "card": card_name,
+            "format": format,
+            "lookback_days": days,
+            "decks_with_card": 0,
+            "decks_with_decklists": total_decks,
+            "partners": [],
+            "methodology": "Mainboard-only co-occurrence among imported public decklists. Association is not causation and may reflect archetype structure.",
+            "source": TOPDECK_CREDIT,
+        }
+
+    pair_rows = db.execute(
+        select(
+            card_b.card_name,
+            card_b.card_name_key,
+            func.count(func.distinct(card_a.deck_id)).label("pair_decks"),
+            func.sum(card_b.quantity).label("partner_copies"),
+            func.count(func.distinct(CompetitiveEvent.id)).label("event_count"),
+            func.count(func.distinct(CompetitiveDeck.id)).filter(
+                CompetitiveEvent.top_cut_size > 0,
+                CompetitiveDeck.standing.is_not(None),
+                CompetitiveDeck.standing <= CompetitiveEvent.top_cut_size,
+            ).label("top_cut_pair_decks"),
+        )
+        .select_from(card_a)
+        .join(card_b, and_(
+            card_a.deck_id == card_b.deck_id,
+            card_a.board == "mainboard",
+            card_b.board == "mainboard",
+            card_b.card_name_key != normalized,
+        ))
+        .join(CompetitiveDeck, CompetitiveDeck.id == card_a.deck_id)
+        .join(CompetitiveEvent, CompetitiveEvent.id == CompetitiveDeck.event_id)
+        .where(
+            card_a.card_name_key == normalized,
+            card_a.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
+        .group_by(card_b.card_name, card_b.card_name_key)
+        .having(func.count(func.distinct(card_a.deck_id)) >= min_pair_decks)
+        .order_by(func.count(func.distinct(card_a.deck_id)).desc(), func.sum(card_b.quantity).desc())
+        .limit(limit)
+    ).all()
+
+    partners = []
+    for row in pair_rows:
+        pair_decks = int(row.pair_decks or 0)
+        partner_decks = counts.get(row.card_name_key, {}).get("decks", 0)
+        partners.append({
+            "name": row.card_name,
+            "shared_decks": pair_decks,
+            "partner_decks": partner_decks,
+            "average_copies_in_shared_decks": round(float(row.partner_copies or 0) / pair_decks, 2) if pair_decks else None,
+            "event_count": int(row.event_count or 0),
+            "top_cut_shared_decks": int(row.top_cut_pair_decks or 0),
+            "top_cut_share_pct": round(int(row.top_cut_pair_decks or 0) / pair_decks * 100, 2) if pair_decks else None,
+            "support_pct": round(pair_decks / total_decks * 100, 2),
+            "confidence_pct": round(pair_decks / card_decks * 100, 2),
+            "lift": round((pair_decks * total_decks) / (card_decks * partner_decks), 3) if partner_decks else None,
+        })
+    return {
+        "card": counts[normalized]["name"],
+        "format": format,
+        "lookback_days": days,
+        "decks_with_card": card_decks,
+        "decks_with_decklists": total_decks,
+        "partners": partners,
+        "methodology": "Mainboard-only co-occurrence among imported public decklists. Support is the share of all imported decklists containing both cards; confidence is the share of decks with the selected card that also contain the partner; lift compares observed co-occurrence with independence. Lift is descriptive, not proof of synergy or causation. Decklists may not cover every tournament entrant.",
         "source": TOPDECK_CREDIT,
     }
