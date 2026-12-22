@@ -429,6 +429,101 @@ async def get_market_research(
 
 
 
+
+@router.get("/catalysts/evaluation")
+def evaluate_news_catalysts(
+    limit: int = Query(default=500, ge=1, le=2000),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Measure observed price changes after MERX first discovers matched news events."""
+    horizons = (1, 7, 14, 30)
+    events = list(db.scalars(
+        select(NewsEvent).where(NewsEvent.match_type.in_(("title_mention", "body_mention")))
+        .order_by(NewsEvent.first_seen_at.desc()).limit(limit)
+    ).all())
+    outcomes: dict[int, list[dict[str, Any]]] = {h: [] for h in horizons}
+    category_outcomes: dict[str, dict[int, list[float]]] = {}
+
+    for event in events:
+        matched = event.matched_printings if isinstance(event.matched_printings, list) else []
+        for printing_ref in matched:
+            printing_id = printing_ref.get("scryfall_id") if isinstance(printing_ref, dict) else None
+            if not printing_id:
+                continue
+            baseline = db.scalar(
+                select(PriceObservation).where(
+                    PriceObservation.scryfall_id == printing_id,
+                    PriceObservation.captured_at >= event.first_seen_at,
+                ).order_by(PriceObservation.captured_at.asc()).limit(1)
+            )
+            if baseline is None:
+                continue
+            baseline_price = baseline.market_usd if baseline.market_usd is not None else baseline.foil_usd if baseline.foil_usd is not None else baseline.etched_usd
+            if baseline_price is None or float(baseline_price) <= 0:
+                continue
+            for horizon in horizons:
+                target = event.first_seen_at + timedelta(days=horizon)
+                outcome = db.scalar(
+                    select(PriceObservation).where(
+                        PriceObservation.scryfall_id == printing_id,
+                        PriceObservation.captured_at >= target,
+                    ).order_by(PriceObservation.captured_at.asc()).limit(1)
+                )
+                if outcome is None:
+                    continue
+                outcome_price = outcome.market_usd if outcome.market_usd is not None else outcome.foil_usd if outcome.foil_usd is not None else outcome.etched_usd
+                if outcome_price is None:
+                    continue
+                change_pct = round((float(outcome_price) / float(baseline_price) - 1) * 100, 2)
+                sample = {
+                    "event_id": event.url_hash,
+                    "title": event.title,
+                    "source": event.source,
+                    "category": event.category,
+                    "first_seen_at": event.first_seen_at.isoformat(),
+                    "printing_id": printing_id,
+                    "card_name": printing_ref.get("name", ""),
+                    "baseline_date": baseline.observed_on.isoformat(),
+                    "outcome_date": outcome.observed_on.isoformat(),
+                    "baseline_price": float(baseline_price),
+                    "outcome_price": float(outcome_price),
+                    "change_pct": change_pct,
+                }
+                outcomes[horizon].append(sample)
+                category_outcomes.setdefault(event.category, {}).setdefault(horizon, []).append(change_pct)
+
+    summaries = {}
+    for horizon, samples in outcomes.items():
+        changes = [sample["change_pct"] for sample in samples]
+        summaries[str(horizon)] = {
+            "samples": len(changes),
+            "average_change_pct": round(sum(changes) / len(changes), 2) if changes else None,
+            "median_change_pct": round(sorted(changes)[len(changes) // 2], 2) if changes else None,
+            "positive_share_pct": round(sum(1 for value in changes if value > 0) / len(changes) * 100, 1) if changes else None,
+            "negative_share_pct": round(sum(1 for value in changes if value < 0) / len(changes) * 100, 1) if changes else None,
+        }
+    by_category = {}
+    for category, horizon_map in category_outcomes.items():
+        by_category[category] = {
+            str(horizon): {
+                "samples": len(values),
+                "average_change_pct": round(sum(values) / len(values), 2) if values else None,
+                "positive_share_pct": round(sum(1 for value in values if value > 0) / len(values) * 100, 1) if values else None,
+            }
+            for horizon, values in horizon_map.items()
+        }
+    return {
+        "events_checked": len(events),
+        "events_with_matches": sum(1 for event in events if event.matched_printings),
+        "horizons_days": list(horizons),
+        "summary": summaries,
+        "by_catalyst_category": by_category,
+        "recent_samples": {str(h): samples[:25] for h, samples in outcomes.items()},
+        "method": "Prospective observational analysis only. Baseline is the first usable price observation captured at or after MERX first-seen time; each horizon uses the first usable observation captured at or after that horizon. This is association, not proof of causation. Multiple articles mentioning the same printing may overlap.",
+        "status": "collecting_outcomes" if not any(outcomes.values()) else "observations_available",
+    }
+
+
 @router.get("/evaluation")
 def evaluate_market_model(
     days: int = Query(default=365, ge=60, le=1825),
