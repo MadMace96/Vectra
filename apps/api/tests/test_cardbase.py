@@ -42,6 +42,9 @@ class CardbaseHistoryTests(unittest.TestCase):
         ))
         self.db.commit()
         job_id = job.id
+        owner_token = "test-cardbase-owner"
+        self.assertTrue(_acquire_cardbase_worker_lease(self.db, owner_token, job_id))
+        self.db.commit()
         factory = sessionmaker(bind=self.engine)
         calls = []
 
@@ -63,7 +66,7 @@ class CardbaseHistoryTests(unittest.TestCase):
         with patch("app.cardbase.get_session_factory", return_value=factory), patch(
             "app.cardbase._import_batch", side_effect=fake_import
         ):
-            asyncio.run(_run_full_import(job_id, 183))
+            asyncio.run(_run_full_import(job_id, 183, owner_token))
 
         self.db.expire_all()
         saved_job = self.db.get(CardbaseImportJob, job_id)
