@@ -32,9 +32,10 @@ class PriceSignalTests(unittest.TestCase):
         today = date(2026, 12, 21)
         signal = evaluate_price_series("Griselbrand", [{"date": today - timedelta(days=13-i), "price": 10 + i * 0.1} for i in range(14)], today)
         articles = [{"title": "Griselbrand unbanned in Commander", "summary": "The card is legal again.", "url": "https://example.com/unban", "source": "test", "category": "format_change", "matched_cards": ["Griselbrand"], "match_type": "title_mention", "published_at": today.isoformat()}]
+        original_projection = signal["projected_change_pct"]
         adjusted = apply_news_catalysts(signal, articles, "Griselbrand", today)
         self.assertEqual(adjusted["news_catalyst_score"], 2.5)
-        self.assertGreater(adjusted["projected_change_pct"], signal["projected_change_pct"])
+        self.assertGreater(adjusted["projected_change_pct"], original_projection)
         self.assertEqual(len(adjusted["news_catalysts"]), 1)
 
     def test_reprint_news_is_negative_and_price_reports_are_neutral(self):
