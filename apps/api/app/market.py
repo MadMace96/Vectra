@@ -318,7 +318,6 @@ def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, 
     }
 
 
-@router.get("/status", dependencies=[Depends(require_ingestion_token)])
 def _market_price_history_coverage(db: Session, total: int, today: date | None = None) -> dict[str, Any]:
     """Measure recent Cardbase coverage using the same one-finish-at-a-time rule as forecasts."""
     current_day = today or datetime.now(timezone.utc).date()
@@ -420,6 +419,7 @@ def _interrupt_stale_market_ingestions(db: Session, now: datetime, stale_minutes
     return len(stale_runs)
 
 
+@router.get("/status", dependencies=[Depends(require_ingestion_token)])
 def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
     user_tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "user")) or 0)
