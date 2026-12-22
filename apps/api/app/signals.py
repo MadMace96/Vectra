@@ -119,13 +119,19 @@ def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]],
         searchable = (title + " " + summary).casefold()
         strength = 1.0 if article.get("match_type") == "title_mention" else 0.55
         impact, label = 0.0, "Context only"
+        speculative = bool(re.search(r"\b(could|might|may|possible|potential|speculation|speculate|rumou?r|prediction|upcoming|what if)\b", searchable))
         if category == "format_change":
-            if re.search(r"\b(unban|unbanned|unbanning|legal again|removed from the banlist)\b", searchable):
+            confirmed_unban = bool(re.search(r"\b(unbanned|unbanning|is now legal|legal again|removed from the banlist)\b", searchable))
+            reported_unban = bool(re.search(r"\bunban\b", searchable))
+            confirmed_ban = bool(re.search(r"\b(was banned|has been banned|is banned|banned in|banned from|banned on)\b", searchable))
+            if confirmed_unban or (reported_unban and not speculative):
                 impact, label = 2.5, "Legality / demand catalyst"
-            elif re.search(r"\b(banned|ban announcement|banlist)\b", searchable) and not re.search(r"\b(unban|unbanned|unbanning)\b", searchable):
+            elif confirmed_ban and not speculative:
                 impact, label = -2.5, "Legality / demand risk"
         elif category == "reprint_watch":
-            impact, label = -2.0, "Reprint / supply risk"
+            confirmed_reprint = bool(re.search(r"\b(reprinted|reprint confirmed|reprint announced|reprint is coming|reprint in)\b", searchable))
+            if confirmed_reprint and not speculative:
+                impact, label = -2.0, "Reprint / supply risk"
         elif category == "commander_demand":
             impact, label = 1.0, "Commander demand watch"
         published = article.get("published_at")
