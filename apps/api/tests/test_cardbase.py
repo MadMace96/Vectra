@@ -5,7 +5,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
@@ -117,6 +117,50 @@ class CardbaseHistoryTests(unittest.TestCase):
         rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].raw_price, Decimal("13.25"))
+
+    def test_series_upsert_uses_one_existing_row_query_for_many_points(self):
+        statements = []
+
+        def capture_select(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", capture_select)
+        try:
+            series = [{
+                "vendor": "tcgplayer", "finish": "normal",
+                "price_type": "retail", "currency": "USD",
+                "points": [
+                    ["2026-07-28", 12.5],
+                    ["2026-07-29", 12.75],
+                    ["2026-07-30", 13.0],
+                ],
+            }]
+            inserted, updated = _upsert_series(
+                self.db, "00000000-0000-0000-0000-000000000001",
+                series, date(2026, 7, 1),
+            )
+        finally:
+            event.remove(self.engine, "before_cursor_execute", capture_select)
+
+        self.assertEqual((inserted, updated), (3, 0))
+        self.assertEqual(len(statements), 1)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(ExternalPriceObservation)), 3)
+
+    def test_duplicate_points_in_one_payload_resolve_to_one_row(self):
+        series = [{
+            "vendor": "tcgplayer", "finish": "normal",
+            "price_type": "retail", "currency": "USD",
+            "points": [["2026-07-28", 12.5], ["2026-07-28", 13.0]],
+        }]
+        inserted, updated = _upsert_series(
+            self.db, "00000000-0000-0000-0000-000000000001",
+            series, date(2026, 7, 1),
+        )
+        rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
+        self.assertEqual((inserted, updated), (1, 1))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].raw_price, Decimal("13.0"))
 
     def test_cutoff_and_malformed_values_are_filtered(self):
         series = [{
