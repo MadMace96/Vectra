@@ -173,7 +173,7 @@ def main() -> None:
 
     source_build_date = load_build_date(session)
     today = date.today()
-    if source_build_date < today - timedelta(days=3):
+    if source_build_date < today - timedelta(days=7):
         raise RuntimeError(f"MTGJSON build is stale: {source_build_date.isoformat()}.")
 
     set_codes = load_scryfall_set_codes(session, printings)
