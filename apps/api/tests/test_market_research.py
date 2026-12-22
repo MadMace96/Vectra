@@ -62,6 +62,12 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertIsNone(pipeline["forecast_snapshots"]["latest_run"])
         self.assertNotIn("owner_token", str(pipeline))
 
+    def test_market_status_handles_test_databases_without_migration_ledger(self):
+        from app.market import market_status
+
+        result = market_status(db=self.session)
+        self.assertIsNone(result["pipeline"]["database_schema_revision"])
+
     def test_market_status_reports_active_lease_without_exposing_owner_token(self):
         from app.market import market_status
         from datetime import timedelta
