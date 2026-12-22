@@ -296,6 +296,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
 
     updated = 0
     missing = 0
+    gameplay_profiles_updated = 0
     fallback_candidates: list[tuple[TrackedPrinting, dict[str, Any], PriceObservation]] = []
     fallback_handled: set[str] = set()
     today = datetime.now(timezone.utc).date()
@@ -318,6 +319,8 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
                     if not card:
                         missing += 1
                         continue
+                    if upsert_scryfall_metadata(db, card):
+                        gameplay_profiles_updated += 1
                     prices = card.get("prices") or {}
                     market = decimal_price(prices.get("usd"))
                     foil = decimal_price(prices.get("usd_foil"))
@@ -402,7 +405,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
         run.missing_price_count = missing
         run.finished_at = utc_now()
         db.commit()
-        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "market_universe": universe_sync}
+        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "gameplay_profiles_updated": gameplay_profiles_updated, "market_universe": universe_sync}
     except Exception as exc:
         db.rollback()
         run = db.get(IngestionRun, run.id)
