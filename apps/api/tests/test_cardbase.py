@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
-from app.cardbase import _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _select_independent_refresh_scope, _upsert_series
+from app.cardbase import MTGJSONPricePoint, _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _select_independent_refresh_scope, _upsert_mtgjson_points, _upsert_series, cardbase_job_scope
 from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting
 
 
@@ -84,6 +84,44 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(calls, [False, True, False])
         self.assertEqual(job.status, "completed_with_errors")
         self.assertEqual(job.failed_printings, 1)
+
+    def test_mtgjson_upsert_replaces_same_tcgplayer_day_and_marks_provider(self):
+        printing_id = "00000000-0000-0000-0000-000000000001"
+        observed_on = date.today() - timedelta(days=1)
+        self.db.add(ExternalPriceObservation(
+            scryfall_id=printing_id, vendor="tcgplayer", finish="normal",
+            price_type="retail", currency="USD", observed_on=observed_on,
+            raw_price=Decimal("1250"), provider="cardbase",
+        ))
+        self.db.commit()
+
+        points = [MTGJSONPricePoint(
+            scryfall_id=printing_id, finish="normal", observed_on=observed_on,
+            price=Decimal("12.50"),
+        )]
+        self.assertEqual(_upsert_mtgjson_points(self.db, points), 1)
+        self.db.commit()
+        row = self.db.scalar(select(ExternalPriceObservation))
+        self.assertEqual(row.raw_price, Decimal("12.50"))
+        self.assertEqual(row.provider, "mtgjson")
+        self.assertEqual(row.vendor, "tcgplayer")
+        self.assertEqual(row.currency, "USD")
+
+    def test_cardbase_job_scope_returns_only_saved_printings_in_scope_order(self):
+        first = "00000000-0000-0000-0000-000000000011"
+        second = "00000000-0000-0000-0000-000000000012"
+        self.db.add_all([
+            TrackedPrinting(scryfall_id=first, name="First", set_code="tst", collector_number="1"),
+            TrackedPrinting(scryfall_id=second, name="Second", set_code="tst", collector_number="2"),
+        ])
+        job = CardbaseImportJob(status="completed", days=180, scope_ids=[second, first])
+        self.db.add(job)
+        self.db.commit()
+
+        result = cardbase_job_scope(job.id, self.db)
+        self.assertEqual([item["scryfall_id"] for item in result["printings"]], [second, first])
+        self.assertEqual(result["printings"][0]["set_code"], "tst")
+        self.assertEqual(result["printings"][0]["collector_number"], "2")
 
     def test_provider_values_are_preserved_without_guessing_scale(self):
         series = [{
