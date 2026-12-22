@@ -365,7 +365,7 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
         point_total = 0
         with_history = 0
         forecast_ready = 0
-        first_index = 2 + index * 3
+        first_index = 3 + index * 3
         last_index = first_index + 1
         count_index = first_index - 1
         for finish_rows in by_printing.values():
