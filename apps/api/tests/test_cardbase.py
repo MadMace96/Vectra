@@ -3,13 +3,14 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
-from app.cardbase import _RequestPacer, _as_date, _as_decimal, _has_recent_worker_activity, _progress_summary, _upsert_series
-from app.models import ExternalPriceObservation, TrackedPrinting
+from app.cardbase import _RequestPacer, _as_date, _as_decimal, _has_recent_worker_activity, _progress_summary, _run_full_import, _upsert_series
+from app.models import CardbaseImportJob, CardbaseImportState, ExternalPriceObservation, TrackedPrinting
 
 
 class CardbaseHistoryTests(unittest.TestCase):
@@ -28,6 +29,58 @@ class CardbaseHistoryTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
         self.engine.dispose()
+
+
+    def _run_import_with_retry_results(self, retry_succeeds: bool):
+        printing_id = "00000000-0000-0000-0000-000000000001"
+        now = datetime.now(timezone.utc)
+        job = CardbaseImportJob(status="running", days=183, started_at=now)
+        self.db.add(job)
+        self.db.add(CardbaseImportState(
+            scryfall_id=printing_id, status="failed", attempted_at=now,
+            error_message="temporary network failure",
+        ))
+        self.db.commit()
+        job_id = job.id
+        factory = sessionmaker(bind=self.engine)
+        calls = []
+
+        async def fake_import(db, limit, days, retry_failed):
+            calls.append(retry_failed)
+            if not retry_failed:
+                return {"attempted": 0, "failed": 0, "points_processed": 0, "status": "complete"}
+            state = db.get(CardbaseImportState, printing_id)
+            if retry_succeeds:
+                state.status = "completed"
+                state.error_message = None
+                db.commit()
+                return {"attempted": 1, "failed": 0, "points_processed": 3, "status": "completed"}
+            state.status = "failed"
+            state.error_message = "still failing"
+            db.commit()
+            return {"attempted": 1, "failed": 1, "points_processed": 0, "status": "partial"}
+
+        with patch("app.cardbase.get_session_factory", return_value=factory), patch(
+            "app.cardbase._import_batch", side_effect=fake_import
+        ):
+            asyncio.run(_run_full_import(job_id, 183))
+
+        self.db.expire_all()
+        saved_job = self.db.get(CardbaseImportJob, job_id)
+        return saved_job, calls
+
+    def test_full_import_retries_transient_failures_and_clears_final_error_count(self):
+        job, calls = self._run_import_with_retry_results(retry_succeeds=True)
+        self.assertEqual(calls, [False, True, False])
+        self.assertEqual(job.status, "completed")
+        self.assertEqual(job.failed_printings, 0)
+        self.assertEqual(job.imported_points, 3)
+
+    def test_full_import_keeps_unresolved_failures_after_one_retry(self):
+        job, calls = self._run_import_with_retry_results(retry_succeeds=False)
+        self.assertEqual(calls, [False, True, False])
+        self.assertEqual(job.status, "completed_with_errors")
+        self.assertEqual(job.failed_printings, 1)
 
     def test_provider_values_are_preserved_without_guessing_scale(self):
         series = [{

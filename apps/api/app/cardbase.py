@@ -491,6 +491,7 @@ async def _run_full_import(job_id: int, days: int) -> None:
                 job.error_message = None
                 db.commit()
                 paused_for_rate_limit = False
+                failed_retry_pass_used = False
                 while True:
                     result = await _import_batch(db, MAX_BATCH_SIZE, days, False)
                     job = db.get(CardbaseImportJob, job_id)
@@ -508,10 +509,45 @@ async def _run_full_import(job_id: int, days: int) -> None:
                         break
                     db.commit()
                     if int(result.get("attempted", 0)) == 0:
-                        break
+                        # A normal pass excludes failed rows. Once every printing
+                        # is completed or failed, give failures one bounded retry
+                        # instead of silently ending the full import with errors.
+                        if failed_retry_pass_used:
+                            break
+                        failed_retry_pass_used = True
+                        retry_result = await _import_batch(db, MAX_BATCH_SIZE, days, True)
+                        job = db.get(CardbaseImportJob, job_id)
+                        if job is None:
+                            raise RuntimeError("Cardbase import job checkpoint disappeared.")
+                        job.attempted_printings += int(retry_result.get("attempted", 0))
+                        job.failed_printings += int(retry_result.get("failed", 0))
+                        job.imported_points += int(retry_result.get("points_processed", 0))
+                        if retry_result.get("status") == "rate_limited":
+                            job.error_message = "Cardbase rate limit reached during the failed-printing retry; the checkpointed worker will retry after its cooldown."
+                            job.status = "running"
+                            job.finished_at = None
+                            paused_for_rate_limit = True
+                            db.commit()
+                            break
+                        db.commit()
+                        if int(retry_result.get("attempted", 0)) == 0:
+                            break
+                        await asyncio.sleep(0.5)
+                        continue
                     await asyncio.sleep(0.5)
                 job = db.get(CardbaseImportJob, job_id)
                 if job and not paused_for_rate_limit:
+                    # Report unresolved failures, not transient first-attempt
+                    # failures that succeeded during the bounded retry pass.
+                    job.failed_printings = int(db.scalar(
+                        select(func.count())
+                        .select_from(CardbaseImportState)
+                        .join(TrackedPrinting, TrackedPrinting.scryfall_id == CardbaseImportState.scryfall_id)
+                        .where(
+                            TrackedPrinting.active.is_(True),
+                            CardbaseImportState.status == "failed",
+                        )
+                    ) or 0)
                     job.status = "completed" if job.failed_printings == 0 else "completed_with_errors"
                     job.finished_at = utc_now()
                     db.commit()
