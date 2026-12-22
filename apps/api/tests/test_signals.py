@@ -77,6 +77,25 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIsNotNone(result["forecast_error_p80_pct"])
         self.assertTrue(all(sample["target_date"] > sample["as_of"] for sample in result["recent_samples"]))
 
+    def test_duplicate_daily_prices_choose_latest_capture_independent_of_input_order(self):
+        start = date(2026, 1, 1)
+        points = [
+            {"date": start + timedelta(days=i), "price": 10 + i * 0.2,
+             "captured_at": f"2026-01-{i + 1:02d}T12:00:00+00:00", "provider": "scryfall"}
+            for i in range(14)
+        ]
+        duplicate_day = start + timedelta(days=13)
+        points.extend([
+            {"date": duplicate_day, "price": 99.0, "captured_at": "2026-01-14T10:00:00+00:00", "provider": "scryfall"},
+            {"date": duplicate_day, "price": 12.0, "captured_at": "2026-01-14T18:00:00+00:00", "provider": "scryfall"},
+        ])
+        forward = evaluate_price_series("Duplicate Day", points, duplicate_day)
+        reversed_result = evaluate_price_series("Duplicate Day", list(reversed(points)), duplicate_day)
+        self.assertEqual(forward["observations"], 14)
+        self.assertEqual(forward["latest_price"], 12.0)
+        self.assertEqual(forward["projected_change_pct"], reversed_result["projected_change_pct"])
+        self.assertEqual(forward["latest_price"], reversed_result["latest_price"])
+
     def test_flat_series_is_neutral(self):
         today = date(2026, 12, 21)
         points = [{"date": today - timedelta(days=13-i), "price": 10.0} for i in range(14)]
