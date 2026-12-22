@@ -1093,22 +1093,41 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
     def stamp(value: datetime) -> float:
         normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
         return normalized.timestamp()
-    def price(row: PriceObservation) -> float | None:
-        value = row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd
-        return float(value) if value is not None else None
+    finish_fields = {
+        "normal": "market_usd",
+        "foil": "foil_usd",
+        "etched": "etched_usd",
+    }
+    price_field_by_printing = {
+        printing_id: finish_fields.get(build_canonical_market_series(history)["finish"])
+        for printing_id, history in by_printing.items()
+    }
+
+    def price(row: PriceObservation, field: str | None) -> float | None:
+        if field is None:
+            return None
+        value = getattr(row, field, None)
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return parsed if math.isfinite(parsed) and parsed > 0 else None
+
     samples: dict[str, list[float]] = {}
     for event in events:
         event_time = stamp(event.first_seen_at)
         for ref in (event.matched_printings if isinstance(event.matched_printings, list) else []):
             if not isinstance(ref, dict) or not ref.get("scryfall_id"):
                 continue
-            history = by_printing.get(str(ref["scryfall_id"]), [])
+            printing_id = str(ref["scryfall_id"])
+            history = by_printing.get(printing_id, [])
+            field = price_field_by_printing.get(printing_id)
             times = [stamp(row.captured_at) for row in history]
             baseline_i = bisect_left(times, event_time)
             outcome_i = bisect_left(times, event_time + 7 * 86400)
             if baseline_i >= len(history) or outcome_i >= len(history):
                 continue
-            baseline, outcome = price(history[baseline_i]), price(history[outcome_i])
+            baseline, outcome = price(history[baseline_i], field), price(history[outcome_i], field)
             if baseline is None or outcome is None or baseline <= 0:
                 continue
             samples.setdefault(event.category, []).append((outcome / baseline - 1) * 100)
