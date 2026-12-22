@@ -7,6 +7,7 @@ import secrets
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from statistics import median
 from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import UUID
@@ -14,7 +15,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -458,6 +459,7 @@ def evaluate_news_catalysts(
                 select(PriceObservation).where(
                     PriceObservation.scryfall_id == printing_id,
                     PriceObservation.captured_at >= event.first_seen_at,
+                    or_(PriceObservation.market_usd.is_not(None), PriceObservation.foil_usd.is_not(None), PriceObservation.etched_usd.is_not(None)),
                 ).order_by(PriceObservation.captured_at.asc()).limit(1)
             )
             if baseline is None:
@@ -471,6 +473,7 @@ def evaluate_news_catalysts(
                     select(PriceObservation).where(
                         PriceObservation.scryfall_id == printing_id,
                         PriceObservation.captured_at >= target,
+                        or_(PriceObservation.market_usd.is_not(None), PriceObservation.foil_usd.is_not(None), PriceObservation.etched_usd.is_not(None)),
                     ).order_by(PriceObservation.captured_at.asc()).limit(1)
                 )
                 if outcome is None:
@@ -502,7 +505,7 @@ def evaluate_news_catalysts(
         summaries[str(horizon)] = {
             "samples": len(changes),
             "average_change_pct": round(sum(changes) / len(changes), 2) if changes else None,
-            "median_change_pct": round(sorted(changes)[len(changes) // 2], 2) if changes else None,
+            "median_change_pct": round(median(changes), 2) if changes else None,
             "positive_share_pct": round(sum(1 for value in changes if value > 0) / len(changes) * 100, 1) if changes else None,
             "negative_share_pct": round(sum(1 for value in changes if value < 0) / len(changes) * 100, 1) if changes else None,
         }
