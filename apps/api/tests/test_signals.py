@@ -321,6 +321,17 @@ class OpportunityClassificationTests(unittest.TestCase):
         })
         self.assertEqual(result["dip_type"], "longer_term_recovery_watch")
 
+    def test_high_demand_pullback_discloses_sparse_price_range_coverage(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
+            "change_7d_pct": -8, "change_30d_pct": 14, "change_90d_pct": 18,
+            "latest_price": 25, "edhrec_rank": 400,
+            "recent_printings_365d": 1, "supply_data_fresh": True,
+            "price_range_90d_status": "sparse",
+        })
+        self.assertEqual(result["dip_type"], "high_demand_pullback_watch")
+        self.assertIn("lacks enough observations to assess discount depth", result["dip_explanation"])
+
     def test_early_rebound_after_negative_quarter_is_not_high_demand_pullback(self):
         result = classify_market_opportunity({
             "status": "forecast", "projected_change_pct": -6, "confidence_pct": 65,
