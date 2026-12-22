@@ -149,25 +149,27 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
 def select_market_candidates(signals: list[dict[str, Any]], per_direction: int = 15) -> dict[str, list[dict[str, Any]]]:
     """Select distinct Oracle cards into balanced, confidence-weighted directional lists."""
     limit = max(1, min(int(per_direction), 15))
-    forecasts = [item for item in signals if item.get("status") == "forecast"]
-    buckets: dict[str, dict[str, dict[str, Any]]] = {"upside": {}, "downside": {}}
-    for item in forecasts:
+    best_by_identity: dict[str, dict[str, Any]] = {}
+    for item in signals:
+        if item.get("status") != "forecast":
+            continue
         if "opportunity_direction" not in item:
             classify_market_opportunity(item)
         direction = item.get("opportunity_direction")
-        if direction not in buckets:
+        if direction not in {"upside", "downside"}:
             continue
         # Prefer Oracle identity so alternate printings cannot occupy multiple
-        # slots. Before metadata arrives, retain the exact printing identity.
+        # slots or appear on both sides. Before metadata arrives, retain the
+        # exact printing identity rather than guessing from card names.
         identity = str(item.get("oracle_id") or item.get("printing_id") or item.get("name") or "")
-        current = buckets[direction].get(identity)
         rank = (
             float(item.get("impact_score") or 0),
             float(item.get("confidence_pct") or 0),
             abs(float(item.get("projected_change_pct") or 0)),
         )
+        current = best_by_identity.get(identity)
         if current is None:
-            buckets[direction][identity] = item
+            best_by_identity[identity] = item
         else:
             current_rank = (
                 float(current.get("impact_score") or 0),
@@ -175,12 +177,13 @@ def select_market_candidates(signals: list[dict[str, Any]], per_direction: int =
                 abs(float(current.get("projected_change_pct") or 0)),
             )
             if rank > current_rank:
-                buckets[direction][identity] = item
+                best_by_identity[identity] = item
 
-    selected: dict[str, list[dict[str, Any]]] = {}
-    for direction, values in buckets.items():
-        ranked = sorted(
-            values.values(),
+    buckets: dict[str, list[dict[str, Any]]] = {"upside": [], "downside": []}
+    for item in best_by_identity.values():
+        buckets[item["opportunity_direction"]].append(item)
+    for direction in buckets:
+        buckets[direction].sort(
             key=lambda item: (
                 item.get("impact_score", 0),
                 item.get("confidence_pct", 0),
@@ -188,8 +191,8 @@ def select_market_candidates(signals: list[dict[str, Any]], per_direction: int =
             ),
             reverse=True,
         )
-        selected[direction] = ranked[:limit]
-    return selected
+        buckets[direction] = buckets[direction][:limit]
+    return buckets
 
 
 def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) -> dict[str, Any]:
