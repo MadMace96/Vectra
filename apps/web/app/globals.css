@@ -366,3 +366,8 @@
   .collection-summary-sticky .text-button{font-size:10px}
   .shell:has(.collection-summary-sticky){padding-bottom:125px}
 }
+
+/* Collection totals stay in normal document flow; never cover card rows while scrolling. */
+.collection-summary-sticky{position:static;left:auto;bottom:auto;transform:none;width:100%;margin:12px 0 18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:none;backdrop-filter:none}
+.shell:has(.collection-summary-sticky){padding-bottom:0}
+@media(max-width:620px){.collection-summary-sticky{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px}.shell:has(.collection-summary-sticky){padding-bottom:0}}
