@@ -44,6 +44,21 @@ class PriceObservation(Base):
     printing: Mapped[TrackedPrinting] = relationship(back_populates="observations")
 
 
+class CardbaseImportJob(Base):
+    """Durable progress record for a full background Cardbase import."""
+    __tablename__ = "cardbase_import_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="running", index=True)
+    days: Mapped[int] = mapped_column(Integer, nullable=False, default=183)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempted_printings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_printings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    imported_points: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(String(1000))
+
+
 class CardbaseImportState(Base):
     """Per-printing checkpoint for resumable Cardbase history imports."""
     __tablename__ = "cardbase_import_states"
