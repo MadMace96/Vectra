@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.cardbase import _RequestPacer, _as_date, _as_decimal, _has_recent_worker_activity, _upsert_series
+from app.cardbase import _RequestPacer, _as_date, _as_decimal, _has_recent_worker_activity, _progress_summary, _upsert_series
 from app.models import ExternalPriceObservation, TrackedPrinting
 
 
@@ -126,6 +126,27 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(_as_decimal("1.2300"), Decimal("1.2300"))
         self.assertIsNone(_as_decimal(float("nan")))
         self.assertIsNone(_as_decimal(-1))
+
+    def test_progress_summary_uses_only_active_printing_counts(self):
+        progress = _progress_summary(
+            10,
+            {"completed": 4, "failed": 1, "running": 2, "pending": 1},
+        )
+        self.assertEqual(progress["tracked_printings"], 10)
+        self.assertEqual(progress["processed_printings"], 5)
+        self.assertEqual(progress["not_started_printings"], 2)
+        self.assertEqual(progress["remaining_printings"], 6)
+        self.assertEqual(progress["retryable_printings"], 6)
+        self.assertEqual(progress["progress_percent"], 50.0)
+
+    def test_progress_summary_handles_empty_and_zero_tracked_sets(self):
+        empty = _progress_summary(0, {})
+        self.assertEqual(empty["progress_percent"], 100.0)
+        self.assertEqual(empty["not_started_printings"], 0)
+        untouched = _progress_summary(7, {})
+        self.assertEqual(untouched["not_started_printings"], 7)
+        self.assertEqual(untouched["retryable_printings"], 7)
+        self.assertEqual(untouched["progress_percent"], 0.0)
 
 
 if __name__ == "__main__":
