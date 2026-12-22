@@ -298,6 +298,22 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
     latest_date = clean[-1]["date"]
     start_date = clean[0]["date"]
     age_days = (latest_date - start_date).days
+    latest_observation_age_days = (today - latest_date).days
+    # A long historical series is not a current market signal when its newest
+    # observation is stale. Seven days tolerates brief feed gaps while keeping
+    # old prices out of the live shortlist.
+    if latest_observation_age_days > 7:
+        return {
+            "name": name,
+            "status": "insufficient_data",
+            "latest_price": round(latest, 2),
+            "as_of": latest_date.isoformat(),
+            "latest_observation_age_days": latest_observation_age_days,
+            "price_freshness_status": "stale",
+            "observations": len(clean),
+            "history_days": age_days + 1,
+            "reason": f"Latest market observation is {latest_observation_age_days} days old; a current forecast requires an observation within 7 days.",
+        }
     if len(clean) < 7 or age_days < 6:
         return {
             "name": name,
@@ -399,6 +415,8 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         "observations": len(clean),
         "history_days": age_days + 1,
         "as_of": latest_date.isoformat(),
+        "latest_observation_age_days": latest_observation_age_days,
+        "price_freshness_status": "fresh",
         "drivers": drivers,
         "method": "Momentum + trend agreement, adjusted for observed volatility. Not machine learning; no catalyst or supply data included.",
     }
