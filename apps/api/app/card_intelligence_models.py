@@ -57,7 +57,7 @@ class CardPrintingProfile(Base):
 class CardOracleSnapshot(Base):
     """Append-only snapshots preserve Oracle text, roles and legality as observed."""
     __tablename__ = "card_oracle_snapshots"
-    __table_args__ = (UniqueConstraint("oracle_id", "profile_hash", name="uq_card_oracle_snapshot_hash"),)
+    __table_args__ = (UniqueConstraint("oracle_id", "profile_hash", "captured_at", name="uq_card_oracle_snapshot_version"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     oracle_id: Mapped[str] = mapped_column(ForeignKey("card_oracle_profiles.oracle_id", ondelete="CASCADE"), nullable=False, index=True)
