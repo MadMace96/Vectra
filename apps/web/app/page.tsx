@@ -73,7 +73,8 @@ export default function Home() {
       .catch((error) => {
         if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable.");
       });
-    fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Model evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => { if (!cancelled) setEvaluation({ status: "collecting_history", evaluated_forecasts: 0, directional_accuracy_pct: null, mean_absolute_error_pct: null, printings_with_backtest: 0 }); });\n    fetch("/api/market/research?limit=8", { cache: "no-store" })
+    fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Model evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => { if (!cancelled) setEvaluation({ status: "collecting_history", evaluated_forecasts: 0, directional_accuracy_pct: null, mean_absolute_error_pct: null, printings_with_backtest: 0 }); });
+    fetch("/api/market/research?limit=8", { cache: "no-store" })
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.detail || result.error || "Market research is unavailable.");
