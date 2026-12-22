@@ -10,6 +10,7 @@ import argparse
 import gzip
 import json
 import tempfile
+import time
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -23,14 +24,32 @@ SCRYFALL_COLLECTION = "https://api.scryfall.com/cards/collection"
 BULK_PRICES_URL = f"{MTGJSON_BASE}/AllPrices.json.gz"
 
 
+def api_request_json(
+    session: requests.Session,
+    method: str,
+    url: str,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    # The GitHub workflow can start a few seconds before Railway finishes deploying.
+    # Retry transient route-not-ready responses; imports are idempotent upserts.
+    for attempt in range(18):
+        response = session.request(method, url, **kwargs)
+        if response.status_code in {404, 502, 503, 504} and attempt < 17:
+            time.sleep(10)
+            continue
+        response.raise_for_status()
+        return response.json()
+    raise RuntimeError(f"API route did not become ready: {url}")
+
+
 def api_get(session: requests.Session, api_url: str, token: str, path: str) -> dict[str, Any]:
-    response = session.get(
+    return api_request_json(
+        session,
+        "GET",
         f"{api_url.rstrip('/')}/api/v1/market/cardbase{path}",
         headers={"X-Vectra-Token": token, "Accept": "application/json"},
         timeout=(10, 60),
     )
-    response.raise_for_status()
-    return response.json()
 
 
 def download_file(session: requests.Session, url: str, destination: Path) -> int:
@@ -200,14 +219,14 @@ def main() -> None:
     total_upserted = 0
     for start in range(0, len(points), 5000):
         batch = points[start:start + 5000]
-        response = session.post(
+        result = api_request_json(
+            session,
+            "POST",
             f"{api_url.rstrip('/')}/api/v1/market/cardbase/mtgjson/import",
             json={"source_build_date": source_build_date.isoformat(), "points": batch},
             headers={"X-Vectra-Token": token, "Accept": "application/json"},
             timeout=(15, 120),
         )
-        response.raise_for_status()
-        result = response.json()
         total_upserted += int(result.get("points_upserted") or 0)
         print(json.dumps(result, sort_keys=True))
 
