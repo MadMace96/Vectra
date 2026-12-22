@@ -204,7 +204,7 @@ class OpportunityClassificationTests(unittest.TestCase):
         reprint = classify_market_opportunity({
             "status": "forecast", "projected_change_pct": -8, "confidence_pct": 70,
             "change_7d_pct": -5, "change_30d_pct": -12,
-            "recent_printings_365d": 3, "supply_data_fresh": True,
+            "printings_count": 20, "recent_printings_365d": 3, "supply_data_fresh": True,
         })
         self.assertEqual(reprint["opportunity_direction"], "downside")
         self.assertEqual(reprint["dip_type"], "multiple_recent_printings")
@@ -213,9 +213,11 @@ class OpportunityClassificationTests(unittest.TestCase):
             "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
             "change_7d_pct": -8, "change_30d_pct": 14,
             "latest_price": 25, "edhrec_rank": 400,
-            "recent_printings_365d": 0, "supply_data_fresh": True,
+            "printings_count": 40, "recent_printings_365d": 1, "supply_data_fresh": True,
         })
         self.assertEqual(recovery["dip_type"], "high_demand_pullback_watch")
+        self.assertEqual(recovery["printing_count_tier"], "very_high")
+        self.assertEqual(recovery["recent_printings_share_pct"], 2.5)
         self.assertIn("not a buy signal", recovery["dip_explanation"])
 
     def test_missing_or_stale_supply_never_claims_reprint_pressure(self):
