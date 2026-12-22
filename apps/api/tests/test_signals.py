@@ -124,6 +124,11 @@ class PriceSignalTests(unittest.TestCase):
         result = backtest_price_series("Momentum Card", points, horizon_days=30)
         self.assertEqual(result["momentum_baseline_samples"], result["evaluated_forecasts"] - 1)
         self.assertIsNotNone(result["paired_model_mae_vs_momentum_pct"])
+        self.assertEqual(result["momentum_baseline_name"], "7-day momentum linear carry-forward")
+        sample = result["recent_samples"][-1]
+        offset = (date.fromisoformat(sample["as_of"]) - start).days
+        seven_day_change = (points[offset]["price"] / points[offset - 7]["price"] - 1.0) * 100.0
+        self.assertAlmostEqual(sample["momentum_baseline_change_pct"], round(seven_day_change * 30.0 / 7.0, 1))
         self.assertIn(result["model_beats_momentum_baseline"], (True, False))
         self.assertIn(result["reliability_status"], (
             "insufficient_sample", "insufficient_directional_sample",
