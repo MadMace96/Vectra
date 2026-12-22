@@ -51,7 +51,12 @@ class HistoricalArchiveTests(unittest.TestCase):
         }).encode() + b"\n"
         compressed = gzip.compress(raw, mtime=0)
         manifest = {
-            "row_count": 1, "sha256_compressed": hashlib.sha256(compressed).hexdigest(),
+            "format_version": 1,
+            "object_key": self.archive.object_key(date(2026, 7, 1)),
+            "row_count": 1,
+            "sha256_compressed": hashlib.sha256(compressed).hexdigest(),
+            "first_observed_on": "2026-07-28",
+            "last_observed_on": "2026-07-28",
         }
         self.client.get_object.side_effect = [
             {"Body": BytesIO(compressed)},
@@ -62,6 +67,34 @@ class HistoricalArchiveTests(unittest.TestCase):
         self.assertEqual(rows[0].raw_price, Decimal("12.340000"))
         self.assertEqual(rows[0].observed_on, date(2026, 7, 28))
 
+
+
+    def test_rejects_duplicate_natural_keys_in_a_partition(self):
+        with self.assertRaises(ValueError):
+            self.archive.write_month_partition(date(2026, 7, 1), [self.row, self.row])
+
+    def test_rejects_manifest_date_range_mismatch(self):
+        raw = json.dumps({
+            "scryfall_id": "printing-a", "vendor": "tcgplayer", "finish": "normal",
+            "price_type": "retail", "currency": "USD", "observed_on": "2026-07-28",
+            "raw_price": "12.340000", "provider": "cardbase",
+            "captured_at": "2026-07-29T00:00:00+00:00",
+        }).encode() + b"\\n"
+        compressed = gzip.compress(raw, mtime=0)
+        manifest = {
+            "format_version": 1,
+            "object_key": self.archive.object_key(date(2026, 7, 1)),
+            "row_count": 1,
+            "sha256_compressed": hashlib.sha256(compressed).hexdigest(),
+            "first_observed_on": "2026-07-27",
+            "last_observed_on": "2026-07-28",
+        }
+        self.client.get_object.side_effect = [
+            {"Body": BytesIO(compressed)},
+            {"Body": BytesIO(json.dumps(manifest).encode())},
+        ]
+        with self.assertRaisesRegex(ValueError, "date-range mismatch"):
+            self.archive.read_observations(["printing-a"], date(2026, 7, 1), date(2026, 7, 31))
 
     def test_archive_reader_skips_when_feature_flag_is_disabled(self):
         with patch.dict("os.environ", {"HISTORICAL_ARCHIVE_ENABLED": "false"}, clear=True):
