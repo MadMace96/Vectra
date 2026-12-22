@@ -171,7 +171,7 @@ def load_price_history_by_printing(
     printing_ids: list[str],
     cutoff: date,
 ) -> dict[str, list[PriceObservation]]:
-    """Load Scryfall snapshots plus Cardbase TCGplayer USD retail history in two batched queries."""
+    """Load Scryfall snapshots plus preferred MTGJSON/Cardbase TCGplayer USD history in two batched queries."""
     if not printing_ids:
         return {}
     rows = db.scalars(
