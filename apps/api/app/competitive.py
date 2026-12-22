@@ -50,7 +50,7 @@ def parse_deck_cards(deck_obj: Any = None, decklist: Any = None) -> list[dict[st
     def add(name: Any, count: Any, board: str) -> None:
         if not isinstance(name, str):
             return
-        clean = re.sub(r"\\s+", " ", name).strip()
+        clean = re.sub(r"\s+", " ", name).strip()
         qty = _positive_count(count)
         if not clean or not qty or len(clean) > 300:
             return
@@ -78,14 +78,14 @@ def parse_deck_cards(deck_obj: Any = None, decklist: Any = None) -> list[dict[st
             if "sideboard" in header or header in {"side", "sb"}:
                 board = "sideboard"
                 continue
-            if any(token in header for token in ("commander", "companion", "background")) and not re.match(r"^\\d+\\s+", line):
+            if any(token in header for token in ("commander", "companion", "background")) and not re.match(r"^\d+\s+", line):
                 board = "commander"
                 continue
-            match = re.match(r"^(\\d+)\\s*[xX]?\\s+(.+?)\\s*$", line)
+            match = re.match(r"^(\d+)\s*[xX]?\s+(.+?)\s*$", line)
             if match:
                 add(match.group(2), match.group(1), board)
                 continue
-            suffix = re.match(r"^(.+?)\\s+[xX](\\d+)\\s*$", line)
+            suffix = re.match(r"^(.+?)\s+[xX](\d+)\s*$", line)
             if suffix:
                 add(suffix.group(1), suffix.group(2), board)
     return list(found.values())
