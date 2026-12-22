@@ -1,0 +1,55 @@
+name: Forecast readiness snapshot pilot
+
+# Run once on merge, with manual reruns available from Actions.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/forecast-snapshot-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forecast-readiness-snapshot-pilot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate configuration
+        env:
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: test -n "$API_TOKEN"
+      - name: Refresh supply and Commander-interest evidence
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/supply/collect" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Create forecast snapshot
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Capture forecast readiness
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            "${API_URL%/}/api/v1/market/status" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
