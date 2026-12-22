@@ -98,6 +98,6 @@ jobs:
         run: |
           curl --fail-with-body --silent --show-error \
             --retry 2 --retry-delay 10 \
-            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?rebuild_empty=true" \
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
