@@ -56,13 +56,16 @@ class CardIntelligenceTests(unittest.TestCase):
         }
         with factory() as db:
             db.add(TrackedPrinting(scryfall_id="print-123", name="Test Artifact", active=True, scope="market"))
+            db.add(TrackedPrinting(scryfall_id="print-456", name="Test Artifact", active=True, scope="market"))
             db.commit()
             self.assertTrue(upsert_scryfall_metadata(db, card))
+            second_printing = {**card, "id": "print-456", "set": "alt", "collector_number": "99"}
+            self.assertTrue(upsert_scryfall_metadata(db, second_printing))
             db.commit()
             self.assertTrue(upsert_scryfall_metadata(db, card))
             db.commit()
             self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleProfile)), 1)
-            self.assertEqual(db.scalar(select(func.count()).select_from(CardPrintingProfile)), 1)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CardPrintingProfile)), 2)
             profile = db.get(CardOracleProfile, "oracle-123")
             self.assertEqual(profile.legalities["modern"], "legal")
             self.assertIn("mana_ramp", profile.mechanical_roles)
