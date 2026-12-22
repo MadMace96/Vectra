@@ -50,6 +50,7 @@ class CardIntelligenceTests(unittest.TestCase):
             "legalities": {"modern": "legal", "commander": "legal"},
             "produced_mana": ["G"],
             "reserved": False,
+            "edhrec_rank": 1234,
             "set": "tst",
             "set_name": "Test Set",
             "collector_number": "12",
@@ -89,6 +90,7 @@ class CardIntelligenceTests(unittest.TestCase):
             self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleSnapshot)), 2)
             profile = db.get(CardOracleProfile, "oracle-123")
             self.assertEqual(profile.legalities["modern"], "not_legal")
+            self.assertEqual(profile.edhrec_rank, 1234)
             self.assertIn("card_draw", profile.mechanical_roles)
         engine.dispose()
 

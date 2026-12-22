@@ -23,7 +23,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models import ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
-from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
+from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile
+from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
 from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -41,7 +42,7 @@ MARKET_UNIVERSE_QUERIES = (
     {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
 )
 MARKET_UNIVERSE_PAGES_PER_QUERY = 3
-MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v1"
+MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v2"
 
 
 class TrackPrinting(BaseModel):
@@ -1207,8 +1208,9 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
     return priors
 
 
-def build_market_signals_payload(db: Session, limit: int = 50, days: int = 90) -> dict[str, Any]:
-    """Compute the current forecast shortlist without persisting side effects."""
+def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -> dict[str, Any]:
+    """Compute a compact, side-balanced shortlist without persisting side effects."""
+    limit = max(1, min(int(limit), 15))
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     as_of_date = datetime.now(timezone.utc).date()
     tracked = list(db.scalars(
@@ -1226,13 +1228,50 @@ def build_market_signals_payload(db: Session, limit: int = 50, days: int = 90) -
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
         signals.append(signal)
+
+    # Attach exact Oracle-level supply metrics only when the Scryfall supply
+    # collector has verified them. A count of locally known printings is not
+    # presented as the total number of printings.
+    printing_ids = [item.scryfall_id for item in tracked]
+    supply_rows = db.execute(
+        select(
+            CardPrintingProfile.scryfall_id,
+            CardPrintingProfile.oracle_id,
+            CardOracleProfile.edhrec_rank,
+            CardOracleProfile.printings_count,
+            CardOracleProfile.recent_printings_365d,
+            CardOracleProfile.supply_checked_at,
+        )
+        .outerjoin(CardOracleProfile, CardOracleProfile.oracle_id == CardPrintingProfile.oracle_id)
+        .where(CardPrintingProfile.scryfall_id.in_(printing_ids))
+    ).all() if printing_ids else []
+    supply_by_printing = {row.scryfall_id: row for row in supply_rows}
+    now = utc_now()
+    for item in signals:
+        supply = supply_by_printing.get(item.get("printing_id"))
+        checked_at = supply.supply_checked_at if supply is not None else None
+        if checked_at is not None and checked_at.tzinfo is None:
+            checked_at = checked_at.replace(tzinfo=timezone.utc)
+        fresh = checked_at is not None and checked_at >= now - timedelta(days=30)
+        item["oracle_id"] = supply.oracle_id if supply is not None else None
+        item["edhrec_rank"] = supply.edhrec_rank if supply is not None else None
+        item["printings_count"] = supply.printings_count if fresh else None
+        item["recent_printings_365d"] = supply.recent_printings_365d if fresh else None
+        item["supply_checked_at"] = checked_at.isoformat() if checked_at is not None else None
+        item["supply_data_fresh"] = bool(fresh)
+
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
     catalyst_priors = load_catalyst_category_priors(db)
     for item in signals:
         apply_news_catalysts(item, articles, item["name"], as_of_date, catalyst_priors)
+        classify_market_opportunity(item)
+
     forecasts = [item for item in signals if item.get("status") == "forecast"]
-    forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
+    selected_groups = select_market_candidates(forecasts, per_direction=limit)
+    selected_upside = selected_groups["upside"]
+    selected_downside = selected_groups["downside"]
+    selected = selected_upside + selected_downside
     return {
         "provider": "Cardbase historical + Scryfall snapshots where available",
         "price_source": "TCGplayer retail USD (Cardbase archive; Scryfall daily snapshots where available)",
@@ -1243,20 +1282,97 @@ def build_market_signals_payload(db: Session, limit: int = 50, days: int = 90) -
         "user_tracked": sum(1 for item in tracked if item.scope == "user"),
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
+        "candidate_policy": "up to 15 upside and 15 downside candidates; at least 4% projected move; ranked by projected impact multiplied by model confidence",
+        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
         "insufficient_data": len(signals) - len(forecasts),
-        "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history, incorporating Scryfall daily snapshots where available. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history, incorporating Scryfall daily snapshots where available. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
-        "signals": forecasts[:limit] + [item for item in signals if item.get("status") != "forecast"][:limit],
+        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside},
+        "signals": selected,
+    }
+
+
+@router.post("/supply/collect", dependencies=[Depends(require_ingestion_token)])
+async def collect_candidate_supply_metrics(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Refresh bounded Scryfall printing counts for today's highest-impact candidates."""
+    payload = build_market_signals_payload(db, limit=15, days=90)
+    candidate_ids = list(dict.fromkeys(
+        str(item["printing_id"]) for item in payload["signals"] if item.get("printing_id")
+    ))
+    if not candidate_ids:
+        return {"status": "no_candidates", "candidate_printings": 0, "oracle_cards_checked": 0}
+
+    # Fill missing Oracle/printing identity for the small candidate set only.
+    known_profiles = set(db.scalars(
+        select(CardPrintingProfile.scryfall_id).where(CardPrintingProfile.scryfall_id.in_(candidate_ids))
+    ).all())
+    missing = [printing_id for printing_id in candidate_ids if printing_id not in known_profiles]
+    errors: list[str] = []
+    headers = {"User-Agent": "Vectra-Optima-Market-Intelligence/1.0", "Accept": "application/json"}
+    async with httpx.AsyncClient(timeout=20, headers=headers) as client:
+        for printing_id in missing:
+            try:
+                response = await client.get(f"https://api.scryfall.com/cards/{printing_id}")
+                response.raise_for_status()
+                upsert_scryfall_metadata(db, response.json())
+            except Exception as exc:
+                errors.append(f"printing {printing_id}: {str(exc)[:140]}")
+            await asyncio.sleep(0.1)
+        db.flush()
+
+        oracle_ids = list(dict.fromkeys(db.scalars(
+            select(CardPrintingProfile.oracle_id)
+            .where(CardPrintingProfile.scryfall_id.in_(candidate_ids), CardPrintingProfile.oracle_id.is_not(None))
+        ).all()))
+        cutoff = (utc_now().date() - timedelta(days=365)).isoformat()
+        checked = 0
+        for oracle_id in oracle_ids:
+            try:
+                all_response = await client.get(
+                    SCRYFALL_SEARCH_URL,
+                    params={"q": f"oracleid:{oracle_id}", "unique": "prints", "order": "released", "dir": "desc"},
+                )
+                all_response.raise_for_status()
+                all_payload = all_response.json()
+                total_printings = int(all_payload.get("total_cards") or 0)
+                await asyncio.sleep(0.1)
+
+                recent_response = await client.get(
+                    SCRYFALL_SEARCH_URL,
+                    params={"q": f"oracleid:{oracle_id} released>={cutoff}", "unique": "prints"},
+                )
+                recent_response.raise_for_status()
+                recent_printings = int(recent_response.json().get("total_cards") or 0)
+
+                profile = db.get(CardOracleProfile, oracle_id)
+                if profile is None:
+                    errors.append(f"oracle {oracle_id}: profile missing after printing metadata sync")
+                    continue
+                profile.printings_count = total_printings
+                profile.recent_printings_365d = recent_printings
+                profile.supply_checked_at = utc_now()
+                checked += 1
+            except Exception as exc:
+                errors.append(f"oracle {oracle_id}: {str(exc)[:140]}")
+            await asyncio.sleep(0.1)
+    db.commit()
+    return {
+        "status": "partial" if errors else "completed",
+        "candidate_printings": len(candidate_ids),
+        "oracle_cards_checked": checked,
+        "supply_window_days": 365,
+        "errors": errors[:20],
+        "note": "Printing counts are distinct Scryfall card printings, not print-run or copies-in-circulation counts. EDHREC rank is a Commander popularity proxy, not transaction demand.",
     }
 
 
 @router.get("/signals")
 def get_market_signals(
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=15, ge=1, le=15),
     days: int = Query(default=90, ge=7, le=365),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -1265,7 +1381,7 @@ def get_market_signals(
 
 @router.post("/forecasts/snapshot", dependencies=[Depends(require_ingestion_token)])
 def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Persist one immutable daily snapshot of the visible top-50 forecast shortlist."""
+    """Persist one immutable daily snapshot of up to 15 upside and 15 downside candidates."""
     generated_at = utc_now()
     snapshot_date = generated_at.date()
     existing = db.scalar(
@@ -1286,7 +1402,7 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
             "forecast_ready": existing.forecast_ready_count,
         }
 
-    payload = build_market_signals_payload(db, limit=50, days=90)
+    payload = build_market_signals_payload(db, limit=15, days=90)
     forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
     watermarks = []
     for item in forecasts:
@@ -1311,7 +1427,7 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
         tracked_count=int(payload["tracked"]),
         forecast_ready_count=int(payload["forecast_ready"]),
         snapshot_count=len(forecasts),
-        selection_policy="top_50_absolute_projected_change",
+        selection_policy="top_15_upside_and_15_downside_impact_confidence",
         source_watermark=source_watermark,
     )
     db.add(run)
@@ -1337,7 +1453,10 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
                     "change_7d_pct", "change_30d_pct", "volatility_pct",
                     "observations", "history_days", "price_only_projected_change_pct",
                     "news_catalyst_score", "news_adjusted_projected_change_pct",
-                    "confidence_pct", "signal",
+                    "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
+                    "impact_score", "oracle_id", "edhrec_rank", "printings_count",
+                    "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
+                    "recent_printings_share_pct", "supply_demand_profile",
                 )
             }
             db.add(ForecastSnapshot(

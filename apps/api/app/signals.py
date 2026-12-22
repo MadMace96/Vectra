@@ -59,6 +59,162 @@ def _canonical_price_points(points: list[dict[str, Any]]) -> list[dict[str, Any]
     return [selected[day][1] for day in sorted(selected)]
 
 
+def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
+    """Attach an explainable opportunity bucket and conservative dip taxonomy."""
+    if signal.get("status") != "forecast":
+        return signal
+
+    try:
+        projected = float(signal.get("projected_change_pct") or 0)
+    except (TypeError, ValueError, OverflowError):
+        projected = 0.0
+    if not math.isfinite(projected):
+        projected = 0.0
+
+    total_prints = signal.get("printings_count")
+    recent_prints = signal.get("recent_printings_365d")
+    try:
+        total_prints = int(total_prints) if total_prints is not None else None
+        recent_prints = int(recent_prints) if recent_prints is not None else None
+    except (TypeError, ValueError, OverflowError):
+        total_prints, recent_prints = None, None
+    if total_prints is not None and total_prints > 0:
+        signal["printing_count_tier"] = (
+            "very_high" if total_prints >= 25 else
+            "high" if total_prints >= 12 else
+            "moderate" if total_prints >= 5 else "low"
+        )
+        signal["recent_printings_share_pct"] = round((recent_prints or 0) / total_prints * 100.0, 1)
+    else:
+        signal["printing_count_tier"] = "unknown"
+        signal["recent_printings_share_pct"] = None
+
+    # Keep Oracle-level interest and supply context separate from the price
+    # of this specific printing. These descriptive bands are not a causal
+    # valuation model and are not used as a standalone buy/sell score.
+    signal["supply_demand_profile"] = "insufficient_evidence"
+    if bool(signal.get("supply_data_fresh")) and total_prints is not None and total_prints > 0:
+        try:
+            rank = int(signal.get("edhrec_rank")) if signal.get("edhrec_rank") is not None else None
+            current_price = float(signal.get("latest_price") or 0)
+        except (TypeError, ValueError, OverflowError):
+            rank, current_price = None, 0.0
+        if rank is not None and rank <= 1000 and total_prints >= 25:
+            if current_price >= 10.0:
+                signal["supply_demand_profile"] = "high_interest_premium_many_printings"
+            elif current_price <= 5.0:
+                signal["supply_demand_profile"] = "high_interest_low_price_many_printings"
+            else:
+                signal["supply_demand_profile"] = "high_interest_many_printings"
+        elif rank is not None and rank <= 1000 and total_prints <= 5:
+            signal["supply_demand_profile"] = "high_interest_few_printings"
+
+    if projected >= 4.0:
+        direction = "upside"
+        dip_type = None
+        dip_explanation = None
+    elif projected <= -4.0:
+        direction = "downside"
+        change_7d = signal.get("change_7d_pct")
+        change_30d = signal.get("change_30d_pct")
+        supply_fresh = bool(signal.get("supply_data_fresh"))
+        try:
+            high_value = float(signal.get("latest_price") or 0) >= 10.0
+            edhrec_rank = int(signal.get("edhrec_rank")) if signal.get("edhrec_rank") is not None else None
+        except (TypeError, ValueError, OverflowError):
+            high_value, edhrec_rank = False, None
+
+        # A well-followed, higher-value card can still be a pullback candidate
+        # even with many historical printings. One recent printing is not
+        # automatically treated as a structural supply shock.
+        if supply_fresh and recent_prints is not None and recent_prints >= 3:
+            dip_type = "multiple_recent_printings"
+            dip_explanation = "Three or more distinct printings appeared in the last 365 days. This is a supply-pressure warning, not proof that demand has weakened."
+        elif (
+            supply_fresh and recent_prints is not None and recent_prints <= 1
+            and high_value and edhrec_rank is not None and edhrec_rank <= 1000
+            and change_7d is not None and change_30d is not None and change_7d < 0 < change_30d
+        ):
+            dip_type = "high_demand_pullback_watch"
+            dip_explanation = "A $10+ card with a strong EDHREC popularity proxy is pulling back within a positive 30-day trend, with no more than one recent printing recorded. Many lifetime printings alone do not invalidate demand resilience. This is a watchlist candidate, not a buy signal."
+        elif supply_fresh and recent_prints is not None and recent_prints >= 1:
+            dip_type = "recent_reprint_pressure"
+            dip_explanation = "A new printing appeared in the last 365 days; monitor whether added supply is overwhelming demand."
+        elif change_7d is not None and change_30d is not None and change_7d < 0 < change_30d:
+            dip_type = "short_term_pullback"
+            dip_explanation = "The short-term price is falling while the 30-day trend remains positive; demand resilience still needs confirmation."
+        elif change_30d is not None and change_30d < 0:
+            dip_type = "persistent_downtrend"
+            dip_explanation = "Both the short-term forecast and 30-day trend are negative; recovery evidence is not established."
+        else:
+            dip_type = "unclassified_decline"
+            dip_explanation = "The decline does not yet have enough trend or supply evidence for a stronger classification."
+    else:
+        direction = "watch"
+        dip_type = None
+        dip_explanation = None
+
+    try:
+        confidence = max(0.0, min(100.0, float(signal.get("confidence_pct") or 0)))
+    except (TypeError, ValueError, OverflowError):
+        confidence = 0.0
+    signal["opportunity_direction"] = direction
+    signal["dip_type"] = dip_type
+    signal["dip_explanation"] = dip_explanation
+    # A transparent ranking heuristic, not a probability of profit.
+    signal["impact_score"] = round(abs(projected) * confidence / 100.0, 3)
+    return signal
+
+
+def select_market_candidates(signals: list[dict[str, Any]], per_direction: int = 15) -> dict[str, list[dict[str, Any]]]:
+    """Select distinct Oracle cards into balanced, confidence-weighted directional lists."""
+    limit = max(1, min(int(per_direction), 15))
+    best_by_identity: dict[str, dict[str, Any]] = {}
+    for item in signals:
+        if item.get("status") != "forecast":
+            continue
+        if "opportunity_direction" not in item:
+            classify_market_opportunity(item)
+        direction = item.get("opportunity_direction")
+        if direction not in {"upside", "downside"}:
+            continue
+        # Prefer Oracle identity so alternate printings cannot occupy multiple
+        # slots or appear on both sides. Before metadata arrives, retain the
+        # exact printing identity rather than guessing from card names.
+        identity = str(item.get("oracle_id") or item.get("printing_id") or item.get("name") or "")
+        rank = (
+            float(item.get("impact_score") or 0),
+            float(item.get("confidence_pct") or 0),
+            abs(float(item.get("projected_change_pct") or 0)),
+        )
+        current = best_by_identity.get(identity)
+        if current is None:
+            best_by_identity[identity] = item
+        else:
+            current_rank = (
+                float(current.get("impact_score") or 0),
+                float(current.get("confidence_pct") or 0),
+                abs(float(current.get("projected_change_pct") or 0)),
+            )
+            if rank > current_rank:
+                best_by_identity[identity] = item
+
+    buckets: dict[str, list[dict[str, Any]]] = {"upside": [], "downside": []}
+    for item in best_by_identity.values():
+        buckets[item["opportunity_direction"]].append(item)
+    for direction in buckets:
+        buckets[direction].sort(
+            key=lambda item: (
+                item.get("impact_score", 0),
+                item.get("confidence_pct", 0),
+                abs(item.get("projected_change_pct", 0)),
+            ),
+            reverse=True,
+        )
+        buckets[direction] = buckets[direction][:limit]
+    return buckets
+
+
 def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) -> dict[str, Any]:
     clean = _canonical_price_points(points)
     if not clean:

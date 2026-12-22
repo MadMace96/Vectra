@@ -28,6 +28,10 @@ class CardOracleProfile(Base):
     mechanical_roles: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     role_version: Mapped[str] = mapped_column(String(40), nullable=False, default="oracle-text-rules-v1")
     reserved_list: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    edhrec_rank: Mapped[int | None] = mapped_column(Integer)
+    printings_count: Mapped[int | None] = mapped_column(Integer)
+    recent_printings_365d: Mapped[int | None] = mapped_column(Integer)
+    supply_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     printings: Mapped[list["CardPrintingProfile"]] = relationship(back_populates="oracle_profile")
 

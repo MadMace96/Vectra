@@ -145,6 +145,13 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(group["directional_accuracy_pct"], 100.0)
         self.assertEqual(group["news_overlay_mae_lift_pct"], -3.0)
 
+    def test_supply_collection_is_an_authenticated_post_route(self):
+        route = next(
+            route for route in router.routes
+            if route.path == "/api/v1/market/supply/collect" and "POST" in (route.methods or set())
+        )
+        self.assertTrue(route.dependencies)
+
     def test_snapshot_collection_is_an_authenticated_post_route(self):
         route = next(
             route for route in router.routes
@@ -165,7 +172,7 @@ class ForecastSnapshotTests(unittest.TestCase):
             created = snapshot_market_forecasts(self.db)
             repeated = snapshot_market_forecasts(self.db)
 
-        build.assert_called_once_with(self.db, limit=50, days=90)
+        build.assert_called_once_with(self.db, limit=15, days=90)
         self.assertEqual(created["status"], "created")
         self.assertEqual(created["snapshots_saved"], 2)
         self.assertEqual(created["model_version"], MARKET_FORECAST_MODEL_VERSION)
@@ -180,7 +187,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(run.tracked_count, 2)
         self.assertEqual(run.forecast_ready_count, 2)
         self.assertEqual(run.snapshot_count, 2)
-        self.assertEqual(run.selection_policy, "top_50_absolute_projected_change")
+        self.assertEqual(run.selection_policy, "top_15_upside_and_15_downside_impact_confidence")
         self.assertEqual(run.source_watermark.replace(tzinfo=timezone.utc), datetime(2026, 12, 22, 16, tzinfo=timezone.utc))
         self.assertEqual(len(snapshots), 2)
         self.assertEqual(snapshots[0].price_finish, "normal")

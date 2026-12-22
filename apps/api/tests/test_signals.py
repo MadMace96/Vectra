@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
+from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
 
 
 class PriceSignalTests(unittest.TestCase):
@@ -197,6 +197,86 @@ class PriceSignalTests(unittest.TestCase):
         result = backtest_price_series("Short Horizon", points, horizon_days=7)
         self.assertEqual(result["horizon_tolerance_days"], 1)
         self.assertTrue(all(sample["actual_horizon_days"] <= 8 for sample in result["recent_samples"]))
+
+
+class OpportunityClassificationTests(unittest.TestCase):
+    def test_downside_is_separated_into_reprint_pressure_and_recovery_watch(self):
+        reprint = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -8, "confidence_pct": 70,
+            "change_7d_pct": -5, "change_30d_pct": -12,
+            "printings_count": 20, "recent_printings_365d": 3, "supply_data_fresh": True,
+        })
+        self.assertEqual(reprint["opportunity_direction"], "downside")
+        self.assertEqual(reprint["dip_type"], "multiple_recent_printings")
+
+        recovery = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
+            "change_7d_pct": -8, "change_30d_pct": 14,
+            "latest_price": 25, "edhrec_rank": 400,
+            "printings_count": 40, "recent_printings_365d": 1, "supply_data_fresh": True,
+        })
+        self.assertEqual(recovery["dip_type"], "high_demand_pullback_watch")
+        self.assertEqual(recovery["printing_count_tier"], "very_high")
+        self.assertEqual(recovery["supply_demand_profile"], "high_interest_premium_many_printings")
+        self.assertEqual(recovery["recent_printings_share_pct"], 2.5)
+        self.assertIn("not a buy signal", recovery["dip_explanation"])
+
+    def test_missing_or_stale_supply_never_claims_reprint_pressure(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -9, "confidence_pct": 55,
+            "change_7d_pct": -6, "change_30d_pct": -15,
+            "recent_printings_365d": 5, "supply_data_fresh": False,
+        })
+        self.assertEqual(result["dip_type"], "persistent_downtrend")
+
+    def test_shortlist_is_balanced_capped_and_deduplicated_by_oracle_card(self):
+        rows = []
+        for index in range(18):
+            rows.append({
+                "status": "forecast", "printing_id": f"up-print-{index}",
+                "oracle_id": f"up-oracle-{index}", "projected_change_pct": 5 + index,
+                "confidence_pct": 60,
+            })
+            rows.append({
+                "status": "forecast", "printing_id": f"down-print-{index}",
+                "oracle_id": f"down-oracle-{index}", "projected_change_pct": -(5 + index),
+                "confidence_pct": 60,
+            })
+        # A second printing of an already represented Oracle card must not
+        # occupy another daily candidate slot.
+        rows.append({
+            "status": "forecast", "printing_id": "up-print-duplicate",
+            "oracle_id": "up-oracle-17", "projected_change_pct": 40,
+            "confidence_pct": 40,
+        })
+        groups = select_market_candidates(rows, per_direction=15)
+        self.assertEqual(len(groups["upside"]), 15)
+        self.assertEqual(len(groups["downside"]), 15)
+        self.assertEqual(len({item["oracle_id"] for item in groups["upside"]}), 15)
+        self.assertEqual(len({item["oracle_id"] for item in groups["downside"]}), 15)
+        self.assertEqual(groups["upside"][0]["oracle_id"], "up-oracle-17")
+        cross_direction = select_market_candidates([
+            {"status": "forecast", "printing_id": "same-up", "oracle_id": "same-oracle", "projected_change_pct": 8, "confidence_pct": 60},
+            {"status": "forecast", "printing_id": "same-down", "oracle_id": "same-oracle", "projected_change_pct": -20, "confidence_pct": 70},
+        ])
+        self.assertEqual(len(cross_direction["upside"]), 0)
+        self.assertEqual(len(cross_direction["downside"]), 1)
+
+    def test_high_interest_and_high_print_count_can_still_be_low_value(self):
+        elvish_like = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -5, "confidence_pct": 50,
+            "latest_price": 1.25, "edhrec_rank": 400,
+            "printings_count": 60, "recent_printings_365d": 0,
+            "supply_data_fresh": True,
+        })
+        self.assertEqual(elvish_like["supply_demand_profile"], "high_interest_low_price_many_printings")
+
+    def test_neutral_forecast_is_not_promoted_to_candidate(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": 1.2, "confidence_pct": 50,
+        })
+        self.assertEqual(result["opportunity_direction"], "watch")
+        self.assertIsNone(result["dip_type"])
 
 
 if __name__ == "__main__":
