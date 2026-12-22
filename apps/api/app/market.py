@@ -187,6 +187,11 @@ def load_price_history_by_printing(
             ExternalPriceObservation.scryfall_id.in_(printing_ids),
             ExternalPriceObservation.observed_on >= cutoff,
             ExternalPriceObservation.vendor == "tcgplayer",
+            # Match the supported finish vocabulary used below. This lets
+            # PostgreSQL constrain the finish component of the existing
+            # (scryfall_id, vendor, finish, price_type, currency, observed_on)
+            # unique index instead of loading unrelated Cardbase finish rows.
+            ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
             ExternalPriceObservation.price_type == "retail",
             ExternalPriceObservation.currency == "USD",
         )
