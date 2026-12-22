@@ -380,6 +380,64 @@ class ForecastSnapshotTests(unittest.TestCase):
             2,
         )
 
+    def test_populated_daily_snapshot_can_append_only_new_candidates(self):
+        started = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        existing = ForecastSnapshotRun(
+            snapshot_date=started.date(),
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=started,
+            finished_at=started,
+            status="completed",
+            tracked_count=2,
+            forecast_ready_count=1,
+            snapshot_count=1,
+            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+        )
+        self.db.add(existing)
+        self.db.flush()
+        original_payload = {"original_prediction": True}
+        self.db.add(ForecastSnapshot(
+            run_id=existing.id,
+            scryfall_id=self.printing_ids[0],
+            snapshot_at=started,
+            as_of=started.date(),
+            price_finish="normal",
+            latest_price=Decimal("10"),
+            projected_price=Decimal("11"),
+            projected_change_pct=Decimal("10"),
+            confidence_pct=60,
+            signal="upside_watch",
+            feature_snapshot={},
+            forecast_payload=original_payload,
+        ))
+        self.db.commit()
+
+        payload = {
+            "tracked": 2,
+            "forecast_ready": 2,
+            "signals": [
+                self.forecast(self.printing_ids[0], "2026-12-22T15:30:00+00:00", 12.5),
+                self.forecast(self.printing_ids[1], "2026-12-22T16:00:00+00:00", -8.0),
+            ],
+        }
+        with patch("app.market.build_market_signals_payload", return_value=payload) as build:
+            appended = snapshot_market_forecasts(self.db, append_missing=True)
+
+        build.assert_called_once_with(self.db, limit=15, days=90)
+        self.assertEqual(appended["status"], "appended")
+        self.assertEqual(appended["snapshots_saved"], 2)
+        self.assertEqual(appended["snapshots_added"], 1)
+        self.assertEqual(
+            self.db.scalar(select(func.count()).select_from(ForecastSnapshot).where(ForecastSnapshot.run_id == existing.id)),
+            2,
+        )
+        original = self.db.scalar(select(ForecastSnapshot).where(
+            ForecastSnapshot.run_id == existing.id,
+            ForecastSnapshot.scryfall_id == self.printing_ids[0],
+        ))
+        self.assertEqual(original.forecast_payload, original_payload)
+
     def test_daily_snapshot_is_immutable_and_idempotent(self):
         payload = {
             "tracked": 2,
