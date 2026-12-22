@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
+from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -108,6 +109,7 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     now = utc_now()
     added = 0
     refreshed = 0
+    gameplay_profiles_updated = 0
     for card_id, card in discovered.items():
         row = db.get(TrackedPrinting, card_id)
         if row is None:
@@ -133,6 +135,8 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             row.active = True
             row.last_seen_at = now
             refreshed += 1
+        if upsert_scryfall_metadata(db, card):
+            gameplay_profiles_updated += 1
     if discovered:
         db.commit()
     return {
@@ -142,6 +146,7 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
         "discovered_printings": len(discovered),
         "new_market_printings": added,
         "refreshed_printings": refreshed,
+        "gameplay_profiles_updated": gameplay_profiles_updated,
         "errors": errors,
         "coverage_note": "Bounded Scryfall discovery ranked by EDHREC popularity and reported USD price; this is a growing candidate universe, not an exhaustive catalog of every paper printing.",
     }
