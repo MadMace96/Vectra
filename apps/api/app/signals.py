@@ -288,7 +288,7 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
     has_full_90d_range = (latest_date - start_date).days >= 89
     range_points_90d = [
         point for point in clean
-        if point["date"] >= latest_date.fromordinal(latest_date.toordinal() - 90)
+        if point["date"] >= latest_date.fromordinal(latest_date.toordinal() - 89)
     ] if has_full_90d_range else []
     high_90d = max((point["price"] for point in range_points_90d), default=None)
     low_90d = min((point["price"] for point in range_points_90d), default=None)
