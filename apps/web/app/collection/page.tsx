@@ -116,6 +116,19 @@ export default function CollectionPage() {
               ? { ...card, printing: byNameInBatch.get(card.name), metadataLoaded: true }
               : card)));
           } catch { /* Keep in-memory progress even if browser storage is unavailable. */ }
+          // Track each completed batch immediately. If the browser suspends the
+          // import, the cards already matched still enter persistent market research.
+          const trackable = matched.filter((printing) => printing?.id).map((printing) => ({
+            id: printing.id!, name: printing.name, set_code: printing.set, collector_number: printing.collector_number,
+          }));
+          if (trackable.length) {
+            try {
+              await fetch("/api/market/track", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ printings: trackable }),
+              });
+            } catch { /* The final sync effect retries after hydration/enrichment. */ }
+          }
           setStatus("Matching saved cards to printings… " + Math.min(offset + batch.length, missing.length) + " / " + missing.length);
         }
         if (cancelled) return;
