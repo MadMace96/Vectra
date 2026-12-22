@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile, CardCollectibleProfile, CardCulturalSignal
+from app.market_driver_models import CardMarketDriverObservation
+from app.models import NewsEvent, PriceObservation, TrackedPrinting
 from app.evidence_coverage import get_evidence_coverage
 
 
@@ -15,6 +17,9 @@ class EvidenceCoverageTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.db = Session(self.engine)
         self.db.add(CardOracleProfile(oracle_id="oracle-1", name="Fan Favorite"))
+        self.db.add(TrackedPrinting(
+            scryfall_id="printing-1", name="Fan Favorite", active=True,
+        ))
         self.db.add(CardPrintingProfile(
             scryfall_id="printing-1", oracle_id="oracle-1", set_code="tst",
             rarity="mythic", finishes=["nonfoil"], reprint=False, promo=False,
@@ -46,6 +51,42 @@ class EvidenceCoverageTests(unittest.TestCase):
         self.assertEqual(result["dimensions"]["fandom"]["status"], "observed")
         self.assertEqual(result["dimensions"]["fandom"]["evidence_count"], 1)
         self.assertEqual(result["dimensions"]["fandom"]["sources"], ["youtube"])
+
+    def test_catalyst_and_market_behavior_are_counted_with_source_attribution(self):
+        now = datetime.now(timezone.utc)
+        self.db.add(NewsEvent(
+            url_hash="a" * 64, url="https://example.com/news", source="test-news",
+            title="Fan Favorite mentioned", summary="", category="format_change",
+            first_seen_at=now, matched_printings=[{"scryfall_id": "printing-1"}],
+            match_type="title_mention",
+        ))
+        self.db.add(PriceObservation(
+            scryfall_id="printing-1", observed_on=now.date(), captured_at=now,
+            market_usd=12.50, provider="scryfall",
+        ))
+        self.db.commit()
+        result = get_evidence_coverage("oracle-1", self.db)
+        self.assertEqual(result["dimensions"]["catalyst"]["status"], "observed")
+        self.assertEqual(result["dimensions"]["catalyst"]["sources"], ["test-news"])
+        self.assertEqual(result["dimensions"]["market_behavior"]["status"], "observed")
+        self.assertEqual(result["dimensions"]["market_behavior"]["evidence_count"], 1)
+        self.assertEqual(result["dimensions"]["market_behavior"]["sources"], ["scryfall"])
+
+    def test_market_driver_dimensions_are_counted_without_blending(self):
+        now = datetime.now(timezone.utc)
+        for dimension, provider in (("availability", "licensed-inventory"), ("scarcity", "research-feed")):
+            self.db.add(CardMarketDriverObservation(
+                oracle_id="oracle-1", card_name="Fan Favorite", dimension=dimension,
+                signal_type="observed_metric", provider=provider,
+                provider_observation_id=f"{provider}-1", observed_at=now,
+                metric_name="sample_count", metric_value=1, metadata_json={},
+            ))
+        self.db.commit()
+        result = get_evidence_coverage("oracle-1", self.db)
+        self.assertEqual(result["dimensions"]["availability"]["status"], "observed")
+        self.assertEqual(result["dimensions"]["availability"]["sources"], ["licensed-inventory"])
+        self.assertEqual(result["dimensions"]["scarcity"]["status"], "observed")
+        self.assertEqual(result["dimensions"]["scarcity"]["sources"], ["research-feed"])
 
 
 if __name__ == "__main__":
