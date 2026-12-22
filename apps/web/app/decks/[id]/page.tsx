@@ -211,7 +211,7 @@ export default function DecksPage() {
   return (
     <main className="shell">
       <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/merx-mark.svg" alt="" /><span>MERX</span></a>
+        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
         <nav className="nav"><a href="/">Dashboard</a><a href="/collection">My collection</a><a href="/decks" aria-current="page">My decks</a></nav>
         <span className="status">Deck builder</span>
       </header>
