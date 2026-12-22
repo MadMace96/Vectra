@@ -265,7 +265,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         started = datetime(2026, 11, 1, 12, tzinfo=timezone.utc)
         printing_ids = [
             f"00000000-0000-0000-0000-{index:012d}"
-            for index in range(10, 16)
+            for index in range(10, 20)
         ]
         self.db.add_all([
             TrackedPrinting(
@@ -281,9 +281,9 @@ class ForecastSnapshotTests(unittest.TestCase):
             started_at=started,
             finished_at=started,
             status="completed",
-            tracked_count=6,
-            forecast_ready_count=6,
-            snapshot_count=6,
+            tracked_count=10,
+            forecast_ready_count=10,
+            snapshot_count=10,
             selection_policy="top_15_upside_and_15_downside_impact_confidence",
         )
         self.db.add(run)
@@ -302,7 +302,7 @@ class ForecastSnapshotTests(unittest.TestCase):
                 },
                 forecast_payload={},
             ))
-            actual_price = Decimal("11") if index < 3 else Decimal("10.1")
+            actual_price = Decimal("11") if index < 5 else Decimal("10.1")
             self.db.add(PriceObservation(
                 scryfall_id=printing_id, observed_on=date(2026, 12, 1),
                 captured_at=datetime(2026, 12, 1, 15, tzinfo=timezone.utc),
