@@ -123,6 +123,59 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(coverage["30d"]["eligible_price_points"], 10)
         self.assertEqual(coverage["30d"]["printings_meeting_forecast_minimum"], 1)
 
+    def test_mtgjson_history_supersedes_cardbase_for_the_same_printing(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        self.session.add_all([
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 17),
+                raw_price=Decimal("1250"), provider="cardbase", captured_at=now,
+            ),
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 18),
+                raw_price=Decimal("12.50"), provider="mtgjson", captured_at=now,
+            ),
+        ])
+        self.session.commit()
+
+        grouped = load_price_history_by_printing(
+            self.session, ["printing-a"], date(2026, 12, 17)
+        )
+        dates = [row.observed_on for row in grouped["printing-a"]]
+        self.assertNotIn(date(2026, 12, 17), dates)
+        self.assertIn(date(2026, 12, 18), dates)
+        series = build_canonical_market_series(grouped["printing-a"])
+        self.assertEqual(series["finish"], "normal")
+        self.assertEqual(series["points"][0]["price"], 12.5)
+
+    def test_history_coverage_prefers_mtgjson_instead_of_mixing_cardbase_units(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        rows = [
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, day),
+                raw_price=Decimal("1250"), provider="cardbase", captured_at=now,
+            )
+            for day in range(1, 8)
+        ]
+        rows.extend([
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, day),
+                raw_price=Decimal("12.50"), provider="mtgjson", captured_at=now,
+            )
+            for day in range(18, 21)
+        ])
+        self.session.add_all(rows)
+        self.session.commit()
+
+        coverage = _market_price_history_coverage(
+            self.session, total=1, today=date(2026, 12, 22)
+        )
+        self.assertEqual(coverage["30d"]["eligible_price_points"], 3)
+        self.assertEqual(coverage["30d"]["printings_meeting_forecast_minimum"], 0)
+
     def test_history_loader_excludes_unsupported_cardbase_finishes(self):
         now = datetime(2026, 12, 21, tzinfo=timezone.utc)
         self.session.add_all([
