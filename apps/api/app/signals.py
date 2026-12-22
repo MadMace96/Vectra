@@ -13,9 +13,16 @@ def _pct_change(old: float | None, new: float | None) -> float | None:
     return (new / old - 1.0) * 100.0
 
 
-def _nearest_price(points: list[dict[str, Any]], target: date) -> float | None:
+def _nearest_price(
+    points: list[dict[str, Any]], target: date, max_age_days: int = 7,
+) -> float | None:
     eligible = [point for point in points if point["date"] <= target and point["price"] is not None]
-    return eligible[-1]["price"] if eligible else None
+    if not eligible:
+        return None
+    nearest = eligible[-1]
+    if (target - nearest["date"]).days > max_age_days:
+        return None
+    return nearest["price"]
 
 
 def _canonical_price_points(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -299,9 +306,9 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
             "reason": "At least 7 observations across 7 calendar days are required before a directional forecast is shown.",
         }
 
-    p7 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 7))
-    p30 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 30))
-    p90 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 90))
+    p7 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 7), max_age_days=3)
+    p30 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 30), max_age_days=7)
+    p90 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 90), max_age_days=7)
     change7 = _pct_change(p7, latest)
     change30 = _pct_change(p30, latest) if p30 is not None else None
     change90 = _pct_change(p90, latest) if p90 is not None else None

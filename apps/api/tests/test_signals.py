@@ -12,6 +12,19 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_data")
         self.assertNotIn("projected_price", result)
 
+    def test_stale_gap_is_not_mislabeled_as_a_thirty_day_change(self):
+        today = date(2026, 12, 22)
+        points = [{"date": today - timedelta(days=91), "price": 8.0}]
+        points.extend(
+            {"date": today - timedelta(days=7 - index), "price": 10.0 + index * 0.2}
+            for index in range(8)
+        )
+        result = evaluate_price_series("Recent Snapshots With Old Gap", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertIsNotNone(result["change_7d_pct"])
+        self.assertIsNone(result["change_30d_pct"])
+        self.assertIsNotNone(result["change_90d_pct"])
+
     def test_ninety_day_trend_is_reported_when_history_supports_it(self):
         today = date(2026, 12, 21)
         points = [
