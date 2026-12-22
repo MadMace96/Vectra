@@ -8,8 +8,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import build_canonical_market_series, load_price_history_by_printing, summarize_market_evaluations
-from app.models import ExternalPriceObservation, PriceObservation, TrackedPrinting
+from app.market import build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.models import ExternalPriceObservation, NewsEvent, PriceObservation, TrackedPrinting
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
@@ -119,6 +119,49 @@ class CanonicalMarketSeriesTests(unittest.TestCase):
         self.assertEqual(result["finish"], "etched")
         self.assertEqual(result["points"][0]["price"], 30.0)
         self.assertEqual(build_canonical_market_series([]), {"finish": None, "points": []})
+
+
+class CatalystPriorFinishConsistencyTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.session = Session(self.engine)
+        event_time = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+        self.session.add(NewsEvent(
+            url_hash="b" * 64,
+            url="https://example.com/catalyst",
+            source="Example",
+            title="Example Card demand story",
+            summary="",
+            category="commander_demand",
+            published_at=event_time,
+            first_seen_at=event_time,
+            matched_printings=[{"scryfall_id": "printing-a", "name": "Alpha"}],
+            match_type="title_mention",
+        ))
+        self.session.add_all([
+            PriceObservation(
+                scryfall_id="printing-a", observed_on=date(2026, 12, 2),
+                captured_at=datetime(2026, 12, 2, 12, tzinfo=timezone.utc),
+                market_usd=Decimal("10"), foil_usd=Decimal("20"),
+            ),
+            PriceObservation(
+                scryfall_id="printing-a", observed_on=date(2026, 12, 9),
+                captured_at=datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
+                market_usd=None, foil_usd=Decimal("30"),
+            ),
+        ])
+        self.session.commit()
+
+    def tearDown(self):
+        self.session.close()
+        self.engine.dispose()
+
+    def test_catalyst_priors_do_not_switch_from_normal_to_foil_mid_series(self):
+        priors = load_catalyst_category_priors(self.session, min_samples=1)
+        # The normal market series has no outcome observation on day seven.
+        # The foil value must not be substituted as a fake 200% normal-market move.
+        self.assertEqual(priors, {})
 
 
 class MarketEvaluationAggregationTests(unittest.TestCase):
