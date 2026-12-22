@@ -113,7 +113,10 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     now = utc_now()
     added = 0
     refreshed = 0
-    gameplay_profiles_updated = 0
+    # Persist the parent printing rows before inserting intelligence profiles.
+    # The API session disables autoflush, and the profile tables have foreign
+    # keys to tracked_printings. Without this explicit flush, a bulk discovery
+    # can attempt child-profile inserts before newly discovered parent rows.
     for card_id, card in discovered.items():
         row = db.get(TrackedPrinting, card_id)
         if row is None:
@@ -139,8 +142,15 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             row.active = True
             row.last_seen_at = now
             refreshed += 1
+
+    if discovered:
+        db.flush()
+
+    gameplay_profiles_updated = 0
+    for card in discovered.values():
         if upsert_scryfall_metadata(db, card):
             gameplay_profiles_updated += 1
+
     if discovered:
         db.commit()
     return {
