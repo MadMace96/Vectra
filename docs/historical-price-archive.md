@@ -73,7 +73,9 @@ download and decompress the entire month, even when the user requests one
 printing. That is not an acceptable query pattern. Format version 2 splits each
 month into 256 deterministic shards based on the printing ID. The reader derives
 the relevant shard IDs from the requested printings and fetches only those
-objects, with at most 16 concurrent reads. This trades a bounded number of
+objects, with at most 16 concurrent reads. Each export uses a fresh versioned
+prefix, then atomically updates the month manifest, so readers never observe a
+mixture of old and new shard files during a replacement. This trades a bounded number of
 object requests for substantially less irrelevant data transfer and decompression.
 
 The archive remains disabled by default. Before enabling it in production, test
