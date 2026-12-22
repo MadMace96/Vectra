@@ -239,7 +239,8 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
             clean[:index + 1],
             as_of.fromordinal(as_of.toordinal() - 7),
         )
-        momentum_baseline = _pct_change(prior_price, clean[index]["price"])
+        momentum_7d_change = _pct_change(prior_price, clean[index]["price"])
+        momentum_baseline = momentum_7d_change * (horizon_days / 7.0) if momentum_7d_change is not None else None
         if momentum_baseline is not None:
             momentum_error = abs(momentum_baseline - actual)
             momentum_errors.append(momentum_error)
@@ -300,7 +301,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
         "zero_change_baseline_mae_pct": round(zero_mae, 2) if zero_mae is not None else None,
         "zero_change_mae_lift_pct": round(zero_mae - model_mae, 2) if model_mae is not None and zero_mae is not None else None,
-        "momentum_baseline_name": "7-day momentum persistence",
+        "momentum_baseline_name": "7-day momentum linear carry-forward",
         "momentum_baseline_samples": len(momentum_errors),
         "momentum_baseline_mae_pct": round(momentum_mae, 2) if momentum_mae is not None else None,
         "paired_model_mae_vs_momentum_pct": round(paired_model_mae, 2) if paired_model_mae is not None else None,
