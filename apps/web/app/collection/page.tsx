@@ -100,10 +100,21 @@ export default function CollectionPage() {
           const response = await fetch("/api/scryfall/collection", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({names:batch}), cache:"no-store" });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || "Card details unavailable.");
-          for (const printing of (Array.isArray(result.cards) ? result.cards : []) as Printing[]) {
+          const matched = (Array.isArray(result.cards) ? result.cards : []) as Printing[];
+          for (const printing of matched) {
             if (printing?.name) byName.set(printing.name, printing);
           }
           if (cancelled) return;
+          // Persist each completed batch immediately. If the browser suspends or
+          // the user leaves the page, reopening MERX resumes only unfinished rows.
+          try {
+            const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]") as Card[];
+            const batchNames = new Set(batch);
+            const byNameInBatch = new Map(matched.filter((p) => p?.name).map((p) => [p.name, p]));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(saved.map((card) => batchNames.has(card.name)
+              ? { ...card, printing: byNameInBatch.get(card.name), metadataLoaded: true }
+              : card)));
+          } catch { /* Keep in-memory progress even if browser storage is unavailable. */ }
           setStatus("Matching saved cards to printings… " + Math.min(offset + batch.length, missing.length) + " / " + missing.length);
         }
         if (cancelled) return;
@@ -345,7 +356,7 @@ export default function CollectionPage() {
         {marketStatus ? <div className="market-sync-metrics"><span>{marketStatus.price_observations.toLocaleString()} price observations</span><span>{marketStatus.printings_with_history.toLocaleString()} with history</span><span>{marketStatus.latest_ingestion ? "Last ingestion: " + marketStatus.latest_ingestion.status : "No daily ingestion yet"}</span></div> : null}
         <button className="text-button" type="button" onClick={() => void refreshMarketStatus()}>Check sync</button>
       </section>
-      <div className="collection-toolbar"><div><h2>{totalCards.toLocaleString()} cards</h2><p className="small">{cards.length.toLocaleString()} unique names · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
+      <div className="collection-toolbar collection-summary-sticky"><div><h2>{totalCards.toLocaleString()} cards</h2><p className="small">{cards.length.toLocaleString()} unique names · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
       {cards.length>0 ? <>
         <details className="collection-filter-disclosure">
           <summary><span>Search & filters</span><small>Search, sort, color, type, set and rarity</small><b aria-hidden="true">⌄</b></summary>
