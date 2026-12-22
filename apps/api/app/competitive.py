@@ -323,8 +323,13 @@ def competitive_card_partners(
 
     total_decks = int(db.scalar(
         select(func.count(func.distinct(CompetitiveDeck.id)))
+        .join(CompetitiveDeckCard, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
         .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
-        .where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
     ) or 0)
     all_counts = db.execute(
         select(
