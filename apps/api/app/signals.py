@@ -210,7 +210,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
     samples: list[dict[str, Any]] = []
     skipped_no_horizon_data = 0
     # Daily data can be sparse; allow at most one week beyond a 30-day target.
-    horizon_tolerance_days = max(3, min(7, horizon_days // 4))
+    horizon_tolerance_days = max(1, min(7, horizon_days // 4))
 
     for index in range(6, len(clean)):
         as_of = clean[index]["date"]
