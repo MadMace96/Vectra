@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import initialize_database
 from app.market import router as market_router
+from app.cardbase import router as cardbase_router
 
 app = FastAPI(
     title="Vectra API",
@@ -23,6 +24,7 @@ app.add_middleware(
 )
 
 app.include_router(market_router)
+app.include_router(cardbase_router)
 
 
 @app.on_event("startup")
