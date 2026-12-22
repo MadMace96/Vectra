@@ -25,7 +25,7 @@ YOUTUBE_API = "https://www.googleapis.com/youtube/v3"
 def _contains_exact_phrase(text: str, phrase: str) -> bool:
     if not phrase.strip():
         return False
-    return re.search(r"(?<![\\w])" + re.escape(phrase.strip()) + r"(?![\\w])", text, re.IGNORECASE) is not None
+    return re.search(r"(?<![\w-])" + re.escape(phrase.strip()) + r"(?![\w-])", text, re.IGNORECASE) is not None
 
 
 def is_relevant_video(card_name: str, title: str, description: str) -> bool:
@@ -34,7 +34,7 @@ def is_relevant_video(card_name: str, title: str, description: str) -> bool:
     if not _contains_exact_phrase(combined, card_name):
         return False
     return re.search(
-        r"\\b(?:mtg|magic:? the gathering|commander|standard|modern|legacy|pioneer|pauper|edh)\\b",
+        r"\b(?:mtg|magic:? the gathering|commander|standard|modern|legacy|pioneer|pauper|edh)\b",
         combined,
         re.IGNORECASE,
     ) is not None
