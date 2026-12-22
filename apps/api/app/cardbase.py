@@ -5,13 +5,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, get_session_factory
 from app.market import require_ingestion_token
-from app.models import CardbaseImportState, ExternalPriceObservation, TrackedPrinting, utc_now
+from app.models import CardbaseImportJob, CardbaseImportState, ExternalPriceObservation, TrackedPrinting, utc_now
 
 router = APIRouter(
     prefix="/api/v1/market/cardbase",
@@ -20,7 +20,7 @@ router = APIRouter(
 
 CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices"
 MAX_BATCH_SIZE = 25
-REQUEST_INTERVAL_SECONDS = 1.1
+REQUEST_INTERVAL_SECONDS = 1.1\n_import_lock = asyncio.Lock()\n_worker_scheduled = False
 
 
 def _as_date(value: Any) -> date | None:
@@ -118,7 +118,7 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     failed = int(db.scalar(select(func.count()).select_from(CardbaseImportState).where(CardbaseImportState.status == "failed")) or 0)
     imported_points = int(db.scalar(select(func.count()).select_from(ExternalPriceObservation)) or 0)
     distinct_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
-    latest = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    latest = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))\n    latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
     return {
         "provider": "cardbase",
         "tracked_printings": total,
@@ -137,16 +137,15 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "point_count": latest.point_count,
             "error": latest.error_message,
         } if latest else None,
-        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
+        "latest_job": {\n            "id": latest_job.id,\n            "status": latest_job.status,\n            "days": latest_job.days,\n            "started_at": latest_job.started_at.isoformat(),\n            "finished_at": latest_job.finished_at.isoformat() if latest_job.finished_at else None,\n            "attempted_printings": latest_job.attempted_printings,\n            "failed_printings": latest_job.failed_printings,\n            "imported_points": latest_job.imported_points,\n            "error": latest_job.error_message,\n        } if latest_job else None,\n        "worker_running": _worker_scheduled or _import_lock.locked(),\n        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
     }
 
 
-@router.post("/import", dependencies=[Depends(require_ingestion_token)])
-async def import_cardbase_history(
-    limit: int = Query(default=20, ge=1, le=MAX_BATCH_SIZE),
-    days: int = Query(default=183, ge=30, le=365),
-    retry_failed: bool = Query(default=False),
-    db: Session = Depends(get_db),
+async def _import_batch(
+    db: Session,
+    limit: int,
+    days: int,
+    retry_failed: bool,
 ) -> dict[str, Any]:
     headers = _cardbase_headers()
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
@@ -263,4 +262,82 @@ async def import_cardbase_history(
         "errors": errors,
         "resume": "Call this endpoint again to continue. Completed printings are skipped; pass retry_failed=true to retry failed printings.",
         "price_unit_policy": "Raw Cardbase values are preserved as supplied. No currency or minor-unit conversion is assumed.",
+    }
+
+
+@router.post("/import", dependencies=[Depends(require_ingestion_token)])
+async def import_cardbase_history(
+    limit: int = Query(default=20, ge=1, le=MAX_BATCH_SIZE),
+    days: int = Query(default=183, ge=30, le=365),
+    retry_failed: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Import one bounded batch; repeat to resume from the next printing."""
+    return await _import_batch(db, limit, days, retry_failed)
+
+
+async def _run_full_import(job_id: int, days: int) -> None:
+    global _worker_scheduled
+    try:
+        async with _import_lock:
+            factory = get_session_factory()
+            with factory() as db:
+                while True:
+                    result = await _import_batch(db, MAX_BATCH_SIZE, days, False)
+                    job = db.get(CardbaseImportJob, job_id)
+                    if job is None:
+                        raise RuntimeError("Cardbase import job checkpoint disappeared.")
+                    job.attempted_printings += int(result.get("attempted", 0))
+                    job.failed_printings += int(result.get("failed", 0))
+                    job.imported_points += int(result.get("points_processed", 0))
+                    db.commit()
+                    if int(result.get("attempted", 0)) == 0:
+                        break
+                    await asyncio.sleep(0.5)
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.status = "completed" if job.failed_printings == 0 else "completed_with_errors"
+                    job.finished_at = utc_now()
+                    db.commit()
+    except Exception as exc:
+        factory = get_session_factory()
+        with factory() as db:
+            job = db.get(CardbaseImportJob, job_id)
+            if job:
+                job.status = "failed"
+                job.error_message = str(exc)[:1000]
+                job.finished_at = utc_now()
+                db.commit()
+    finally:
+        _worker_scheduled = False
+
+
+@router.post("/import/start", dependencies=[Depends(require_ingestion_token)])
+def start_full_cardbase_import(
+    background_tasks: BackgroundTasks,
+    days: int = Query(default=183, ge=30, le=365),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Start a durable, checkpointed background import of every active printing."""
+    global _worker_scheduled
+    if _worker_scheduled or _import_lock.locked():
+        latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+    latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    if latest and latest.status == "running":
+        latest.status = "interrupted"
+        latest.finished_at = utc_now()
+        latest.error_message = "Previous worker stopped before completion; start again to resume."
+        db.commit()
+    job = CardbaseImportJob(status="running", days=days, started_at=utc_now())
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    _worker_scheduled = True
+    background_tasks.add_task(_run_full_import, job.id, days)
+    return {
+        "status": "started",
+        "job_id": job.id,
+        "days": days,
+        "message": "Background import started. Progress is durable per printing and can resume after interruption.",
     }
