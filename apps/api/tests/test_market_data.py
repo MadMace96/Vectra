@@ -69,12 +69,6 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         ))
         # The existing Scryfall row has a zero normal price and a valid foil
         # price. Cardbase should fill normal rather than forcing foil fallback.
-        self.session.execute(
-            select(PriceObservation).where(
-                PriceObservation.scryfall_id == "printing-b",
-                PriceObservation.observed_on == observed_on,
-            )
-        )
         self.session.commit()
 
         grouped = load_price_history_by_printing(
