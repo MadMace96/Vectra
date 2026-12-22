@@ -219,6 +219,16 @@ class S3HistoricalPriceArchive:
             shard < 0 or shard >= ARCHIVE_SHARD_COUNT for shard in shard_ids
         ):
             raise ValueError(f"Historical archive shard index contains invalid entries for {key}.")
+        if (
+            int(manifest.get("shard_count", -1)) != len(shards)
+            or sum(int(item.get("row_count", 0)) for item in shards) != int(manifest.get("row_count", -1))
+        ):
+            raise ValueError(f"Historical archive month manifest counts do not match for {key}.")
+        aggregate_checksum = hashlib.sha256(
+            "".join(str(item.get("sha256_compressed", "")) for item in sorted(shards, key=lambda item: int(item["shard"]))).encode("ascii")
+        ).hexdigest()
+        if aggregate_checksum != manifest.get("sha256_shards"):
+            raise ValueError(f"Historical archive month manifest checksum mismatch for {key}.")
         return manifest
 
     def _get_shard(
@@ -259,6 +269,17 @@ class S3HistoricalPriceArchive:
             or len(records) != int(expected.get("row_count", -1))
         ):
             raise ValueError(f"Historical archive row-count mismatch for {key}.")
+        natural_keys = set()
+        for row in records:
+            if row.observed_on.strftime("%Y-%m") != month.strftime("%Y-%m") or _shard_for_printing(row.scryfall_id) != shard:
+                raise ValueError(f"Historical archive row is in the wrong month or shard for {key}.")
+            natural_key = (
+                row.scryfall_id, row.vendor, row.finish, row.price_type,
+                row.currency, row.observed_on,
+            )
+            if natural_key in natural_keys:
+                raise ValueError(f"Historical archive contains duplicate rows for {key}.")
+            natural_keys.add(natural_key)
         dates = [row.observed_on.isoformat() for row in records]
         if (
             min(dates, default=None) != manifest.get("first_observed_on")
