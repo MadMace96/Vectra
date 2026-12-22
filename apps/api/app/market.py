@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.models import ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile
-from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series
+from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
 from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -1268,17 +1268,9 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         classify_market_opportunity(item)
 
     forecasts = [item for item in signals if item.get("status") == "forecast"]
-    upside = [item for item in forecasts if item.get("opportunity_direction") == "upside"]
-    downside = [item for item in forecasts if item.get("opportunity_direction") == "downside"]
-    rank_key = lambda item: (
-        item.get("impact_score", 0),
-        item.get("confidence_pct", 0),
-        abs(item.get("projected_change_pct", 0)),
-    )
-    upside.sort(key=rank_key, reverse=True)
-    downside.sort(key=rank_key, reverse=True)
-    selected_upside = upside[:limit]
-    selected_downside = downside[:limit]
+    selected_groups = select_market_candidates(forecasts, per_direction=limit)
+    selected_upside = selected_groups["upside"]
+    selected_downside = selected_groups["downside"]
     selected = selected_upside + selected_downside
     return {
         "provider": "Cardbase historical + Scryfall snapshots where available",
