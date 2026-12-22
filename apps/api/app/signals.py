@@ -168,3 +168,44 @@ def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]],
     if impacts:
         signal.setdefault("drivers", []).append("news context: " + (", ".join(labels) if labels else "related mention; directional impact unconfirmed"))
     return signal
+
+
+def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days: int = 30) -> dict[str, Any]:
+    """Walk-forward evaluation: each forecast sees only prices available on its as-of date."""
+    clean = sorted(
+        [{"date": p["date"], "price": float(p["price"])} for p in points if p.get("price") is not None and float(p["price"]) > 0],
+        key=lambda item: item["date"],
+    )
+    errors: list[float] = []
+    directional: list[bool] = []
+    samples: list[dict[str, Any]] = []
+    for index in range(6, len(clean)):
+        as_of = clean[index]["date"]
+        target_date = as_of.fromordinal(as_of.toordinal() + horizon_days)
+        future = next((point for point in clean[index + 1:] if point["date"] >= target_date), None)
+        if future is None:
+            continue
+        forecast = evaluate_price_series(name, clean[:index + 1], as_of)
+        if forecast.get("status") != "forecast":
+            continue
+        actual = (future["price"] / clean[index]["price"] - 1.0) * 100.0
+        predicted = float(forecast["projected_change_pct"])
+        errors.append(abs(predicted - actual))
+        if abs(actual) >= 0.5 and abs(predicted) >= 0.5:
+            directional.append((actual > 0) == (predicted > 0))
+        samples.append({
+            "as_of": as_of.isoformat(),
+            "target_date": future["date"].isoformat(),
+            "predicted_change_pct": round(predicted, 1),
+            "actual_change_pct": round(actual, 1),
+            "absolute_error_pct": round(abs(predicted - actual), 1),
+        })
+    return {
+        "name": name,
+        "horizon_days": horizon_days,
+        "evaluated_forecasts": len(errors),
+        "directional_samples": len(directional),
+        "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
+        "mean_absolute_error_pct": round(sum(errors) / len(errors), 2) if errors else None,
+        "recent_samples": samples[-5:],
+    }
