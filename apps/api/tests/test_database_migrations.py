@@ -1,7 +1,10 @@
 import unittest
+from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Column, Integer, Table, create_engine, inspect, text
 
 from app.database import Base, initialize_database
@@ -23,7 +26,9 @@ class DatabaseMigrationTests(unittest.TestCase):
                         text("SELECT version_num FROM alembic_version")
                     ).scalar_one()
 
-            self.assertEqual(first_version, "0001_baseline")
+            config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+            current_head = ScriptDirectory.from_config(config).get_current_head()
+            self.assertEqual(first_version, current_head)
             self.assertEqual(second_version, first_version)
             self.assertIn("external_price_observations", inspect(engine).get_table_names())
             self.assertIn(
