@@ -412,8 +412,8 @@ def _interrupt_stale_market_ingestions(db: Session, now: datetime, stale_minutes
         stale.status = "interrupted"
         stale.finished_at = now
         stale.error_message = (
-            f"Recovered as interrupted: no completion after {stale_minutes} minutes. "
-            "A later scheduled run may safely start a new checkpoint."
+            "Recovered as interrupted after exceeding the ingestion stale threshold "
+            "(30 minutes before tracking is populated; 6 hours after). A later scheduled run may safely restart."
         )
     if stale_runs:
         db.commit()
