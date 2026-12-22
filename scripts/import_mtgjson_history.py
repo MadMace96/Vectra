@@ -32,14 +32,22 @@ def api_request_json(
 ) -> dict[str, Any]:
     # The GitHub workflow can start a few seconds before Railway finishes deploying.
     # Retry transient route-not-ready responses; imports are idempotent upserts.
+    last_error: Exception | None = None
     for attempt in range(18):
-        response = session.request(method, url, **kwargs)
+        try:
+            response = session.request(method, url, **kwargs)
+        except requests.RequestException as exc:
+            last_error = exc
+            if attempt < 17:
+                time.sleep(10)
+                continue
+            raise
         if response.status_code in {404, 502, 503, 504} and attempt < 17:
             time.sleep(10)
             continue
         response.raise_for_status()
         return response.json()
-    raise RuntimeError(f"API route did not become ready: {url}")
+    raise RuntimeError(f"API route did not become ready: {url}") from last_error
 
 
 def api_get(session: requests.Session, api_url: str, token: str, path: str) -> dict[str, Any]:
