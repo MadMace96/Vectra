@@ -9,8 +9,8 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
-from app.cardbase import _RequestPacer, _as_date, _as_decimal, _has_recent_worker_activity, _progress_summary, _run_full_import, _upsert_series
-from app.models import CardbaseImportJob, CardbaseImportState, ExternalPriceObservation, TrackedPrinting
+from app.cardbase import _RequestPacer, _acquire_cardbase_worker_lease, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _upsert_series
+from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting
 
 
 class CardbaseHistoryTests(unittest.TestCase):
@@ -183,6 +183,40 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual((inserted, updated), (1, 0))
         rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
         self.assertEqual(rows[0].observed_on, date(2026, 7, 2))
+
+    def test_database_worker_lease_is_exclusive_and_fenced(self):
+        now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        job = CardbaseImportJob(status="running", days=183, started_at=now)
+        self.db.add(job)
+        self.db.commit()
+
+        self.assertTrue(_acquire_cardbase_worker_lease(self.db, "owner-a", job.id, now))
+        self.db.commit()
+        self.assertFalse(_acquire_cardbase_worker_lease(
+            self.db, "owner-b", job.id, now + timedelta(seconds=30)
+        ))
+        lease = self.db.get(CardbaseWorkerLease, "cardbase-import")
+        self.assertEqual(lease.owner_token, "owner-a")
+
+        lease.expires_at = now - timedelta(seconds=1)
+        self.db.commit()
+        self.assertTrue(_acquire_cardbase_worker_lease(
+            self.db, "owner-b", job.id, now + timedelta(seconds=60)
+        ))
+        self.db.commit()
+
+        self.assertFalse(_heartbeat_cardbase_worker_lease(
+            self.db, "owner-a", job.id, now + timedelta(seconds=61)
+        ))
+        self.assertFalse(_release_cardbase_worker_lease(
+            self.db, "owner-a", job.id, now + timedelta(seconds=61)
+        ))
+        self.assertTrue(_heartbeat_cardbase_worker_lease(
+            self.db, "owner-b", job.id, now + timedelta(seconds=61)
+        ))
+        self.db.commit()
+        self.db.refresh(lease)
+        self.assertEqual(lease.owner_token, "owner-b")
 
     def test_worker_lease_uses_recent_database_checkpoint_across_replicas(self):
         now = datetime.now(timezone.utc)
