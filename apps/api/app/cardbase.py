@@ -462,6 +462,7 @@ async def _import_batch(
     limit: int,
     days: int,
     retry_failed: bool,
+    printing_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     headers = _cardbase_headers()
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
