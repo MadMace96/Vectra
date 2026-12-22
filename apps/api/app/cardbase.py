@@ -159,22 +159,38 @@ def _history_coverage(db: Session, total: int, today: date | None = None) -> dic
         ExternalPriceObservation.currency == "USD",
         ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
     )
-    windows: dict[str, Any] = {}
-    for days in (30, 90, 180):
+    window_days = (30, 90, 180)
+    window_expressions: dict[int, tuple[Any, ...]] = {}
+    select_expressions = []
+    for days in window_days:
         cutoff = current_day - timedelta(days=days - 1)
-        row = db.execute(
-            select(
-                func.count(ExternalPriceObservation.id),
-                func.count(func.distinct(ExternalPriceObservation.scryfall_id)),
-                func.count(func.distinct(ExternalPriceObservation.observed_on)),
-                func.min(ExternalPriceObservation.observed_on),
-                func.max(ExternalPriceObservation.observed_on),
-            )
-            .select_from(ExternalPriceObservation)
-            .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
-            .where(TrackedPrinting.active.is_(True), ExternalPriceObservation.observed_on >= cutoff, *eligible)
-        ).one()
-        points, printings, observed_dates, first_day, last_day = row
+        eligible_window = ExternalPriceObservation.observed_on >= cutoff
+        expressions = (
+            func.count(ExternalPriceObservation.id).filter(eligible_window).label(f"points_{days}d"),
+            func.count(func.distinct(ExternalPriceObservation.scryfall_id)).filter(eligible_window).label(f"printings_{days}d"),
+            func.count(func.distinct(ExternalPriceObservation.observed_on)).filter(eligible_window).label(f"dates_{days}d"),
+            func.min(ExternalPriceObservation.observed_on).filter(eligible_window).label(f"first_{days}d"),
+            func.max(ExternalPriceObservation.observed_on).filter(eligible_window).label(f"last_{days}d"),
+        )
+        window_expressions[days] = expressions
+        select_expressions.extend(expressions)
+
+    # One scan of the longest requested window computes all coverage windows.
+    # The previous implementation scanned and aggregated the history three times.
+    coverage_row = db.execute(
+        select(*select_expressions)
+        .select_from(ExternalPriceObservation)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
+        .where(
+            TrackedPrinting.active.is_(True),
+            ExternalPriceObservation.observed_on >= current_day - timedelta(days=179),
+            *eligible,
+        )
+    ).one()
+
+    windows: dict[str, Any] = {}
+    for index, days in enumerate(window_days):
+        points, printings, observed_dates, first_day, last_day = coverage_row[index * 5:(index + 1) * 5]
         windows[f"{days}d"] = {
             "eligible_price_points": int(points or 0),
             "printings_with_history": int(printings or 0),
