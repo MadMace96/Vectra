@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import Column, Integer, Table, create_engine, inspect, text
 
 from app.database import Base, initialize_database
 
@@ -35,10 +35,10 @@ class DatabaseMigrationTests(unittest.TestCase):
 
     def test_baseline_does_not_precreate_tables_for_future_revisions(self):
         engine = create_engine("sqlite:///:memory:")
-        future_table = __import__("sqlalchemy").Table(
+        future_table = Table(
             "future_revision_table",
             Base.metadata,
-            __import__("sqlalchemy").Column("id", __import__("sqlalchemy").Integer, primary_key=True),
+            Column("id", Integer, primary_key=True),
         )
         try:
             with patch("app.database.get_engine", return_value=engine):
