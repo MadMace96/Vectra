@@ -541,7 +541,7 @@ async def get_market_research(
         "archive_note": "first_seen_at records when MERX first observed an item; older publication dates are not treated as historical market observations.",
         "articles": articles[:limit],
         "feed_errors": errors,
-        "note": "Article mentions are research leads, not proof of causation. A card is matched only when its exact tracked name appears in the article title or summary.",
+        "note": "Article mentions are research leads, not proof of causation. A card is matched only when its exact tracked market-universe name appears in the article title or summary.",
     }
 
 
@@ -811,7 +811,7 @@ async def get_market_signals(
         "methodology": "Momentum and trend agreement adjusted for realized volatility, with a conservative recency-weighted news context overlay. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
-            f"{min(len(articles), 8)} recent articles · exact-name collection matching"
+            f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
         "signals": forecasts[:limit] + [item for item in signals if item.get("status") != "forecast"][:limit],
