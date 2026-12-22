@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from app.historical_archive import S3HistoricalPriceArchive, archive_store_from_env
+from scripts.archive_historical_prices import next_month, parse_month
 
 
 class HistoricalArchiveTests(unittest.TestCase):
@@ -95,6 +96,13 @@ class HistoricalArchiveTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "date-range mismatch"):
             self.archive.read_observations(["printing-a"], date(2026, 7, 1), date(2026, 7, 31))
+
+
+    def test_exporter_month_parser_and_year_rollover(self):
+        self.assertEqual(parse_month("2026-12"), date(2026, 12, 1))
+        self.assertEqual(next_month(date(2026, 12, 1)), date(2027, 1, 1))
+        with self.assertRaises(Exception):
+            parse_month("2026-13")
 
     def test_archive_reader_skips_when_feature_flag_is_disabled(self):
         with patch.dict("os.environ", {"HISTORICAL_ARCHIVE_ENABLED": "false"}, clear=True):
