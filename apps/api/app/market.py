@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now
-from app.signals import evaluate_price_series
+from app.signals import apply_news_catalysts, evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -382,7 +382,7 @@ async def get_market_research(
 
 
 @router.get("/signals")
-def get_market_signals(
+async def get_market_signals(
     limit: int = Query(default=50, ge=1, le=200),
     days: int = Query(default=90, ge=7, le=365),
     db: Session = Depends(get_db),
@@ -403,6 +403,10 @@ def get_market_signals(
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
         signals.append(signal)
+    research = await get_market_research(limit=30, db=db)
+    articles = research.get("articles", [])
+    for item in signals:
+        apply_news_catalysts(item, articles, item["name"], datetime.now(timezone.utc).date())
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
     return {
@@ -413,6 +417,6 @@ def get_market_signals(
         "tracked": len(tracked),
         "forecast_ready": len(forecasts),
         "insufficient_data": len(signals) - len(forecasts),
-        "methodology": "Momentum and trend agreement adjusted for realized volatility. Forecasts require at least 7 observations across 7 calendar days. No catalyst, inventory, sales-volume, or reprint data is included.",
+        "methodology": "Momentum and trend agreement adjusted for realized volatility, with a conservative recency-weighted news context overlay. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "signals": forecasts[:limit] + [item for item in signals if item.get("status") != "forecast"][:limit],
     }
