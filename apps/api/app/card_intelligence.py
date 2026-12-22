@@ -6,6 +6,7 @@ so future improvements can be measured and backtested independently.
 """
 import hashlib
 import json
+from decimal import Decimal, InvalidOperation
 import os
 import secrets
 import re
@@ -81,6 +82,18 @@ def _card_text(card: dict[str, Any], field: str) -> str | None:
     return None
 
 
+def _safe_mana_value(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not parsed.is_finite() or abs(parsed) > Decimal("999999999.999"):
+        return None
+    return parsed
+
+
 def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
     """Upsert one Scryfall card object; returns False when no usable printing ID exists."""
     scryfall_id = str(card.get("id") or "")
@@ -104,7 +117,7 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
         values = {
             "name": str(card.get("name") or "Unknown card")[:300],
             "mana_cost": mana_cost[:120] if mana_cost else None,
-            "mana_value": card.get("cmc"),
+            "mana_value": _safe_mana_value(card.get("cmc")),
             "type_line": type_line[:300] if type_line else None,
             "oracle_text": oracle_text,
             "colors": card.get("colors") if isinstance(card.get("colors"), list) else [],
