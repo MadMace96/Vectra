@@ -51,6 +51,10 @@ def initialize_database() -> None:
             connection.execute(text(
                 "ALTER TABLE tracked_printings ADD COLUMN scope VARCHAR(20) NOT NULL DEFAULT 'user'"
             ))
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_tracked_printings_scope ON tracked_printings (scope)"
+        ))
 
 
 def get_db():
