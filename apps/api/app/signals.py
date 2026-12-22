@@ -184,53 +184,109 @@ def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]],
 
 
 def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days: int = 30) -> dict[str, Any]:
-    """Walk-forward evaluation: each forecast sees only prices available on its as-of date."""
-    clean = sorted(
-        [{"date": p["date"], "price": float(p["price"])} for p in points if p.get("price") is not None and float(p["price"]) > 0],
-        key=lambda item: item["date"],
-    )
+    """Walk-forward evaluation with paired baselines and a bounded target-date tolerance."""
+    if horizon_days < 1:
+        raise ValueError("horizon_days must be positive")
+
+    # Keep the last usable observation for each calendar day, then evaluate chronologically.
+    by_date: dict[date, float] = {}
+    for point in points:
+        raw_date, raw_price = point.get("date"), point.get("price")
+        if raw_date is None or raw_price is None:
+            continue
+        price = float(raw_price)
+        if price > 0:
+            by_date[raw_date] = price
+    clean = [{"date": day, "price": by_date[day]} for day in sorted(by_date)]
+
     errors: list[float] = []
     zero_change_errors: list[float] = []
     momentum_errors: list[float] = []
+    paired_model_errors: list[float] = []
     directional: list[bool] = []
     up_directional: list[bool] = []
     down_directional: list[bool] = []
     momentum_directional: list[bool] = []
     samples: list[dict[str, Any]] = []
+    skipped_no_horizon_data = 0
+    # Daily data can be sparse; allow at most one week beyond a 30-day target.
+    horizon_tolerance_days = max(3, min(7, horizon_days // 4))
+
     for index in range(6, len(clean)):
         as_of = clean[index]["date"]
         target_date = as_of.fromordinal(as_of.toordinal() + horizon_days)
-        future = next((point for point in clean[index + 1:] if point["date"] >= target_date), None)
+        latest_allowed_date = target_date.fromordinal(target_date.toordinal() + horizon_tolerance_days)
+        future = next(
+            (point for point in clean[index + 1:] if target_date <= point["date"] <= latest_allowed_date),
+            None,
+        )
         if future is None:
+            skipped_no_horizon_data += 1
             continue
+
         forecast = evaluate_price_series(name, clean[:index + 1], as_of)
         if forecast.get("status") != "forecast":
             continue
+
         actual = (future["price"] / clean[index]["price"] - 1.0) * 100.0
         predicted = float(forecast["projected_change_pct"])
-        prior_price = _nearest_price(clean[:index + 1], as_of.fromordinal(as_of.toordinal() - 7))
+        model_error = abs(predicted - actual)
+        zero_error = abs(actual)
+        errors.append(model_error)
+        zero_change_errors.append(zero_error)
+
+        prior_price = _nearest_price(
+            clean[:index + 1],
+            as_of.fromordinal(as_of.toordinal() - 7),
+        )
         momentum_baseline = _pct_change(prior_price, clean[index]["price"])
-        errors.append(abs(predicted - actual))
-        zero_change_errors.append(abs(actual))
         if momentum_baseline is not None:
-            momentum_errors.append(abs(momentum_baseline - actual))
+            momentum_error = abs(momentum_baseline - actual)
+            momentum_errors.append(momentum_error)
+            paired_model_errors.append(model_error)
+            if abs(actual) >= 0.5 and abs(momentum_baseline) >= 0.5:
+                momentum_directional.append((actual > 0) == (momentum_baseline > 0))
+
         if abs(actual) >= 0.5 and abs(predicted) >= 0.5:
             correct_direction = (actual > 0) == (predicted > 0)
             directional.append(correct_direction)
             (up_directional if predicted > 0 else down_directional).append(correct_direction)
-        if momentum_baseline is not None and abs(actual) >= 0.5 and abs(momentum_baseline) >= 0.5:
-            momentum_directional.append((actual > 0) == (momentum_baseline > 0))
+
         samples.append({
             "as_of": as_of.isoformat(),
             "target_date": future["date"].isoformat(),
+            "actual_horizon_days": (future["date"] - as_of).days,
             "predicted_change_pct": round(predicted, 1),
             "actual_change_pct": round(actual, 1),
-            "absolute_error_pct": round(abs(predicted - actual), 1),
+            "absolute_error_pct": round(model_error, 1),
+            "momentum_baseline_change_pct": round(momentum_baseline, 1) if momentum_baseline is not None else None,
+            "momentum_baseline_error_pct": round(abs(momentum_baseline - actual), 1) if momentum_baseline is not None else None,
         })
+
+    model_mae = sum(errors) / len(errors) if errors else None
+    zero_mae = sum(zero_change_errors) / len(zero_change_errors) if zero_change_errors else None
+    momentum_mae = sum(momentum_errors) / len(momentum_errors) if momentum_errors else None
+    paired_model_mae = sum(paired_model_errors) / len(paired_model_errors) if paired_model_errors else None
+    beats_zero = model_mae < zero_mae if model_mae is not None and zero_mae is not None else None
+    beats_momentum = paired_model_mae < momentum_mae if paired_model_mae is not None and momentum_mae is not None else None
+
+    minimum_forecasts = 30
+    minimum_directional_samples = 20
+    if len(errors) < minimum_forecasts:
+        reliability_status = "insufficient_sample"
+    elif len(directional) < minimum_directional_samples:
+        reliability_status = "insufficient_directional_sample"
+    elif beats_zero and (beats_momentum is None or beats_momentum):
+        reliability_status = "candidate_for_monitoring"
+    else:
+        reliability_status = "baseline_not_beaten"
+
     return {
         "name": name,
         "horizon_days": horizon_days,
         "evaluated_forecasts": len(errors),
+        "skipped_no_horizon_data": skipped_no_horizon_data,
+        "horizon_tolerance_days": horizon_tolerance_days,
         "directional_samples": len(directional),
         "directional_correct": sum(directional),
         "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
@@ -241,13 +297,21 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "down_directional_correct": sum(down_directional),
         "down_directional_accuracy_pct": round(sum(down_directional) / len(down_directional) * 100, 1) if down_directional else None,
         "forecast_error_p80_pct": round(sorted(errors)[max(0, math.ceil(len(errors) * 0.8) - 1)], 2) if errors else None,
-        "mean_absolute_error_pct": round(sum(errors) / len(errors), 2) if errors else None,
-        "zero_change_baseline_mae_pct": round(sum(zero_change_errors) / len(zero_change_errors), 2) if zero_change_errors else None,
+        "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
+        "zero_change_baseline_mae_pct": round(zero_mae, 2) if zero_mae is not None else None,
+        "zero_change_mae_lift_pct": round(zero_mae - model_mae, 2) if model_mae is not None and zero_mae is not None else None,
+        "momentum_baseline_name": "7-day momentum persistence",
         "momentum_baseline_samples": len(momentum_errors),
-        "momentum_baseline_mae_pct": round(sum(momentum_errors) / len(momentum_errors), 2) if momentum_errors else None,
+        "momentum_baseline_mae_pct": round(momentum_mae, 2) if momentum_mae is not None else None,
+        "paired_model_mae_vs_momentum_pct": round(paired_model_mae, 2) if paired_model_mae is not None else None,
+        "momentum_baseline_mae_lift_pct": round(momentum_mae - paired_model_mae, 2) if momentum_mae is not None and paired_model_mae is not None else None,
         "momentum_baseline_directional_samples": len(momentum_directional),
         "momentum_baseline_directional_correct": sum(momentum_directional),
         "momentum_baseline_directional_accuracy_pct": round(sum(momentum_directional) / len(momentum_directional) * 100, 1) if momentum_directional else None,
-        "model_beats_zero_change_baseline": (sum(errors) / len(errors) < sum(zero_change_errors) / len(zero_change_errors)) if errors and zero_change_errors else None,
+        "model_beats_zero_change_baseline": beats_zero,
+        "model_beats_momentum_baseline": beats_momentum,
+        "reliability_status": reliability_status,
+        "minimum_forecasts_for_monitoring": minimum_forecasts,
+        "minimum_directional_samples_for_monitoring": minimum_directional_samples,
         "recent_samples": samples[-5:],
     }
