@@ -205,6 +205,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "horizon_days": horizon_days,
         "evaluated_forecasts": len(errors),
         "directional_samples": len(directional),
+        "directional_correct": sum(directional),
         "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
         "mean_absolute_error_pct": round(sum(errors) / len(errors), 2) if errors else None,
         "recent_samples": samples[-5:],
