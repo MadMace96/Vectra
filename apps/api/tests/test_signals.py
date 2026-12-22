@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series
+from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
 
 
 class PriceSignalTests(unittest.TestCase):
@@ -227,6 +227,33 @@ class OpportunityClassificationTests(unittest.TestCase):
             "recent_printings_365d": 5, "supply_data_fresh": False,
         })
         self.assertEqual(result["dip_type"], "persistent_downtrend")
+
+    def test_shortlist_is_balanced_capped_and_deduplicated_by_oracle_card(self):
+        rows = []
+        for index in range(18):
+            rows.append({
+                "status": "forecast", "printing_id": f"up-print-{index}",
+                "oracle_id": f"up-oracle-{index}", "projected_change_pct": 5 + index,
+                "confidence_pct": 60,
+            })
+            rows.append({
+                "status": "forecast", "printing_id": f"down-print-{index}",
+                "oracle_id": f"down-oracle-{index}", "projected_change_pct": -(5 + index),
+                "confidence_pct": 60,
+            })
+        # A second printing of an already represented Oracle card must not
+        # occupy another daily candidate slot.
+        rows.append({
+            "status": "forecast", "printing_id": "up-print-duplicate",
+            "oracle_id": "up-oracle-17", "projected_change_pct": 40,
+            "confidence_pct": 40,
+        })
+        groups = select_market_candidates(rows, per_direction=15)
+        self.assertEqual(len(groups["upside"]), 15)
+        self.assertEqual(len(groups["downside"]), 15)
+        self.assertEqual(len({item["oracle_id"] for item in groups["upside"]}), 15)
+        self.assertEqual(len({item["oracle_id"] for item in groups["downside"]}), 15)
+        self.assertEqual(groups["upside"][0]["oracle_id"], "up-oracle-17")
 
     def test_neutral_forecast_is_not_promoted_to_candidate(self):
         result = classify_market_opportunity({
