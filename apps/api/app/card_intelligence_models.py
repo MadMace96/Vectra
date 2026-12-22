@@ -91,13 +91,14 @@ class CardCollectibleProfile(Base):
 class CardCulturalSignal(Base):
     """Timestamped, sourced fandom/collector attention evidence for a card or printing."""
     __tablename__ = "card_cultural_signals"
-    __table_args__ = (UniqueConstraint("source", "source_item_id", "scryfall_id", name="uq_card_cultural_source_item"),)
+    __table_args__ = (UniqueConstraint("source", "source_item_id", "target_key", name="uq_card_cultural_source_target"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     scryfall_id: Mapped[str | None] = mapped_column(ForeignKey("tracked_printings.scryfall_id", ondelete="CASCADE"), index=True)
     oracle_id: Mapped[str | None] = mapped_column(ForeignKey("card_oracle_profiles.oracle_id", ondelete="CASCADE"), index=True)
     source: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     source_item_id: Mapped[str] = mapped_column(String(180), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     source_url: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     theme_tags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
