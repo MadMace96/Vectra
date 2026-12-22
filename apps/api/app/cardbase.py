@@ -1,7 +1,6 @@
 import asyncio
 import os
 import secrets
-import secrets
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -9,7 +8,6 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
