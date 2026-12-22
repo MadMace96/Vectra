@@ -102,6 +102,10 @@ class EvidenceCoverageTests(unittest.TestCase):
         self.assertEqual(result["dimensions"]["availability"]["evidence_count"], 1)
         self.assertEqual(result["dimensions"]["availability"]["sources"], ["licensed-inventory"])
 
+    def test_route_is_registered_in_fastapi_openapi(self):
+        from app.main import app
+        self.assertIn("/api/v1/market/evidence-coverage/{oracle_id}", app.openapi()["paths"])
+
 
 if __name__ == "__main__":
     unittest.main()
