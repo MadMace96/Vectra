@@ -1,6 +1,6 @@
 name: MTGJSON history expansion
 
-# Import a bounded cohort weekly; the path filter also runs the first expansion on merge.
+# Import a bounded cohort weekly; manual dispatch is available for controlled runs.
 on:
   schedule:
     - cron: "30 3 * * 1"
