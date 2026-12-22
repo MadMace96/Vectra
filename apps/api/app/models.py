@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -41,6 +41,22 @@ class PriceObservation(Base):
     price_source: Mapped[str] = mapped_column(String(60), nullable=False, default="tcgplayer_reported")
 
     printing: Mapped[TrackedPrinting] = relationship(back_populates="observations")
+
+
+class NewsEvent(Base):
+    """First-seen archive of research feed events for prospective catalyst evaluation."""
+    __tablename__ = "market_news_events"
+
+    url_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(700), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    category: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+    matched_printings: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
+    match_type: Mapped[str] = mapped_column(String(40), nullable=False, default="no_collection_match")
 
 
 class IngestionRun(Base):
