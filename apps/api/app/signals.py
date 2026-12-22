@@ -172,6 +172,8 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
                     price_context += f" The current price is {abs(drawdown_value):.1f}% below its 90-day high."
                 if position_value is not None and math.isfinite(position_value):
                     price_context += f" It is at {position_value:.1f}% of its 90-day low-to-high range."
+                elif signal.get("price_range_90d_status") in {"sparse", "partial"}:
+                    price_context += " The 90-day range lacks enough observations to assess discount depth."
             except (TypeError, ValueError, OverflowError):
                 price_context = ""
             dip_explanation = (
