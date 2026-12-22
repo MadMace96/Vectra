@@ -127,6 +127,50 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertIsNone(_as_decimal(float("nan")))
         self.assertIsNone(_as_decimal(-1))
 
+    def test_history_coverage_reports_windows_and_excludes_ineligible_series(self):
+        from app.cardbase import _history_coverage
+
+        printing_id = "00000000-0000-0000-0000-000000000001"
+        today = date(2026, 12, 22)
+        self.db.add_all([
+            ExternalPriceObservation(
+                scryfall_id=printing_id, vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=today - timedelta(days=5),
+                raw_price=Decimal("12.50"),
+            ),
+            ExternalPriceObservation(
+                scryfall_id=printing_id, vendor="tcgplayer", finish="foil",
+                price_type="retail", currency="USD", observed_on=today - timedelta(days=45),
+                raw_price=Decimal("25.00"),
+            ),
+            ExternalPriceObservation(
+                scryfall_id=printing_id, vendor="cardmarket", finish="normal",
+                price_type="retail", currency="EUR", observed_on=today - timedelta(days=2),
+                raw_price=Decimal("11.00"),
+            ),
+            ExternalPriceObservation(
+                scryfall_id=printing_id, vendor="tcgplayer", finish="normal",
+                price_type="buylist", currency="USD", observed_on=today - timedelta(days=1),
+                raw_price=Decimal("8.00"),
+            ),
+        ])
+        self.db.commit()
+
+        coverage = _history_coverage(self.db, total=1, today=today)
+        self.assertEqual(coverage["windows"]["30d"]["eligible_price_points"], 1)
+        self.assertEqual(coverage["windows"]["30d"]["printings_with_history"], 1)
+        self.assertEqual(coverage["windows"]["30d"]["coverage_percent"], 100.0)
+        self.assertEqual(coverage["windows"]["90d"]["eligible_price_points"], 2)
+        self.assertEqual(coverage["windows"]["180d"]["distinct_observation_dates"], 2)
+        self.assertEqual(len(coverage["active_printing_series_breakdown"]), 4)
+
+    def test_history_coverage_handles_no_tracked_printings(self):
+        from app.cardbase import _history_coverage
+
+        coverage = _history_coverage(self.db, total=0, today=date(2026, 12, 22))
+        self.assertEqual(coverage["windows"]["30d"]["coverage_percent"], 100.0)
+        self.assertEqual(coverage["windows"]["180d"]["printings_without_history"], 0)
+
     def test_progress_summary_uses_only_active_printing_counts(self):
         progress = _progress_summary(
             10,
