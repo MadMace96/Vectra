@@ -189,7 +189,10 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         key=lambda item: item["date"],
     )
     errors: list[float] = []
+    zero_change_errors: list[float] = []
+    momentum_errors: list[float] = []
     directional: list[bool] = []
+    momentum_directional: list[bool] = []
     samples: list[dict[str, Any]] = []
     for index in range(6, len(clean)):
         as_of = clean[index]["date"]
@@ -202,9 +205,16 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
             continue
         actual = (future["price"] / clean[index]["price"] - 1.0) * 100.0
         predicted = float(forecast["projected_change_pct"])
+        prior_price = _nearest_price(clean[:index + 1], as_of.fromordinal(as_of.toordinal() - 7))
+        momentum_baseline = _pct_change(prior_price, clean[index]["price"])
         errors.append(abs(predicted - actual))
+        zero_change_errors.append(abs(actual))
+        if momentum_baseline is not None:
+            momentum_errors.append(abs(momentum_baseline - actual))
         if abs(actual) >= 0.5 and abs(predicted) >= 0.5:
             directional.append((actual > 0) == (predicted > 0))
+        if momentum_baseline is not None and abs(actual) >= 0.5 and abs(momentum_baseline) >= 0.5:
+            momentum_directional.append((actual > 0) == (momentum_baseline > 0))
         samples.append({
             "as_of": as_of.isoformat(),
             "target_date": future["date"].isoformat(),
@@ -220,5 +230,12 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "directional_correct": sum(directional),
         "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
         "mean_absolute_error_pct": round(sum(errors) / len(errors), 2) if errors else None,
+        "zero_change_baseline_mae_pct": round(sum(zero_change_errors) / len(zero_change_errors), 2) if zero_change_errors else None,
+        "momentum_baseline_samples": len(momentum_errors),
+        "momentum_baseline_mae_pct": round(sum(momentum_errors) / len(momentum_errors), 2) if momentum_errors else None,
+        "momentum_baseline_directional_samples": len(momentum_directional),
+        "momentum_baseline_directional_correct": sum(momentum_directional),
+        "momentum_baseline_directional_accuracy_pct": round(sum(momentum_directional) / len(momentum_directional) * 100, 1) if momentum_directional else None,
+        "model_beats_zero_change_baseline": (sum(errors) / len(errors) < sum(zero_change_errors) / len(zero_change_errors)) if errors and zero_change_errors else None,
         "recent_samples": samples[-5:],
     }
