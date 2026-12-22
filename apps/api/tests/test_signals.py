@@ -47,9 +47,26 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(result["status"], "forecast")
         self.assertIsNotNone(result["price_high_90d"])
         self.assertIsNotNone(result["price_low_90d"])
+        self.assertEqual(result["range_observations_90d"], 90)
+        self.assertEqual(result["price_range_90d_status"], "complete")
         self.assertLess(result["drawdown_from_90d_high_pct"], 0)
         self.assertGreaterEqual(result["range_position_90d_pct"], 0)
         self.assertLessEqual(result["range_position_90d_pct"], 100)
+
+    def test_sparse_ninety_day_history_does_not_claim_a_reliable_price_range(self):
+        today = date(2026, 12, 22)
+        points = [{"date": today - timedelta(days=90), "price": 10.0}]
+        points.extend(
+            {"date": today - timedelta(days=7 - index), "price": 11.0 + index * 0.1}
+            for index in range(8)
+        )
+        result = evaluate_price_series("Sparse Range Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertEqual(result["range_observations_90d"], 8)
+        self.assertEqual(result["price_range_90d_status"], "sparse")
+        self.assertIsNone(result["price_high_90d"])
+        self.assertIsNone(result["drawdown_from_90d_high_pct"])
+        self.assertIsNotNone(result["change_90d_pct"])
 
     def test_partial_history_does_not_claim_a_full_ninety_day_price_range(self):
         today = date(2026, 12, 21)
@@ -63,6 +80,7 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIsNone(result["price_low_90d"])
         self.assertIsNone(result["drawdown_from_90d_high_pct"])
         self.assertIsNone(result["range_position_90d_pct"])
+        self.assertEqual(result["price_range_90d_status"], "partial")
 
     def test_positive_momentum_produces_upside_watch(self):
         today = date(2026, 12, 21)
