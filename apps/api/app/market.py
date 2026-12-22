@@ -210,6 +210,9 @@ def load_price_history_by_printing(
         # and finishes that the current snapshot table does not already cover.
         if getattr(point, field) is None:
             setattr(point, field, external.raw_price)
+            if point.provider != "cardbase":
+                point.provider = "scryfall+cardbase"
+                point.price_source = "tcgplayer_reported+cardbase_retail"
 
     for printing_id, history in grouped.items():
         history.sort(key=lambda point: point.observed_on)
@@ -425,6 +428,7 @@ def get_price_history(
         "provider": points[-1].provider if points else "Scryfall",
         "price_source": points[-1].price_source if points else "TCGplayer-reported market prices",
         "currency": "USD",
+        "history_note": "Cardbase TCGplayer retail USD fills historical dates and missing finishes; same-day Scryfall snapshots remain authoritative.",
         "points": [{
             "date": point.observed_on.isoformat(),
             "captured_at": point.captured_at.isoformat(),
