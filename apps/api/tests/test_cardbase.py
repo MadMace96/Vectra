@@ -1,12 +1,13 @@
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.cardbase import _as_date, _as_decimal, _upsert_series
+from app.cardbase import _as_date, _as_decimal, _has_recent_worker_activity, _upsert_series
 from app.models import ExternalPriceObservation, TrackedPrinting
 
 
@@ -84,6 +85,21 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual((inserted, updated), (1, 0))
         rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
         self.assertEqual(rows[0].observed_on, date(2026, 7, 2))
+
+    def test_worker_lease_uses_recent_database_checkpoint_across_replicas(self):
+        now = datetime.now(timezone.utc)
+        job = SimpleNamespace(status="running", started_at=now - timedelta(minutes=5))
+        latest_state = SimpleNamespace(attempted_at=now - timedelta(seconds=45))
+        self.assertTrue(_has_recent_worker_activity(job, latest_state, now=now))
+
+    def test_worker_lease_marks_stale_or_completed_jobs_inactive(self):
+        now = datetime.now(timezone.utc)
+        stale_job = SimpleNamespace(status="running", started_at=now - timedelta(minutes=5))
+        stale_state = SimpleNamespace(attempted_at=now - timedelta(minutes=3))
+        completed_job = SimpleNamespace(status="completed", started_at=now - timedelta(seconds=10))
+        recent_state = SimpleNamespace(attempted_at=now - timedelta(seconds=5))
+        self.assertFalse(_has_recent_worker_activity(stale_job, stale_state, now=now))
+        self.assertFalse(_has_recent_worker_activity(completed_job, recent_state, now=now))
 
     def test_safe_parsers_reject_invalid_values(self):
         self.assertEqual(_as_date("2026-07-28T00:00:00Z"), date(2026, 7, 28))
