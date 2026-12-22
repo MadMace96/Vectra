@@ -5,11 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
-from app.models import ExternalPriceObservation, NewsEvent, PriceObservation, TrackedPrinting
+from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
@@ -42,6 +43,69 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         )
         self.assertEqual([row.market_usd for row in grouped["printing-a"]], [Decimal("10.0000"), Decimal("11.0000")])
         self.assertEqual(len(grouped["printing-b"]), 1)
+
+    def test_failed_sync_transaction_can_still_mark_run_failed(self):
+        run = IngestionRun(started_at=datetime(2026, 12, 22, 8, 9, tzinfo=timezone.utc), status="running")
+        self.session.add(run)
+        self.session.commit()
+        run_id = run.id
+        self.session.add(IngestionRun(id=run_id, started_at=run.started_at, status="running"))
+        with self.assertRaises(IntegrityError):
+            self.session.commit()
+
+        _record_market_ingestion_failure(self.session, run_id, RuntimeError("numeric overflow"))
+        failed = self.session.get(IngestionRun, run_id)
+        self.assertEqual(failed.status, "failed")
+        self.assertEqual(failed.error_message, "numeric overflow")
+
+    def test_stale_ingestion_runs_are_marked_interrupted_before_a_new_run(self):
+        old_started = datetime(2026, 12, 22, 8, 9, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 22, 17, 30, tzinfo=timezone.utc)
+        run = IngestionRun(started_at=old_started, status="running")
+        self.session.add(run)
+        self.session.commit()
+
+        recovered = _interrupt_stale_market_ingestions(self.session, now, stale_minutes=30)
+        self.session.refresh(run)
+        self.assertEqual(recovered, 1)
+        self.assertEqual(run.status, "interrupted")
+        self.assertEqual(run.finished_at.replace(tzinfo=timezone.utc), now)
+        self.assertIn("Recovered as interrupted", run.error_message)
+
+    def test_coverage_uses_the_same_preferred_finish_as_forecasts(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        observations = []
+        for day in range(1, 8):
+            observations.append(ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, day),
+                raw_price=Decimal("10.00"), provider="cardbase", captured_at=now,
+            ))
+        for day in range(1, 16):
+            observations.append(ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="foil",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, day),
+                raw_price=Decimal("20.00"), provider="cardbase", captured_at=now,
+            ))
+        for day in range(1, 4):
+            observations.append(ExternalPriceObservation(
+                scryfall_id="printing-b", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, day),
+                raw_price=Decimal("5.00"), provider="cardbase", captured_at=now,
+            ))
+        for day in range(1, 11):
+            observations.append(ExternalPriceObservation(
+                scryfall_id="printing-b", vendor="tcgplayer", finish="foil",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, day),
+                raw_price=Decimal("8.00"), provider="cardbase", captured_at=now,
+            ))
+        self.session.add_all(observations)
+        self.session.commit()
+
+        coverage = _market_price_history_coverage(self.session, total=2, today=date(2026, 12, 22))
+        self.assertEqual(coverage["30d"]["printings_with_history"], 2)
+        self.assertEqual(coverage["30d"]["eligible_price_points"], 10)
+        self.assertEqual(coverage["30d"]["printings_meeting_forecast_minimum"], 1)
 
     def test_cutoff_excludes_older_observations(self):
         grouped = load_price_history_by_printing(

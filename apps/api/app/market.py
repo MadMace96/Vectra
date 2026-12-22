@@ -17,7 +17,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -318,6 +318,117 @@ def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, 
     }
 
 
+def _market_price_history_coverage(db: Session, total: int, today: date | None = None) -> dict[str, Any]:
+    """Measure recent Cardbase coverage using the same one-finish-at-a-time rule as forecasts."""
+    current_day = today or datetime.now(timezone.utc).date()
+    windows = (30, 90, 180)
+    expressions = []
+    for days in windows:
+        cutoff = current_day - timedelta(days=days - 1)
+        expressions.extend((
+            func.count(func.distinct(ExternalPriceObservation.observed_on)).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"points_{days}d"),
+            func.min(ExternalPriceObservation.observed_on).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"first_{days}d"),
+            func.max(ExternalPriceObservation.observed_on).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"last_{days}d"),
+        ))
+    normalized_finish = case(
+        (ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil")), "normal"),
+        (ExternalPriceObservation.finish == "foil", "foil"),
+        (ExternalPriceObservation.finish == "etched", "etched"),
+        else_="other",
+    )
+    rows = db.execute(
+        select(
+            ExternalPriceObservation.scryfall_id,
+            normalized_finish.label("finish"),
+            *expressions,
+        )
+        .select_from(ExternalPriceObservation)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
+        .where(
+            TrackedPrinting.active.is_(True),
+            ExternalPriceObservation.vendor == "tcgplayer",
+            ExternalPriceObservation.price_type == "retail",
+            ExternalPriceObservation.currency == "USD",
+            ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
+            ExternalPriceObservation.observed_on >= current_day - timedelta(days=179),
+        )
+        .group_by(ExternalPriceObservation.scryfall_id, normalized_finish)
+    ).all()
+
+    finish_priority = {"normal": 0, "nonfoil": 0, "non-foil": 0, "foil": 1, "etched": 2}
+    by_printing: dict[str, list[Any]] = {}
+    for row in rows:
+        by_printing.setdefault(row.scryfall_id, []).append(row)
+
+    result: dict[str, Any] = {}
+    for index, days in enumerate(windows):
+        point_total = 0
+        with_history = 0
+        forecast_ready = 0
+        first_index = 3 + index * 3
+        last_index = first_index + 1
+        count_index = first_index - 1
+        for finish_rows in by_printing.values():
+            candidates = sorted(
+                (row for row in finish_rows if int(row[count_index] or 0) > 0),
+                key=lambda row: finish_priority.get(str(row.finish).strip().lower(), 99),
+            )
+            if not candidates:
+                continue
+            chosen = candidates[0]
+            points = int(chosen[count_index] or 0)
+            first_day, last_day = chosen[first_index], chosen[last_index]
+            point_total += points
+            with_history += 1
+            if points >= 7 and first_day is not None and last_day is not None and (last_day - first_day).days >= 6:
+                forecast_ready += 1
+        result[f"{days}d"] = {
+            "eligible_price_points": point_total,
+            "printings_with_history": with_history,
+            "printings_without_history": max(0, total - with_history),
+            "coverage_percent": round(with_history / total * 100, 1) if total else 100.0,
+            "printings_meeting_forecast_minimum": forecast_ready,
+            "forecast_minimum": "7 observations across at least 7 calendar days, on one finish",
+        }
+    return result
+
+
+def _record_market_ingestion_failure(db: Session, run_id: int, error: Exception) -> None:
+    db.rollback()
+    failed_run = db.get(IngestionRun, run_id)
+    if failed_run is not None:
+        failed_run.status = "failed"
+        failed_run.finished_at = utc_now()
+        failed_run.error_message = str(error)[:1000]
+        db.commit()
+
+
+def _interrupt_stale_market_ingestions(db: Session, now: datetime, stale_minutes: int = 30) -> int:
+    # Universe discovery should finish quickly; a populated full price refresh
+    # is allowed substantially longer before it can be considered abandoned.
+    empty_run_cutoff = now - timedelta(minutes=stale_minutes)
+    long_run_cutoff = now - timedelta(hours=6)
+    stale_runs = list(db.scalars(
+        select(IngestionRun).where(
+            IngestionRun.status == "running",
+            or_(
+                and_(IngestionRun.tracked_count == 0, IngestionRun.started_at < empty_run_cutoff),
+                IngestionRun.started_at < long_run_cutoff,
+            ),
+        )
+    ).all())
+    for stale in stale_runs:
+        stale.status = "interrupted"
+        stale.finished_at = now
+        stale.error_message = (
+            "Recovered as interrupted after exceeding the ingestion stale threshold "
+            "(30 minutes before tracking is populated; 6 hours after). A later scheduled run may safely restart."
+        )
+    if stale_runs:
+        db.commit()
+    return len(stale_runs)
+
+
 @router.get("/status", dependencies=[Depends(require_ingestion_token)])
 def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
@@ -328,6 +439,9 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     cardbase_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
     with_history = int(db.scalar(select(func.count(func.distinct(PriceObservation.scryfall_id))).select_from(PriceObservation)) or 0)
     latest_run = db.scalar(select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(1))
+    history_coverage = _market_price_history_coverage(db, tracked)
+    now = utc_now()
+    ingestion_age_seconds = max(0, int((now - latest_run.started_at).total_seconds())) if latest_run else None
     return {
         "tracked_printings": tracked,
         "user_tracked_printings": user_tracked,
@@ -336,10 +450,13 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "price_observations": observations,
         "cardbase_historical_price_points": cardbase_observations,
         "cardbase_printings_with_history": cardbase_printings,
+        "cardbase_history_coverage": history_coverage,
         "latest_ingestion": {
             "status": latest_run.status,
             "started_at": latest_run.started_at.isoformat(),
             "finished_at": latest_run.finished_at.isoformat() if latest_run.finished_at else None,
+            "age_seconds": ingestion_age_seconds,
+            "stale": bool(latest_run.status == "running" and ingestion_age_seconds is not None and ((latest_run.tracked_count == 0 and ingestion_age_seconds > 1800) or ingestion_age_seconds > 21600)),
             "tracked": latest_run.tracked_count,
             "updated": latest_run.updated_count,
             "missing_prices": latest_run.missing_price_count,
@@ -373,12 +490,19 @@ def track_printings(payload: TrackRequest, db: Session = Depends(get_db)) -> dic
 @router.post("/ingest/daily", dependencies=[Depends(require_ingestion_token)])
 async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     started = utc_now()
+    _interrupt_stale_market_ingestions(db, started)
     run = IngestionRun(started_at=started, status="running")
     db.add(run)
     db.commit()
     db.refresh(run)
 
-    universe_sync = await sync_global_market_universe(db)
+    try:
+        universe_sync = await sync_global_market_universe(db)
+    except Exception as exc:
+        # A failed flush/commit leaves SQLAlchemy's transaction unusable until
+        # rollback. Reload the durable run row before recording the failure.
+        _record_market_ingestion_failure(db, run.id, exc)
+        raise
     tracked = list(db.scalars(select(TrackedPrinting).where(TrackedPrinting.active.is_(True))).all())
     run.tracked_count = len(tracked)
     db.commit()
@@ -1268,6 +1392,11 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         classify_market_opportunity(item)
 
     forecasts = [item for item in signals if item.get("status") == "forecast"]
+    insufficient_reasons: dict[str, int] = {}
+    for item in signals:
+        if item.get("status") != "forecast":
+            reason = str(item.get("reason") or "Unknown data-quality issue")
+            insufficient_reasons[reason] = insufficient_reasons.get(reason, 0) + 1
     selected_groups = select_market_candidates(forecasts, per_direction=limit)
     selected_upside = selected_groups["upside"]
     selected_downside = selected_groups["downside"]
@@ -1285,6 +1414,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "candidate_policy": "up to 15 upside and 15 downside candidates; at least 4% projected move; ranked by projected impact multiplied by model confidence",
         "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
         "insufficient_data": len(signals) - len(forecasts),
+        "insufficient_data_reasons": insufficient_reasons,
         "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history, incorporating Scryfall daily snapshots where available. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
