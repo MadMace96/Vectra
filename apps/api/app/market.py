@@ -1339,6 +1339,7 @@ async def collect_candidate_supply_metrics(db: Session = Depends(get_db)) -> dic
                 all_response.raise_for_status()
                 all_payload = all_response.json()
                 total_printings = int(all_payload.get("total_cards") or 0)
+                await asyncio.sleep(0.1)
 
                 recent_response = await client.get(
                     SCRYFALL_SEARCH_URL,
