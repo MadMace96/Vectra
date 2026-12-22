@@ -450,3 +450,42 @@
   .opportunity-card{grid-template-columns:88px minmax(0,1fr);gap:9px}
   .opportunity-prices b{font-size:10px}
 }
+
+/* Collection readability: six comfortably sized cards per desktop row. */
+.collection-grid{
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:16px;
+}
+.inventory-card{
+  min-width:0;
+  gap:8px;
+  padding:11px;
+  font-size:13px;
+}
+.inventory-card .card-art{
+  width:100%;
+  max-width:none;
+}
+.inventory-card>span{
+  font-size:13px;
+  line-height:1.35;
+  font-weight:650;
+  overflow-wrap:anywhere;
+}
+.inventory-card .inventory-meta{
+  font-size:11px;
+  line-height:1.4;
+}
+.inventory-card .inventory-price{
+  font-size:13px;
+}
+@media(max-width:1100px){
+  .collection-grid{grid-template-columns:repeat(4,minmax(0,1fr));}
+}
+@media(max-width:760px){
+  .collection-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+}
+@media(max-width:520px){
+  .collection-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+  .inventory-card{padding:9px;}
+}
