@@ -1738,6 +1738,7 @@ def get_forecast_snapshot_evaluation(
             "direction_correct": 0,
             "news_overlay_lifts": [],
             "downside_classifications": {},
+            "ranked_candidates": {},
         })
         group["snapshot_count"] += 1
 
@@ -1827,6 +1828,28 @@ def get_forecast_snapshot_evaluation(
             group["zero_change_errors"].append(zero_error)
             group["direction_correct"] += int(predicted_direction == actual_direction)
             group["news_overlay_lifts"].append(price_only_error - final_error)
+
+            # Evaluate whether higher-ranked candidates actually deliver
+            # larger moves and better directional outcomes, ranked within
+            # each daily run and direction to control for market regime.
+            raw_impact = feature_snapshot.get("impact_score")
+            try:
+                impact_score = float(raw_impact) if raw_impact is not None else (
+                    abs(final_forecast) * float(snapshot.confidence_pct or 0) / 100.0
+                )
+            except (TypeError, ValueError, OverflowError):
+                impact_score = 0.0
+            if not math.isfinite(impact_score):
+                impact_score = 0.0
+            rank_key = (snapshot.run_id, snapshot_direction)
+            group["ranked_candidates"].setdefault(rank_key, []).append({
+                "impact_score": impact_score,
+                "actual_change": actual_change,
+                "absolute_actual_change": abs(actual_change),
+                "absolute_error": final_error,
+                "direction_correct": predicted_direction == actual_direction,
+            })
+
             if classification_group is not None:
                 classification_group["evaluated"] += 1
                 classification_group["actual_changes"].append(actual_change)
@@ -1862,6 +1885,32 @@ def get_forecast_snapshot_evaluation(
     for group in grouped.values():
         n = group["evaluated"]
         evaluated_total += n
+        rank_bands: dict[tuple[str, str], dict[str, Any]] = {}
+        for (_run_id, direction), candidates in group["ranked_candidates"].items():
+            ranked = sorted(candidates, key=lambda item: item["impact_score"], reverse=True)
+            for position, candidate in enumerate(ranked, start=1):
+                band = "1-5" if position <= 5 else "6-10" if position <= 10 else "11-15"
+                aggregate = rank_bands.setdefault((direction, band), {
+                    "count": 0, "actual_changes": [], "absolute_moves": [],
+                    "absolute_errors": [], "direction_correct": 0,
+                })
+                aggregate["count"] += 1
+                aggregate["actual_changes"].append(candidate["actual_change"])
+                aggregate["absolute_moves"].append(candidate["absolute_actual_change"])
+                aggregate["absolute_errors"].append(candidate["absolute_error"])
+                aggregate["direction_correct"] += int(candidate["direction_correct"])
+        rank_outcomes = [
+            {
+                "direction": direction,
+                "rank_band": band,
+                "candidate_count": values["count"],
+                "mean_actual_change_pct": round(mean(values["actual_changes"]), 3),
+                "mean_absolute_actual_move_pct": round(mean(values["absolute_moves"]), 3),
+                "mean_absolute_error_pct": round(mean(values["absolute_errors"]), 3),
+                "directional_accuracy_pct": round(values["direction_correct"] / values["count"] * 100, 1),
+            }
+            for (direction, band), values in sorted(rank_bands.items())
+        ]
         results.append({
             "model_version": group["model_version"],
             "horizon_days": group["horizon_days"],
@@ -1889,6 +1938,8 @@ def get_forecast_snapshot_evaluation(
             ) if n else None,
             "directional_accuracy_pct": round(group["direction_correct"] / n * 100, 1) if n else None,
             "news_overlay_mae_lift_pct": round(mean(group["news_overlay_lifts"]), 3) if n else None,
+            "candidate_rank_outcomes": rank_outcomes,
+            "candidate_rank_method": "Ranked by saved impact_score within each daily run and direction; bands 1-5, 6-10, and 11-15 are descriptive and require adequate samples.",
             "downside_classification_outcomes": [
                 {
                     "dip_type": dip_type,
