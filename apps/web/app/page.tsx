@@ -14,6 +14,7 @@ type Deck = { id: string; name: string; format?: string; commander?: string; car
 type MarketSignal = { name: string; status: string; signal?: string; latest_price?: number; projected_price?: number; projected_change_pct?: number; change_7d_pct?: number | null; change_30d_pct?: number | null; confidence_pct?: number; observations?: number; drivers?: string[]; news_catalyst_score?: number; price_only_projected_change_pct?: number; news_catalysts?: { title: string; url: string; label: string; impact_points: number }[] };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number };
+type CatalystEvaluation = { status: string; events_checked: number; events_with_matches: number; summary: Record<string, { samples: number; average_change_pct: number | null; positive_share_pct: number | null }> };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -35,6 +36,7 @@ export default function Home() {
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading MTG research…");
   const [evaluation, setEvaluation] = useState<ModelEvaluation | null>(null);
+  const [catalystEvaluation, setCatalystEvaluation] = useState<CatalystEvaluation | null>(null);
 
   useEffect(() => {
     try {
@@ -74,6 +76,7 @@ export default function Home() {
         if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable.");
       });
     fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Model evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => { if (!cancelled) setEvaluation({ status: "collecting_history", evaluated_forecasts: 0, directional_accuracy_pct: null, mean_absolute_error_pct: null, printings_with_backtest: 0 }); });
+    fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.error || "Catalyst evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => { if (!cancelled) setCatalystEvaluation({ status: "collecting_outcomes", events_checked: 0, events_with_matches: 0, summary: {} }); });
     fetch("/api/market/research?limit=8", { cache: "no-store" })
       .then(async (response) => {
         const result = await response.json();
@@ -149,6 +152,7 @@ export default function Home() {
             <div><span className="intel-indicator active"/> <span><b>Price history</b><small>Daily TCGplayer Market Price via Scryfall / TCGCSV</small></span><em>Connected</em></div>
             <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>
             <div><span className="intel-indicator"/> <span><b>Price-model backtest</b><small>{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " walk-forward 30-day forecasts across " + evaluation.printings_with_backtest + " printings" : "Collecting enough daily history to test past forecasts"}</small></span><em>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "% direction" : "Pending"}</em></div>
+            <div><span className="intel-indicator"/> <span><b>News catalyst validation</b><small>{catalystEvaluation?.events_with_matches ? catalystEvaluation.events_with_matches + " matched archived events · 7-day sample " + (catalystEvaluation.summary["7"]?.samples || 0) : "Collecting prospective news and post-event price observations"}</small></span><em>{catalystEvaluation?.summary["7"]?.average_change_pct != null ? (catalystEvaluation.summary["7"].average_change_pct > 0 ? "+" : "") + catalystEvaluation.summary["7"].average_change_pct + "% avg" : "Building data"}</em></div>
           </div>
           <div className="market-signal-list">
             {signals.length ? signals.slice(0, 5).map((signal) => <div className="market-signal-row" key={signal.name}>
