@@ -74,7 +74,7 @@ class CardbaseSignalHistoryTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0].market_usd, Decimal("10.00"))
         self.assertEqual(history[0].etched_usd, Decimal("13.0"))
-        self.assertEqual(history[0].provider, "scryfall")
+        self.assertEqual(history[0].provider, "scryfall+cardbase")
 
     def test_cutoff_is_applied_to_cardbase_history(self):
         self.add_external(date(2026, 5, 31), "tcgplayer", "normal", "retail", "USD", 8.0)
