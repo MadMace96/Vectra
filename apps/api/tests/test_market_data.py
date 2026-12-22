@@ -93,6 +93,15 @@ class CanonicalMarketSeriesTests(unittest.TestCase):
             {"date": date(2026, 12, 3), "price": 12.0},
         ])
 
+    def test_zero_or_non_finite_regular_values_do_not_block_foil_fallback(self):
+        history = [
+            SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=Decimal("0"), foil_usd=Decimal("20"), etched_usd=None),
+            SimpleNamespace(observed_on=date(2026, 12, 2), market_usd=Decimal("NaN"), foil_usd=Decimal("21"), etched_usd=None),
+        ]
+        result = build_canonical_market_series(history)
+        self.assertEqual(result["finish"], "foil")
+        self.assertEqual([point["price"] for point in result["points"]], [20.0, 21.0])
+
     def test_foil_is_used_only_when_regular_market_series_is_absent(self):
         history = [
             SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=None, foil_usd=Decimal("20"), etched_usd=None),
