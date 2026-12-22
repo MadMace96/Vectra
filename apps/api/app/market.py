@@ -774,9 +774,16 @@ def evaluate_news_catalysts(
             return None
         return parsed if math.isfinite(parsed) and parsed > 0 else None
 
+    usable_rows_by_printing = {
+        printing_id: [
+            row for row in rows
+            if usable_price(row, price_field_by_printing.get(printing_id)) is not None
+        ]
+        for printing_id, rows in observations_by_printing.items()
+    }
     timestamp_cache = {
         printing_id: [utc_timestamp(row.captured_at) for row in rows]
-        for printing_id, rows in observations_by_printing.items()
+        for printing_id, rows in usable_rows_by_printing.items()
     }
     outcomes: dict[int, list[dict[str, Any]]] = {h: [] for h in horizons}
     category_outcomes: dict[str, dict[int, list[float]]] = {}
@@ -791,7 +798,7 @@ def evaluate_news_catalysts(
             if not printing_id:
                 continue
             printing_key = str(printing_id)
-            rows = observations_by_printing.get(printing_key, [])
+            rows = usable_rows_by_printing.get(printing_key, [])
             field = price_field_by_printing.get(printing_key)
             finish = finish_by_printing.get(printing_key)
             timestamps = timestamp_cache.get(printing_key, [])
@@ -1133,6 +1140,14 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
             return None
         return parsed if math.isfinite(parsed) and parsed > 0 else None
 
+    usable_history_by_printing = {
+        printing_id: [
+            row for row in history
+            if price(row, price_field_by_printing.get(printing_id)) is not None
+        ]
+        for printing_id, history in by_printing.items()
+    }
+
     samples: dict[str, list[float]] = {}
     for event in events:
         event_time = stamp(event.first_seen_at)
@@ -1140,7 +1155,7 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
             if not isinstance(ref, dict) or not ref.get("scryfall_id"):
                 continue
             printing_id = str(ref["scryfall_id"])
-            history = by_printing.get(printing_id, [])
+            history = usable_history_by_printing.get(printing_id, [])
             field = price_field_by_printing.get(printing_id)
             times = [stamp(row.captured_at) for row in history]
             baseline_i = bisect_left(times, event_time)
