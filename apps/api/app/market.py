@@ -28,8 +28,14 @@ SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
 TCGCSV_GROUPS_URL = "https://tcgcsv.com/tcgplayer/1/groups"
 SCRYFALL_SEARCH_URL = "https://api.scryfall.com/cards/search"
 MARKET_UNIVERSE_QUERIES = (
+    # Commander/EDH demand: popular cards with meaningful market value.
     {"q": "game:paper usd>=1", "order": "edhrec", "dir": "desc"},
+    # High-end printings where a small percentage move can matter.
     {"q": "game:paper usd>=3", "order": "usd", "dir": "desc"},
+    # Recent releases and newly relevant cards.
+    {"q": "game:paper usd>=1", "order": "released", "dir": "desc"},
+    # Low-priced cards that can become early-stage spike candidates.
+    {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
 )
 MARKET_UNIVERSE_PAGES_PER_QUERY = 3
 
