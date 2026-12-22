@@ -74,7 +74,7 @@ async def _daily_market_ingestion_scheduler() -> None:
 
 origins = [origin.strip() for origin in os.getenv("VECTRA_WEB_ORIGIN", "http://localhost:3000").split(",") if origin.strip()]
 app = FastAPI(
-    title="Vectra API",
+    title="Vectra Optima API",
     version="0.2.0",
     description="Market intelligence for collectibles, beginning with Magic: The Gathering.",
 )
@@ -115,7 +115,7 @@ async def health() -> dict[str, str]:
 @app.get("/api/v1", tags=["meta"])
 async def api_root() -> dict[str, str]:
     return {
-        "name": "Vectra",
+        "name": "Vectra Optima",
         "version": "0.2.0",
         "market": "Magic: The Gathering",
         "status": "market-history",
