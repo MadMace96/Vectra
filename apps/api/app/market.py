@@ -470,10 +470,14 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     history_coverage = _market_price_history_coverage(db, tracked)
     now = utc_now()
     ingestion_age_seconds = max(0, int((now - latest_run.started_at).total_seconds())) if latest_run else None
+    lease_expires_at = cardbase_lease.expires_at if cardbase_lease is not None else None
+    if lease_expires_at is not None and lease_expires_at.tzinfo is None:
+        lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
     lease_active = bool(
         cardbase_lease is not None
         and cardbase_lease.owner_token
-        and cardbase_lease.expires_at > now
+        and lease_expires_at is not None
+        and lease_expires_at > now
     )
     return {
         "tracked_printings": tracked,
