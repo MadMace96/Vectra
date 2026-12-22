@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.market import get_market_research, router
-from app.models import NewsEvent
+from app.models import CardbaseWorkerLease, NewsEvent
 
 
 class MarketResearchSeparationTests(unittest.TestCase):
@@ -45,6 +45,42 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertEqual(result["total_archived_events"], 1)
         self.assertEqual(result["articles"][0]["matched_cards"], ["Example Card"])
         self.assertEqual(result["articles"][0]["match_type"], "title_mention")
+
+    def test_market_status_exposes_read_only_pipeline_stage_checkpoints(self):
+        from app.market import market_status
+
+        with patch.object(self.session, "commit") as commit:
+            result = market_status(db=self.session)
+
+        commit.assert_not_called()
+        pipeline = result["pipeline"]
+        self.assertIsNone(pipeline["cardbase"]["latest_job"])
+        self.assertFalse(pipeline["cardbase"]["worker_lease"]["active"])
+        self.assertEqual(pipeline["research"]["archived_events"], 1)
+        self.assertEqual(pipeline["supply"]["oracle_profiles"], 0)
+        self.assertEqual(pipeline["forecast_snapshots"]["total_snapshot_rows"], 0)
+        self.assertIsNone(pipeline["forecast_snapshots"]["latest_run"])
+        self.assertNotIn("owner_token", str(pipeline))
+
+    def test_market_status_reports_active_lease_without_exposing_owner_token(self):
+        from app.market import market_status
+        from datetime import timedelta
+        now = datetime.now(timezone.utc)
+        self.session.add(CardbaseWorkerLease(
+            lease_name="cardbase-import",
+            owner_token="sensitive-worker-token",
+            job_id=42,
+            expires_at=now + timedelta(minutes=5),
+            heartbeat_at=now,
+            updated_at=now,
+        ))
+        self.session.commit()
+
+        result = market_status(db=self.session)
+        lease = result["pipeline"]["cardbase"]["worker_lease"]
+        self.assertTrue(lease["active"])
+        self.assertEqual(lease["job_id"], 42)
+        self.assertNotIn("sensitive-worker-token", str(result))
 
     def test_external_collection_is_a_separate_authenticated_post_route(self):
         routes = {
