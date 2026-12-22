@@ -12,7 +12,7 @@
 
 ## What this means at Vectra's current scale
 
-The previously observed PostgreSQL allocation was 500 MB, with roughly 393 MB used at the time of the audit. The database's \`external_price_observations\` table was about 96.5 MB with indexes about 110.6 MB. Those figures are a point-in-time snapshot, not a measured archive size.
+The previously observed PostgreSQL allocation was 500 MB, with roughly 393 MB used at the time of the audit. The database's `external_price_observations` table was about 96.5 MB with indexes about 110.6 MB. Those figures are a point-in-time snapshot, not a measured archive size.
 
 At under 1 GB of compressed archive data, the difference between $0.015 and $0.0185 per GB-month is fractions of a cent. Provider choice should therefore be driven by operational simplicity, included requests, egress, account constraints, and recoverability—not by headline storage price alone.
 
