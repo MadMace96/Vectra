@@ -809,6 +809,49 @@ def summarize_market_evaluations(
         1 for item in evaluations
         if item.get("reliability_status") == "candidate_for_monitoring"
     )
+    tier_names = ("under_1", "1_to_5", "5_to_20", "20_to_100", "100_plus")
+    price_tier_summaries = []
+    for tier_name in tier_names:
+        tier_rows = [
+            tier for item in evaluations
+            for tier in item.get("price_tier_evaluations", [])
+            if tier.get("tier") == tier_name
+        ]
+        tier_forecasts = sum(tier.get("evaluated_forecasts", 0) for tier in tier_rows)
+        tier_directional = sum(tier.get("directional_samples", 0) for tier in tier_rows)
+        tier_correct = sum(tier.get("directional_correct", 0) for tier in tier_rows)
+        tier_momentum_samples = sum(tier.get("momentum_baseline_samples", 0) for tier in tier_rows)
+        tier_model_error = sum((tier.get("mean_absolute_error_pct") or 0) * tier.get("evaluated_forecasts", 0) for tier in tier_rows)
+        tier_zero_error = sum((tier.get("zero_change_baseline_mae_pct") or 0) * tier.get("evaluated_forecasts", 0) for tier in tier_rows)
+        tier_momentum_error = sum((tier.get("momentum_baseline_mae_pct") or 0) * tier.get("momentum_baseline_samples", 0) for tier in tier_rows)
+        tier_paired_model_error = sum((tier.get("paired_model_mae_vs_momentum_pct") or 0) * tier.get("momentum_baseline_samples", 0) for tier in tier_rows)
+        tier_model_mae = tier_model_error / tier_forecasts if tier_forecasts else None
+        tier_zero_mae = tier_zero_error / tier_forecasts if tier_forecasts else None
+        tier_momentum_mae = tier_momentum_error / tier_momentum_samples if tier_momentum_samples else None
+        tier_paired_model_mae = tier_paired_model_error / tier_momentum_samples if tier_momentum_samples else None
+        tier_beats_zero = tier_model_mae < tier_zero_mae if tier_model_mae is not None and tier_zero_mae is not None else None
+        tier_beats_momentum = tier_paired_model_mae < tier_momentum_mae if tier_paired_model_mae is not None and tier_momentum_mae is not None else None
+        tier_status = (
+            "insufficient_sample" if tier_forecasts < minimum_forecasts
+            else "insufficient_directional_sample" if tier_directional < minimum_directional_samples
+            else "insufficient_baseline_sample" if tier_momentum_samples < minimum_forecasts
+            else "candidate_for_monitoring" if tier_beats_zero and tier_beats_momentum
+            else "baseline_not_beaten"
+        )
+        price_tier_summaries.append({
+            "tier": tier_name,
+            "evaluated_forecasts": tier_forecasts,
+            "directional_samples": tier_directional,
+            "directional_accuracy_pct": round(tier_correct / tier_directional * 100, 1) if tier_directional else None,
+            "momentum_baseline_samples": tier_momentum_samples,
+            "mean_absolute_error_pct": round(tier_model_mae, 2) if tier_model_mae is not None else None,
+            "zero_change_baseline_mae_pct": round(tier_zero_mae, 2) if tier_zero_mae is not None else None,
+            "momentum_baseline_mae_pct": round(tier_momentum_mae, 2) if tier_momentum_mae is not None else None,
+            "paired_model_mae_vs_momentum_pct": round(tier_paired_model_mae, 2) if tier_paired_model_mae is not None else None,
+            "model_beats_zero_change_baseline": tier_beats_zero,
+            "model_beats_momentum_baseline": tier_beats_momentum,
+            "reliability_status": tier_status,
+        })
     return {
         "horizon_days": 30,
         "tracked_printings_checked": tracked_printings_checked,
@@ -843,6 +886,8 @@ def summarize_market_evaluations(
         "minimum_forecasts_for_monitoring": minimum_forecasts,
         "minimum_directional_samples_for_monitoring": minimum_directional_samples,
         "minimum_baseline_samples_for_monitoring": minimum_forecasts,
+        "price_tier_evaluations": price_tier_summaries,
+        "price_tier_method": "Each forecast is assigned using its as-of starting USD price, never the future outcome price. Tiers: under $1, $1–5, $5–20, $20–100, and $100+. Each tier is compared with zero-change and paired momentum baselines; sample gates apply independently per tier.",
         "method": "Price-only walk-forward retrospective evaluation using earlier dated USD price observations. Each outcome is bounded to the requested 30-day horizon plus at most 7 days. The momentum baseline carries the prior 7-day percentage change forward linearly to the forecast horizon. Model and momentum MAE are compared on identical paired samples. Adjacent forecast windows overlap, so results are descriptive rather than independent-trial significance estimates. News is not replayed because historical catalyst snapshots are not yet archived. Historical fit is not a guarantee of future performance.",
         "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
         "status": "ready" if total else "collecting_history",
