@@ -69,6 +69,8 @@ class CatalystEvaluationTests(unittest.TestCase):
         self.assertEqual(seven_day["samples"], 2)
         self.assertEqual(seven_day["average_change_pct"], 10.0)
         self.assertEqual(seven_day["median_change_pct"], 10.0)
+        self.assertEqual(seven_day["positive_share_pct"], 50.0)
+        self.assertEqual(seven_day["negative_share_pct"], 0.0)
         self.assertEqual(result["status"], "observations_available")
         self.assertEqual(result["recent_samples"]["7"][0]["baseline_price"], 10.0)
         self.assertIn(result["recent_samples"]["7"][0]["outcome_price"], (10.0, 12.0))
