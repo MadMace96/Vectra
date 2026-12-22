@@ -1383,6 +1383,11 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         classify_market_opportunity(item)
 
     forecasts = [item for item in signals if item.get("status") == "forecast"]
+    insufficient_reasons: dict[str, int] = {}
+    for item in signals:
+        if item.get("status") != "forecast":
+            reason = str(item.get("reason") or "Unknown data-quality issue")
+            insufficient_reasons[reason] = insufficient_reasons.get(reason, 0) + 1
     selected_groups = select_market_candidates(forecasts, per_direction=limit)
     selected_upside = selected_groups["upside"]
     selected_downside = selected_groups["downside"]
@@ -1400,6 +1405,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "candidate_policy": "up to 15 upside and 15 downside candidates; at least 4% projected move; ranked by projected impact multiplied by model confidence",
         "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
         "insufficient_data": len(signals) - len(forecasts),
+        "insufficient_data_reasons": insufficient_reasons,
         "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history, incorporating Scryfall daily snapshots where available. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
