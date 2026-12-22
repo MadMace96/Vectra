@@ -9,7 +9,7 @@ import json
 import os
 import secrets
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -245,12 +245,18 @@ def ingest_cultural_signal(payload: CulturalSignalInput, db: Session = Depends(g
     source_url = str(payload.source_url)
     if not source_url.startswith("https://"):
         raise HTTPException(status_code=422, detail="Cultural evidence URLs must use HTTPS.")
+    if payload.scryfall_id and payload.oracle_id:
+        printing = db.get(CardPrintingProfile, payload.scryfall_id)
+        if printing.oracle_id and printing.oracle_id != payload.oracle_id:
+            raise HTTPException(status_code=422, detail="Printing and Oracle IDs do not refer to the same card.")
+    target_key = f"printing:{payload.scryfall_id}" if payload.scryfall_id else f"oracle:{payload.oracle_id}"
     row = db.scalar(select(CardCulturalSignal).where(
         CardCulturalSignal.source == payload.source,
         CardCulturalSignal.source_item_id == payload.source_item_id,
-        CardCulturalSignal.scryfall_id == payload.scryfall_id,
+        CardCulturalSignal.target_key == target_key,
     ))
     values = payload.model_dump(exclude={"source_url"})
+    values["target_key"] = target_key
     values["source_url"] = source_url
     values["theme_tags"] = [tag[:80] for tag in payload.theme_tags]
     if row is None:
@@ -266,7 +272,7 @@ def ingest_cultural_signal(payload: CulturalSignalInput, db: Session = Depends(g
 
 @router.get("/cards/{oracle_id}/cultural-signals")
 def get_cultural_signals(oracle_id: str, days: int = Query(default=90, ge=1, le=730), db: Session = Depends(get_db)) -> dict[str, Any]:
-    cutoff = utc_now() - __import__("datetime").timedelta(days=days)
+    cutoff = utc_now() - timedelta(days=days)
     rows = db.scalars(
         select(CardCulturalSignal)
         .where(
