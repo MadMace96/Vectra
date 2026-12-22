@@ -198,6 +198,68 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(outcomes["sustained_reprint_overhang_watch"]["30_day_continued_decline_rate_pct"], 100.0)
         self.assertEqual(outcomes["sustained_reprint_overhang_watch"]["mean_actual_change_pct"], -10.0)
         self.assertEqual(outcomes["recovery_attempt_watch"]["evaluated"], 1)
+        self.assertEqual(outcomes["high_demand_pullback_watch"]["90_day_awaiting_maturity"], 1)
+        self.assertEqual(outcomes["high_demand_pullback_watch"]["90_day_evaluated"], 0)
+
+    def test_live_evaluation_measures_ninety_day_dip_followthrough(self):
+        started = datetime(2026, 8, 1, 12, tzinfo=timezone.utc)
+        third_id = "00000000-0000-0000-0000-000000000003"
+        self.db.add(TrackedPrinting(
+            scryfall_id=third_id, name="Snapshot Card 3", active=True,
+            created_at=started, last_seen_at=started,
+        ))
+        run = ForecastSnapshotRun(
+            snapshot_date=date(2026, 8, 1),
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=started,
+            finished_at=started,
+            status="completed",
+            tracked_count=3,
+            forecast_ready_count=3,
+            snapshot_count=3,
+            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+        )
+        self.db.add(run)
+        self.db.flush()
+        cases = [
+            (self.printing_ids[0], "high_demand_pullback_watch", Decimal("10"), Decimal("11"), Decimal("12")),
+            (self.printing_ids[1], "sustained_reprint_overhang_watch", Decimal("20"), Decimal("18"), Decimal("15")),
+            (third_id, "recovery_attempt_watch", Decimal("15"), Decimal("15.75"), Decimal("14.25")),
+        ]
+        for printing_id, dip_type, baseline, actual_30, actual_90 in cases:
+            self.db.add(ForecastSnapshot(
+                run_id=run.id, scryfall_id=printing_id, snapshot_at=started,
+                as_of=date(2026, 8, 1), price_finish="normal",
+                latest_price=baseline, projected_price=baseline * Decimal("0.94"),
+                projected_change_pct=Decimal("-6"), price_only_projected_change_pct=Decimal("-5"),
+                news_catalyst_score=Decimal("0"), confidence_pct=60,
+                signal="downside_watch",
+                feature_snapshot={"opportunity_direction": "downside", "dip_type": dip_type},
+                forecast_payload={},
+            ))
+            self.db.add_all([
+                PriceObservation(
+                    scryfall_id=printing_id, observed_on=date(2026, 8, 31),
+                    captured_at=datetime(2026, 8, 31, 15, tzinfo=timezone.utc),
+                    market_usd=actual_30,
+                ),
+                PriceObservation(
+                    scryfall_id=printing_id, observed_on=date(2026, 10, 30),
+                    captured_at=datetime(2026, 10, 30, 15, tzinfo=timezone.utc),
+                    market_usd=actual_90,
+                ),
+            ])
+        self.db.commit()
+
+        result = get_forecast_snapshot_evaluation(limit_runs=40, db=self.db)
+        outcomes = {item["dip_type"]: item for item in result["groups"][0]["downside_classification_outcomes"]}
+        self.assertEqual(result["evaluated"], 3)
+        self.assertEqual(outcomes["high_demand_pullback_watch"]["90_day_rebound_rate_pct"], 100.0)
+        self.assertEqual(outcomes["high_demand_pullback_watch"]["90_day_mean_actual_change_pct"], 20.0)
+        self.assertEqual(outcomes["sustained_reprint_overhang_watch"]["90_day_continued_decline_rate_pct"], 100.0)
+        self.assertEqual(outcomes["sustained_reprint_overhang_watch"]["90_day_mean_actual_change_pct"], -25.0)
+        self.assertEqual(outcomes["recovery_attempt_watch"]["90_day_continued_decline_rate_pct"], 100.0)
 
     def test_supply_collection_is_an_authenticated_post_route(self):
         route = next(
