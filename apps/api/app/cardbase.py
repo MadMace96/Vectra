@@ -354,18 +354,22 @@ async def _cardbase_worker_watchdog() -> None:
         await asyncio.sleep(30)
         if _worker_scheduled or _import_lock.locked():
             continue
-        factory = get_session_factory()
-        job_id = None
-        days = 183
-        with factory() as db:
-            latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
-            latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
-            if latest_job and latest_job.status == "running" and not _has_recent_worker_activity(latest_job, latest_state):
-                job_id = latest_job.id
-                days = latest_job.days
-                _worker_scheduled = True
-        if job_id is not None:
-            await _run_full_import(job_id, days)
+        try:
+            factory = get_session_factory()
+            job_id = None
+            days = 183
+            with factory() as db:
+                latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+                latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+                if latest_job and latest_job.status == "running" and not _has_recent_worker_activity(latest_job, latest_state):
+                    job_id = latest_job.id
+                    days = latest_job.days
+                    _worker_scheduled = True
+            if job_id is not None:
+                await _run_full_import(job_id, days)
+        except Exception:
+            # A transient database failure must not permanently kill the watchdog.
+            continue
 
 
 @router.on_event("startup")
