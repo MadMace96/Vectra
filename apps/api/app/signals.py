@@ -277,7 +277,9 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         reliability_status = "insufficient_sample"
     elif len(directional) < minimum_directional_samples:
         reliability_status = "insufficient_directional_sample"
-    elif beats_zero and (beats_momentum is None or beats_momentum):
+    elif len(momentum_errors) < minimum_forecasts:
+        reliability_status = "insufficient_baseline_sample"
+    elif beats_zero and beats_momentum:
         reliability_status = "candidate_for_monitoring"
     else:
         reliability_status = "baseline_not_beaten"
@@ -291,6 +293,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "directional_samples": len(directional),
         "directional_correct": sum(directional),
         "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
+        "directional_coverage_pct": round(len(directional) / len(errors) * 100, 1) if errors else None,
         "up_directional_samples": len(up_directional),
         "up_directional_correct": sum(up_directional),
         "up_directional_accuracy_pct": round(sum(up_directional) / len(up_directional) * 100, 1) if up_directional else None,
@@ -314,5 +317,6 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "reliability_status": reliability_status,
         "minimum_forecasts_for_monitoring": minimum_forecasts,
         "minimum_directional_samples_for_monitoring": minimum_directional_samples,
+        "minimum_baseline_samples_for_monitoring": minimum_forecasts,
         "recent_samples": samples[-5:],
     }
