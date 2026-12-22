@@ -1,5 +1,10 @@
 name: Daily market price ingestion
 
+# Avoid overlapping scheduled or manually retried collection runs.
+concurrency:
+  group: daily-market-prices-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   schedule:
     - cron: "17 20 * * *"
