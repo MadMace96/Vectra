@@ -1,0 +1,97 @@
+import unittest
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.database import Base
+from app.cardbase import _as_date, _as_decimal, _upsert_series
+from app.models import ExternalPriceObservation, TrackedPrinting
+
+
+class CardbaseHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+        self.db.add(TrackedPrinting(
+            scryfall_id="00000000-0000-0000-0000-000000000001",
+            name="Test Card",
+            active=True,
+            scope="user",
+        ))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def test_provider_values_are_preserved_without_guessing_scale(self):
+        series = [{
+            "vendor": "cardkingdom",
+            "finish": "normal",
+            "price_type": "buylist",
+            "currency": "USD",
+            "points": [["2026-07-28", 1500]],
+        }]
+        inserted, updated = _upsert_series(
+            self.db,
+            "00000000-0000-0000-0000-000000000001",
+            series,
+            date(2026, 7, 1),
+        )
+        row = self.db.scalar(select(ExternalPriceObservation))
+        self.assertEqual((inserted, updated), (1, 0))
+        self.assertEqual(row.raw_price, Decimal("1500"))
+        self.assertEqual(row.currency, "USD")
+        self.assertEqual(row.vendor, "cardkingdom")
+
+    def test_reimport_is_idempotent_and_updates_existing_point(self):
+        series = [{
+            "vendor": "tcgplayer",
+            "finish": "normal",
+            "price_type": "retail",
+            "currency": "USD",
+            "points": [["2026-07-28", 12.5]],
+        }]
+        args = (self.db, "00000000-0000-0000-0000-000000000001", series, date(2026, 7, 1))
+        self.assertEqual(_upsert_series(*args), (1, 0))
+        series[0]["points"][0][1] = 13.25
+        self.assertEqual(_upsert_series(*args), (0, 1))
+        rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].raw_price, Decimal("13.25"))
+
+    def test_cutoff_and_malformed_values_are_filtered(self):
+        series = [{
+            "vendor": "cardmarket",
+            "finish": "foil",
+            "price_type": "retail",
+            "currency": "EUR",
+            "points": [
+                ["2026-06-01", 100],
+                ["2026-07-01", "not-a-price"],
+                ["2026-07-02", 120],
+            ],
+        }]
+        inserted, updated = _upsert_series(
+            self.db,
+            "00000000-0000-0000-0000-000000000001",
+            series,
+            date(2026, 7, 1),
+        )
+        self.assertEqual((inserted, updated), (1, 0))
+        rows = list(self.db.scalars(select(ExternalPriceObservation)).all())
+        self.assertEqual(rows[0].observed_on, date(2026, 7, 2))
+
+    def test_safe_parsers_reject_invalid_values(self):
+        self.assertEqual(_as_date("2026-07-28T00:00:00Z"), date(2026, 7, 28))
+        self.assertIsNone(_as_date("not-a-date"))
+        self.assertEqual(_as_decimal("1.2300"), Decimal("1.2300"))
+        self.assertIsNone(_as_decimal(float("nan")))
+        self.assertIsNone(_as_decimal(-1))
+
+
+if __name__ == "__main__":
+    unittest.main()
