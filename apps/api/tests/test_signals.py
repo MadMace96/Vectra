@@ -140,6 +140,13 @@ class PriceSignalTests(unittest.TestCase):
         self.assertLess(result["evaluated_forecasts"], 30)
         self.assertEqual(result["reliability_status"], "insufficient_sample")
 
+    def test_short_horizon_uses_narrower_tolerance(self):
+        start = date(2026, 1, 1)
+        points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.05} for i in range(40)]
+        result = backtest_price_series("Short Horizon", points, horizon_days=7)
+        self.assertEqual(result["horizon_tolerance_days"], 1)
+        self.assertTrue(all(sample["actual_horizon_days"] <= 8 for sample in result["recent_samples"]))
+
 
 if __name__ == "__main__":
     unittest.main()
