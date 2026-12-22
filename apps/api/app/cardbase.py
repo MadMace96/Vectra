@@ -909,7 +909,6 @@ def start_full_cardbase_import(
         "message": "Background import started under a database-backed lease. Progress is durable per printing and can resume after interruption.",
     }
 
-@router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
 def _select_candidate_refresh_scope(
     db: Session,
     signals: list[dict[str, Any]],
@@ -953,6 +952,7 @@ def _select_candidate_refresh_scope(
     return ids, upside_count, downside_count
 
 
+@router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
 def start_candidate_cardbase_refresh(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
