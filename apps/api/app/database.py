@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 
@@ -58,7 +58,48 @@ def initialize_database() -> None:
             connection.commit()
         try:
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            existing_tables = set(inspect(connection).get_table_names())
+            app_tables = set(Base.metadata.tables)
+            has_app_tables = bool(existing_tables & app_tables)
+            has_migration_ledger = "alembic_version" in existing_tables
+
+            if not has_app_tables and not has_migration_ledger:
+                # A genuinely fresh database can be bootstrapped directly from
+                # current metadata, then stamped at the current revision. This
+                # avoids replaying historical DDL against already-current tables.
+                Base.metadata.create_all(bind=connection)
+                if connection.in_transaction():
+                    connection.commit()
+                command.stamp(config, "head")
+            else:
+                if not has_migration_ledger:
+                    # Adopt existing installations using a pinned table list.
+                    # Future model tables are intentionally left to their own
+                    # incremental Alembic revisions.
+                    baseline_table_names = (
+                        "tracked_printings",
+                        "price_observations",
+                        "cardbase_import_jobs",
+                        "cardbase_import_states",
+                        "external_price_observations",
+                        "market_news_events",
+                        "market_ingestion_runs",
+                        "competitive_events",
+                        "competitive_decks",
+                        "competitive_deck_cards",
+                        "card_oracle_profiles",
+                        "card_printing_profiles",
+                        "card_oracle_snapshots",
+                        "card_collectible_profiles",
+                        "card_cultural_signals",
+                        "card_market_driver_observations",
+                    )
+                    baseline_tables = [Base.metadata.tables[name] for name in baseline_table_names]
+                    Base.metadata.create_all(bind=connection, tables=baseline_tables)
+                    if connection.in_transaction():
+                        connection.commit()
+                command.upgrade(config, "head")
+
             if connection.in_transaction():
                 connection.commit()
         except Exception:
