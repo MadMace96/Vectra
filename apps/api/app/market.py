@@ -188,6 +188,22 @@ def load_price_history_by_printing(
         )
         .order_by(ExternalPriceObservation.scryfall_id.asc(), ExternalPriceObservation.observed_on.asc())
     ).all()
+
+    # Historical archive reads are strictly opt-in. PostgreSQL remains the
+    # source of truth for live rows; archived rows only fill missing keys.
+    from app.historical_archive import archive_store_from_env
+
+    archive = archive_store_from_env()
+    if archive is not None:
+        db_keys = {
+            (row.scryfall_id, row.vendor, row.finish, row.price_type, row.currency, row.observed_on)
+            for row in external_rows
+        }
+        archived_rows = archive.read_observations(printing_ids, cutoff, date.today())
+        external_rows.extend(
+            row for row in archived_rows
+            if (row.scryfall_id, row.vendor, row.finish, row.price_type, row.currency, row.observed_on) not in db_keys
+        )
     finish_fields = {
         "normal": "market_usd",
         "nonfoil": "market_usd",
