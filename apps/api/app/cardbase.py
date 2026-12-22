@@ -1,0 +1,358 @@
+import asyncio
+import os
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.database import get_db, get_session_factory
+from app.market import require_ingestion_token
+from app.models import CardbaseImportJob, CardbaseImportState, ExternalPriceObservation, TrackedPrinting, utc_now
+
+router = APIRouter(
+    prefix="/api/v1/market/cardbase",
+    tags=["Cardbase historical prices"],
+)
+
+CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices"
+MAX_BATCH_SIZE = 25
+REQUEST_INTERVAL_SECONDS = 1.1
+_import_lock = asyncio.Lock()
+_worker_scheduled = False
+
+
+def _as_date(value: Any) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+        return parsed if parsed.is_finite() and parsed >= 0 else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _cardbase_headers() -> dict[str, str]:
+    key = os.getenv("CARDBASE_API_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="Cardbase import is not configured.")
+    # Verified against the live Cardbase endpoint: Bearer authentication unlocks
+    # history older than the anonymous 30-day window.
+    return {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {key}",
+        "User-Agent": "MERX-MTG-History/1.0",
+    }
+
+
+def _upsert_series(
+    db: Session,
+    scryfall_id: str,
+    series_items: list[dict[str, Any]],
+    cutoff: date,
+) -> tuple[int, int]:
+    inserted = 0
+    updated = 0
+    for series in series_items:
+        if not isinstance(series, dict):
+            continue
+        vendor = str(series.get("vendor") or "unknown").strip().lower()[:40]
+        finish = str(series.get("finish") or "unknown").strip().lower()[:20]
+        price_type = str(series.get("price_type") or "unknown").strip().lower()[:30]
+        currency = str(series.get("currency") or "unknown").strip().upper()[:8]
+        points = series.get("points")
+        if not isinstance(points, list):
+            continue
+        for point in points:
+            if not isinstance(point, (list, tuple)) or len(point) < 2:
+                continue
+            observed_on = _as_date(point[0])
+            raw_price = _as_decimal(point[1])
+            if observed_on is None or observed_on < cutoff or raw_price is None:
+                continue
+            existing = db.scalar(
+                select(ExternalPriceObservation).where(
+                    ExternalPriceObservation.scryfall_id == scryfall_id,
+                    ExternalPriceObservation.vendor == vendor,
+                    ExternalPriceObservation.finish == finish,
+                    ExternalPriceObservation.price_type == price_type,
+                    ExternalPriceObservation.currency == currency,
+                    ExternalPriceObservation.observed_on == observed_on,
+                )
+            )
+            if existing is None:
+                existing = ExternalPriceObservation(
+                    scryfall_id=scryfall_id,
+                    vendor=vendor,
+                    finish=finish,
+                    price_type=price_type,
+                    currency=currency,
+                    observed_on=observed_on,
+                )
+                db.add(existing)
+                inserted += 1
+            else:
+                updated += 1
+            # Preserve the provider's exact numeric value. Cardbase examples
+            # demonstrate mixed-looking scales; never assume cents vs dollars.
+            existing.raw_price = raw_price
+            existing.provider = "cardbase"
+            existing.captured_at = utc_now()
+    return inserted, updated
+
+
+@router.get("/status", dependencies=[Depends(require_ingestion_token)])
+def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    total = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
+    completed = int(db.scalar(select(func.count()).select_from(CardbaseImportState).where(CardbaseImportState.status == "completed")) or 0)
+    failed = int(db.scalar(select(func.count()).select_from(CardbaseImportState).where(CardbaseImportState.status == "failed")) or 0)
+    imported_points = int(db.scalar(select(func.count()).select_from(ExternalPriceObservation)) or 0)
+    distinct_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
+    latest = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    return {
+        "provider": "cardbase",
+        "tracked_printings": total,
+        "completed_printings": completed,
+        "failed_printings": failed,
+        "remaining_printings": max(0, total - completed),
+        "printings_with_history": distinct_printings,
+        "historical_price_points": imported_points,
+        "latest_attempt": {
+            "scryfall_id": latest.scryfall_id,
+            "status": latest.status,
+            "attempted_at": latest.attempted_at.isoformat() if latest.attempted_at else None,
+            "history_begins": latest.history_begins.isoformat() if latest.history_begins else None,
+            "as_of": latest.as_of.isoformat() if latest.as_of else None,
+            "series_count": latest.series_count,
+            "point_count": latest.point_count,
+            "error": latest.error_message,
+        } if latest else None,
+        "latest_job": {
+            "id": latest_job.id,
+            "status": latest_job.status,
+            "days": latest_job.days,
+            "started_at": latest_job.started_at.isoformat(),
+            "finished_at": latest_job.finished_at.isoformat() if latest_job.finished_at else None,
+            "attempted_printings": latest_job.attempted_printings,
+            "failed_printings": latest_job.failed_printings,
+            "imported_points": latest_job.imported_points,
+            "error": latest_job.error_message,
+        } if latest_job else None,
+        "worker_running": _worker_scheduled or _import_lock.locked(),
+        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
+    }
+
+
+async def _import_batch(
+    db: Session,
+    limit: int,
+    days: int,
+    retry_failed: bool,
+) -> dict[str, Any]:
+    headers = _cardbase_headers()
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
+
+    attempted = select(CardbaseImportState.scryfall_id)
+    if not retry_failed:
+        attempted = attempted.where(CardbaseImportState.status.in_(("completed", "failed")))
+    else:
+        attempted = attempted.where(CardbaseImportState.status == "completed")
+
+    candidates = list(db.scalars(
+        select(TrackedPrinting)
+        .where(TrackedPrinting.active.is_(True), ~TrackedPrinting.scryfall_id.in_(attempted))
+        .order_by(TrackedPrinting.scryfall_id.asc())
+        .limit(limit)
+    ).all())
+
+    if not candidates:
+        return {
+            "status": "complete" if not retry_failed else "no_retryable_printings",
+            "attempted": 0,
+            "inserted_points": 0,
+            "updated_points": 0,
+            "days": days,
+            "message": "No pending printings remain in this import pass.",
+        }
+
+    attempted_count = 0
+    completed_count = 0
+    failed_count = 0
+    inserted_total = 0
+    updated_total = 0
+    point_total = 0
+    errors: list[dict[str, str]] = []
+
+    async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
+        for index, printing in enumerate(candidates):
+            state = db.get(CardbaseImportState, printing.scryfall_id)
+            if state is None:
+                state = CardbaseImportState(scryfall_id=printing.scryfall_id, status="running")
+                db.add(state)
+            state.status = "running"
+            state.attempted_at = utc_now()
+            state.error_message = None
+            db.commit()
+            attempted_count += 1
+
+            try:
+                response = await client.get(
+                    CARDBASE_PRICE_URL.format(scryfall_id=printing.scryfall_id),
+                    headers=headers,
+                )
+                if response.status_code == 429:
+                    retry_after = response.headers.get("Retry-After", "unknown")
+                    raise RuntimeError(f"Cardbase rate limit reached (Retry-After: {retry_after}). Resume this batch later.")
+                if response.status_code in (401, 403):
+                    raise HTTPException(status_code=502, detail="Cardbase rejected the configured API key. Check the Railway CARDBASE_API_KEY value.")
+                response.raise_for_status()
+                payload = response.json()
+                data = payload.get("data") if isinstance(payload, dict) else None
+                if not isinstance(data, dict) or str(data.get("scryfall_id") or "") != printing.scryfall_id:
+                    raise ValueError("Cardbase response did not match the requested Scryfall printing.")
+                series_items = data.get("series") if isinstance(data.get("series"), list) else []
+                inserted, updated = _upsert_series(db, printing.scryfall_id, series_items, cutoff)
+                state.status = "completed"
+                state.history_begins = _as_date((payload.get("meta") or {}).get("history_begins"))
+                state.as_of = _as_date((payload.get("meta") or {}).get("as_of"))
+                state.series_count = len(series_items)
+                state.point_count = inserted + updated
+                state.imported_at = utc_now()
+                state.error_message = None
+                db.commit()
+                completed_count += 1
+                inserted_total += inserted
+                updated_total += updated
+                point_total += inserted + updated
+            except HTTPException:
+                db.rollback()
+                state = db.get(CardbaseImportState, printing.scryfall_id)
+                if state:
+                    state.status = "failed"
+                    state.error_message = "Cardbase authentication failed."
+                    state.attempted_at = utc_now()
+                    db.commit()
+                raise
+            except Exception as exc:
+                db.rollback()
+                state = db.get(CardbaseImportState, printing.scryfall_id)
+                if state is None:
+                    state = CardbaseImportState(scryfall_id=printing.scryfall_id, status="failed")
+                    db.add(state)
+                state.status = "failed"
+                state.error_message = str(exc)[:1000]
+                state.attempted_at = utc_now()
+                db.commit()
+                failed_count += 1
+                errors.append({"scryfall_id": printing.scryfall_id, "error": str(exc)[:220]})
+                if "rate limit" in str(exc).lower():
+                    break
+
+            if index + 1 < len(candidates):
+                await asyncio.sleep(REQUEST_INTERVAL_SECONDS)
+
+    return {
+        "status": "partial" if failed_count else "completed",
+        "attempted": attempted_count,
+        "completed": completed_count,
+        "failed": failed_count,
+        "inserted_points": inserted_total,
+        "updated_points": updated_total,
+        "points_processed": point_total,
+        "days": days,
+        "cutoff": cutoff.isoformat(),
+        "errors": errors,
+        "resume": "Call this endpoint again to continue. Completed printings are skipped; pass retry_failed=true to retry failed printings.",
+        "price_unit_policy": "Raw Cardbase values are preserved as supplied. No currency or minor-unit conversion is assumed.",
+    }
+
+
+@router.post("/import", dependencies=[Depends(require_ingestion_token)])
+async def import_cardbase_history(
+    limit: int = Query(default=20, ge=1, le=MAX_BATCH_SIZE),
+    days: int = Query(default=183, ge=30, le=365),
+    retry_failed: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Import one bounded batch; repeat to resume from the next printing."""
+    return await _import_batch(db, limit, days, retry_failed)
+
+
+async def _run_full_import(job_id: int, days: int) -> None:
+    global _worker_scheduled
+    try:
+        async with _import_lock:
+            factory = get_session_factory()
+            with factory() as db:
+                while True:
+                    result = await _import_batch(db, MAX_BATCH_SIZE, days, False)
+                    job = db.get(CardbaseImportJob, job_id)
+                    if job is None:
+                        raise RuntimeError("Cardbase import job checkpoint disappeared.")
+                    job.attempted_printings += int(result.get("attempted", 0))
+                    job.failed_printings += int(result.get("failed", 0))
+                    job.imported_points += int(result.get("points_processed", 0))
+                    db.commit()
+                    if int(result.get("attempted", 0)) == 0:
+                        break
+                    await asyncio.sleep(0.5)
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.status = "completed" if job.failed_printings == 0 else "completed_with_errors"
+                    job.finished_at = utc_now()
+                    db.commit()
+    except Exception as exc:
+        factory = get_session_factory()
+        with factory() as db:
+            job = db.get(CardbaseImportJob, job_id)
+            if job:
+                job.status = "failed"
+                job.error_message = str(exc)[:1000]
+                job.finished_at = utc_now()
+                db.commit()
+    finally:
+        _worker_scheduled = False
+
+
+@router.post("/import/start", dependencies=[Depends(require_ingestion_token)])
+def start_full_cardbase_import(
+    background_tasks: BackgroundTasks,
+    days: int = Query(default=183, ge=30, le=365),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Start a durable, checkpointed background import of every active printing."""
+    global _worker_scheduled
+    if _worker_scheduled or _import_lock.locked():
+        latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+    latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    if latest and latest.status == "running":
+        latest.status = "interrupted"
+        latest.finished_at = utc_now()
+        latest.error_message = "Previous worker stopped before completion; start again to resume."
+        db.commit()
+    job = CardbaseImportJob(status="running", days=days, started_at=utc_now())
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    _worker_scheduled = True
+    background_tasks.add_task(_run_full_import, job.id, days)
+    return {
+        "status": "started",
+        "job_id": job.id,
+        "days": days,
+        "message": "Background import started. Progress is durable per printing and can resume after interruption.",
+    }
