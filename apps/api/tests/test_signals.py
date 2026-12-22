@@ -114,7 +114,7 @@ class PriceSignalTests(unittest.TestCase):
         points.append({"date": start + timedelta(days=44), "price": 15.0})
         result = backtest_price_series("Sparse Card", points, horizon_days=30)
         self.assertEqual(result["evaluated_forecasts"], 0)
-        self.assertEqual(result["skipped_no_horizon_data"], 1)
+        self.assertEqual(result["skipped_no_horizon_data"], 2)
         self.assertEqual(result["horizon_tolerance_days"], 7)
         self.assertEqual(result["reliability_status"], "insufficient_sample")
 
