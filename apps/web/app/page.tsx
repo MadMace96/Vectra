@@ -73,7 +73,7 @@ export default function Home() {
         setResearchStatus(result.research_status || "Research feed checked");
       })
       .catch((error) => { if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable."); });
-    fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
+    fetch("/api/market/evaluation?days=183&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Catalyst evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
