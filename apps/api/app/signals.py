@@ -89,6 +89,26 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
         signal["printing_count_tier"] = "unknown"
         signal["recent_printings_share_pct"] = None
 
+    # Keep Oracle-level interest and supply context separate from the price
+    # of this specific printing. These descriptive bands are not a causal
+    # valuation model and are not used as a standalone buy/sell score.
+    signal["supply_demand_profile"] = "insufficient_evidence"
+    if bool(signal.get("supply_data_fresh")) and total_prints is not None and total_prints > 0:
+        try:
+            rank = int(signal.get("edhrec_rank")) if signal.get("edhrec_rank") is not None else None
+            current_price = float(signal.get("latest_price") or 0)
+        except (TypeError, ValueError, OverflowError):
+            rank, current_price = None, 0.0
+        if rank is not None and rank <= 1000 and total_prints >= 25:
+            if current_price >= 10.0:
+                signal["supply_demand_profile"] = "high_interest_premium_many_printings"
+            elif current_price <= 5.0:
+                signal["supply_demand_profile"] = "high_interest_low_price_many_printings"
+            else:
+                signal["supply_demand_profile"] = "high_interest_many_printings"
+        elif rank is not None and rank <= 1000 and total_prints <= 5:
+            signal["supply_demand_profile"] = "high_interest_few_printings"
+
     if projected >= 4.0:
         direction = "upside"
         dip_type = None
