@@ -623,6 +623,64 @@ def evaluate_market_model(
     }
 
 
+def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str, dict[str, float]]:
+    """Estimate category-level 7-day price outcomes using only prospectively archived events."""
+    events = list(db.scalars(
+        select(NewsEvent).where(NewsEvent.match_type.in_(("title_mention", "body_mention")))
+        .order_by(NewsEvent.first_seen_at.desc()).limit(500)
+    ).all())
+    matched_ids = {
+        str(ref.get("scryfall_id"))
+        for event in events
+        for ref in (event.matched_printings if isinstance(event.matched_printings, list) else [])
+        if isinstance(ref, dict) and ref.get("scryfall_id")
+    }
+    if not events or not matched_ids:
+        return {}
+    earliest = min(event.first_seen_at for event in events)
+    rows = db.scalars(
+        select(PriceObservation).where(
+            PriceObservation.scryfall_id.in_(matched_ids),
+            PriceObservation.captured_at >= earliest,
+            or_(PriceObservation.market_usd.is_not(None), PriceObservation.foil_usd.is_not(None), PriceObservation.etched_usd.is_not(None)),
+        ).order_by(PriceObservation.scryfall_id.asc(), PriceObservation.captured_at.asc())
+    ).all()
+    by_printing: dict[str, list[PriceObservation]] = {}
+    for row in rows:
+        by_printing.setdefault(row.scryfall_id, []).append(row)
+    def stamp(value: datetime) -> float:
+        normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return normalized.timestamp()
+    def price(row: PriceObservation) -> float | None:
+        value = row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd
+        return float(value) if value is not None else None
+    samples: dict[str, list[float]] = {}
+    for event in events:
+        event_time = stamp(event.first_seen_at)
+        for ref in (event.matched_printings if isinstance(event.matched_printings, list) else []):
+            if not isinstance(ref, dict) or not ref.get("scryfall_id"):
+                continue
+            history = by_printing.get(str(ref["scryfall_id"]), [])
+            times = [stamp(row.captured_at) for row in history]
+            baseline_i = bisect_left(times, event_time)
+            outcome_i = bisect_left(times, event_time + 7 * 86400)
+            if baseline_i >= len(history) or outcome_i >= len(history):
+                continue
+            baseline, outcome = price(history[baseline_i]), price(history[outcome_i])
+            if baseline is None or outcome is None or baseline <= 0:
+                continue
+            samples.setdefault(event.category, []).append((outcome / baseline - 1) * 100)
+    priors: dict[str, dict[str, float]] = {}
+    for category, values in samples.items():
+        if len(values) >= min_samples:
+            priors[category] = {
+                "samples": len(values),
+                "average_change_pct": round(sum(values) / len(values), 2),
+                "positive_share_pct": round(sum(1 for value in values if value > 0) / len(values) * 100, 1),
+            }
+    return priors
+
+
 @router.get("/signals")
 async def get_market_signals(
     limit: int = Query(default=50, ge=1, le=200),
@@ -644,8 +702,9 @@ async def get_market_signals(
         signals.append(signal)
     research = await get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
+    catalyst_priors = load_catalyst_category_priors(db)
     for item in signals:
-        apply_news_catalysts(item, articles, item["name"], datetime.now(timezone.utc).date())
+        apply_news_catalysts(item, articles, item["name"], datetime.now(timezone.utc).date(), catalyst_priors)
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
     return {
