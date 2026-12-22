@@ -71,39 +71,58 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
     if not math.isfinite(projected):
         projected = 0.0
 
+    total_prints = signal.get("printings_count")
+    recent_prints = signal.get("recent_printings_365d")
+    try:
+        total_prints = int(total_prints) if total_prints is not None else None
+        recent_prints = int(recent_prints) if recent_prints is not None else None
+    except (TypeError, ValueError, OverflowError):
+        total_prints, recent_prints = None, None
+    if total_prints is not None and total_prints > 0:
+        signal["printing_count_tier"] = (
+            "very_high" if total_prints >= 25 else
+            "high" if total_prints >= 12 else
+            "moderate" if total_prints >= 5 else "low"
+        )
+        signal["recent_printings_share_pct"] = round((recent_prints or 0) / total_prints * 100.0, 1)
+    else:
+        signal["printing_count_tier"] = "unknown"
+        signal["recent_printings_share_pct"] = None
+
     if projected >= 4.0:
         direction = "upside"
         dip_type = None
         dip_explanation = None
     elif projected <= -4.0:
         direction = "downside"
-        recent_prints = signal.get("recent_printings_365d")
         change_7d = signal.get("change_7d_pct")
         change_30d = signal.get("change_30d_pct")
-        try:
-            recent_prints = int(recent_prints) if recent_prints is not None else None
-        except (TypeError, ValueError, OverflowError):
-            recent_prints = None
-
         supply_fresh = bool(signal.get("supply_data_fresh"))
+        try:
+            high_value = float(signal.get("latest_price") or 0) >= 10.0
+            edhrec_rank = int(signal.get("edhrec_rank")) if signal.get("edhrec_rank") is not None else None
+        except (TypeError, ValueError, OverflowError):
+            high_value, edhrec_rank = False, None
+
+        # A well-followed, higher-value card can still be a pullback candidate
+        # even with many historical printings. One recent printing is not
+        # automatically treated as a structural supply shock.
         if supply_fresh and recent_prints is not None and recent_prints >= 3:
             dip_type = "multiple_recent_printings"
-            dip_explanation = "Three or more distinct printings appeared in the last 365 days; additional supply may be pressuring price."
+            dip_explanation = "Three or more distinct printings appeared in the last 365 days. This is a supply-pressure warning, not proof that demand has weakened."
+        elif (
+            supply_fresh and recent_prints is not None and recent_prints <= 1
+            and high_value and edhrec_rank is not None and edhrec_rank <= 1000
+            and change_7d is not None and change_30d is not None and change_7d < 0 < change_30d
+        ):
+            dip_type = "high_demand_pullback_watch"
+            dip_explanation = "A $10+ card with a strong EDHREC popularity proxy is pulling back within a positive 30-day trend, with no more than one recent printing recorded. Many lifetime printings alone do not invalidate demand resilience. This is a watchlist candidate, not a buy signal."
         elif supply_fresh and recent_prints is not None and recent_prints >= 1:
             dip_type = "recent_reprint_pressure"
             dip_explanation = "A new printing appeared in the last 365 days; monitor whether added supply is overwhelming demand."
         elif change_7d is not None and change_30d is not None and change_7d < 0 < change_30d:
-            try:
-                high_value = float(signal.get("latest_price") or 0) >= 10.0
-                edhrec_rank = int(signal.get("edhrec_rank")) if signal.get("edhrec_rank") is not None else None
-            except (TypeError, ValueError, OverflowError):
-                high_value, edhrec_rank = False, None
-            if supply_fresh and high_value and edhrec_rank is not None and edhrec_rank <= 1000:
-                dip_type = "high_demand_pullback_watch"
-                dip_explanation = "A $10+ card with a strong EDHREC popularity proxy is pulling back within a positive 30-day trend, with no recent reprint recorded. This is a watchlist candidate, not a buy signal."
-            else:
-                dip_type = "short_term_pullback"
-                dip_explanation = "The short-term price is falling while the 30-day trend remains positive; demand resilience still needs confirmation."
+            dip_type = "short_term_pullback"
+            dip_explanation = "The short-term price is falling while the 30-day trend remains positive; demand resilience still needs confirmation."
         elif change_30d is not None and change_30d < 0:
             dip_type = "persistent_downtrend"
             dip_explanation = "Both the short-term forecast and 30-day trend are negative; recovery evidence is not established."
