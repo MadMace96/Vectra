@@ -43,13 +43,13 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research/collect?limit=30" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
-      - name: Refresh Cardbase history for high-impact candidates
+      - name: Refresh Cardbase history for an independent stale cohort
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           response=$(curl --fail-with-body --silent --show-error \
-            -X POST "${API_URL%/}/api/v1/market/cardbase/refresh-candidates" \
+            -X POST "${API_URL%/}/api/v1/market/cardbase/refresh-stale?limit=25&days=180" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json")
           echo "$response"

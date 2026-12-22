@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -951,6 +951,97 @@ def _select_candidate_refresh_scope(
     upside_count = sum(1 for item in selected if item.get("opportunity_direction") == "upside")
     downside_count = sum(1 for item in selected if item.get("opportunity_direction") == "downside")
     return ids, upside_count, downside_count
+
+
+def _select_independent_refresh_scope(
+    db: Session,
+    now: datetime | None = None,
+    limit: int = 25,
+    refresh_interval_days: int = 7,
+) -> list[str]:
+    """Select a bounded history-refresh cohort without depending on forecast signals."""
+    refresh_cutoff = (now or utc_now()) - timedelta(days=refresh_interval_days)
+    recently_attempted = select(CardbaseImportState.scryfall_id).where(
+        CardbaseImportState.attempted_at >= refresh_cutoff,
+    )
+    rows = db.scalars(
+        select(TrackedPrinting)
+        .outerjoin(
+            CardbaseImportState,
+            CardbaseImportState.scryfall_id == TrackedPrinting.scryfall_id,
+        )
+        .where(
+            TrackedPrinting.active.is_(True),
+            ~TrackedPrinting.scryfall_id.in_(recently_attempted),
+        )
+        .order_by(
+            case((TrackedPrinting.scope == "user", 0), else_=1),
+            case((CardbaseImportState.imported_at.is_(None), 0), else_=1),
+            CardbaseImportState.imported_at.asc(),
+            TrackedPrinting.last_seen_at.desc(),
+            TrackedPrinting.scryfall_id.asc(),
+        )
+        .limit(limit)
+    ).all()
+    return [printing.scryfall_id for printing in rows]
+
+
+@router.post("/refresh-stale", dependencies=[Depends(require_ingestion_token)])
+def start_independent_cardbase_refresh(
+    background_tasks: BackgroundTasks,
+    limit: int = Query(default=25, ge=1, le=MAX_BATCH_SIZE),
+    days: int = Query(default=180, ge=30, le=365),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Refresh stale history for a bounded, independently selected market cohort."""
+    global _worker_scheduled
+    latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    if (
+        _worker_scheduled or _import_lock.locked()
+        or (latest is not None and latest.status == "running")
+        or _has_recent_worker_activity(latest, latest_state)
+    ):
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+
+    selected_ids = _select_independent_refresh_scope(db, limit=limit)
+    if not selected_ids:
+        return {
+            "status": "no_stale_printings",
+            "refresh_limit": limit,
+            "refresh_interval_days": 7,
+            "message": "Every active printing has been attempted within the refresh interval.",
+        }
+
+    owner_token = secrets.token_urlsafe(32)
+    job = CardbaseImportJob(
+        status="running",
+        days=days,
+        started_at=utc_now(),
+        scope_ids=selected_ids,
+    )
+    db.add(job)
+    db.flush()
+    if not _acquire_cardbase_worker_lease(db, owner_token, job.id):
+        db.rollback()
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+    db.commit()
+    db.refresh(job)
+    _worker_scheduled = True
+    background_tasks.add_task(
+        _run_candidate_refresh, job.id, job.days, selected_ids, owner_token
+    )
+    return {
+        "status": "started",
+        "job_id": job.id,
+        "days": job.days,
+        "refreshing_printings": len(selected_ids),
+        "refresh_limit": limit,
+        "refresh_interval_days": 7,
+        "selection_policy": "user-tracked-first; oldest Cardbase import first; recently observed printings next",
+        "message": "Refreshing a small independent cohort; this path does not require forecast candidates.",
+    }
+
 
 
 @router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
