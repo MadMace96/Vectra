@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from sqlalchemy import create_engine, inspect, text
 
-from app.database import initialize_database
+from app.database import Base, initialize_database
 
 
 class DatabaseMigrationTests(unittest.TestCase):
@@ -31,6 +31,21 @@ class DatabaseMigrationTests(unittest.TestCase):
                 {column["name"] for column in inspect(engine).get_columns("tracked_printings")},
             )
         finally:
+            engine.dispose()
+
+    def test_baseline_does_not_precreate_tables_for_future_revisions(self):
+        engine = create_engine("sqlite:///:memory:")
+        future_table = __import__("sqlalchemy").Table(
+            "future_revision_table",
+            Base.metadata,
+            __import__("sqlalchemy").Column("id", __import__("sqlalchemy").Integer, primary_key=True),
+        )
+        try:
+            with patch("app.database.get_engine", return_value=engine):
+                initialize_database()
+            self.assertNotIn("future_revision_table", inspect(engine).get_table_names())
+        finally:
+            Base.metadata.remove(future_table)
             engine.dispose()
 
     def test_baseline_adds_legacy_scope_column_without_losing_existing_rows(self):
