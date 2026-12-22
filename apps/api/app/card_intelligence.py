@@ -82,7 +82,7 @@ def _card_text(card: dict[str, Any], field: str) -> str | None:
     return None
 
 
-def _safe_mana_value(value: Any) -> Decimal | None:
+def _safe_mana_value(value: Any) -> float | None:
     if value is None:
         return None
     try:
@@ -91,7 +91,7 @@ def _safe_mana_value(value: Any) -> Decimal | None:
         return None
     if not parsed.is_finite() or abs(parsed) > Decimal("999999999.999"):
         return None
-    return parsed
+    return float(parsed)
 
 
 def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
