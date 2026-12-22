@@ -4,6 +4,8 @@ Mechanical roles are transparent text-pattern hints, not rules-engine judgments
 or proof that a card is good in a format. The model stores its classifier version
 so future improvements can be measured and backtested independently.
 """
+import hashlib
+import json
 import re
 from datetime import date, datetime, timezone
 from typing import Any
@@ -13,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile, utc_now
+from app.card_intelligence_models import CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
 
 router = APIRouter(prefix="/api/v1/intelligence", tags=["card intelligence"])
 ROLE_VERSION = "oracle-text-rules-v1"
@@ -112,6 +114,28 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
             "reserved_list": bool(card.get("reserved", False)),
             "updated_at": now,
         }
+        snapshot = {key: value for key, value in values.items() if key != "updated_at"}
+        profile_hash = hashlib.sha256(
+            json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
+        ).hexdigest()
+        snapshot_cache = db.info.setdefault("_card_oracle_snapshot_hashes", {})
+        latest_hash = snapshot_cache.get(oracle_id)
+        if latest_hash is None:
+            latest_hash = db.scalar(
+                select(CardOracleSnapshot.profile_hash)
+                .where(CardOracleSnapshot.oracle_id == oracle_id)
+                .order_by(CardOracleSnapshot.captured_at.desc())
+                .limit(1)
+            )
+        if latest_hash != profile_hash:
+            db.add(CardOracleSnapshot(
+                oracle_id=oracle_id,
+                profile_hash=profile_hash,
+                captured_at=now,
+                snapshot=snapshot,
+            ))
+        snapshot_cache[oracle_id] = profile_hash
+
         if profile is None:
             profile = CardOracleProfile(oracle_id=oracle_id, **values)
             db.add(profile)
