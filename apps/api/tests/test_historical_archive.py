@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import json
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from io import BytesIO
@@ -60,6 +61,11 @@ class HistoricalArchiveTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].raw_price, Decimal("12.340000"))
         self.assertEqual(rows[0].observed_on, date(2026, 7, 28))
+
+
+    def test_archive_reader_skips_when_feature_flag_is_disabled(self):
+        with patch.dict("os.environ", {"HISTORICAL_ARCHIVE_ENABLED": "false"}, clear=True):
+            self.assertIsNone(archive_store_from_env())
 
     def test_disabled_by_default_without_environment_configuration(self):
         with unittest.mock.patch.dict("os.environ", {}, clear=True):
