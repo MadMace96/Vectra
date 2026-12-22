@@ -53,6 +53,15 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(adjusted["status"], "insufficient_data")
         self.assertNotIn("news_catalyst_score", adjusted)
 
+
+    def test_speculative_ban_or_unban_headline_does_not_create_directional_catalyst(self):
+        today = date(2026, 12, 21)
+        base = evaluate_price_series("Example Card", [{"date": today - timedelta(days=13-i), "price": 10.0} for i in range(14)], today)
+        articles = [{"title": "Could Example Card be unbanned?", "summary": "A possible unban is being discussed.", "url": "https://example.com/speculation", "category": "format_change", "matched_cards": ["Example Card"], "match_type": "title_mention", "published_at": today.isoformat()}]
+        adjusted = apply_news_catalysts(base, articles, "Example Card", today)
+        self.assertEqual(adjusted["news_catalyst_score"], 0.0)
+        self.assertEqual(adjusted["signal"], "neutral")
+
     def test_flat_series_is_neutral(self):
         today = date(2026, 12, 21)
         points = [{"date": today - timedelta(days=13-i), "price": 10.0} for i in range(14)]
