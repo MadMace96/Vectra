@@ -456,7 +456,7 @@ def cardbase_job_scope(job_id: int, db: Session = Depends(get_db)) -> dict[str, 
 def import_mtgjson_history(payload: MTGJSONImportRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Import current MTGJSON TCGplayer USD retail history without mixing providers."""
     today = datetime.now(timezone.utc).date()
-    if payload.source_build_date < today - timedelta(days=3) or payload.source_build_date > today + timedelta(days=1):
+    if payload.source_build_date < today - timedelta(days=7) or payload.source_build_date > today + timedelta(days=1):
         raise HTTPException(status_code=422, detail="MTGJSON build date is stale or unexpectedly in the future.")
 
     requested_ids = {point.scryfall_id for point in payload.points}
