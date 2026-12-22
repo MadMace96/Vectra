@@ -1,4 +1,5 @@
 import asyncio
+from bisect import bisect_left
 import html
 import hashlib
 import os
@@ -446,54 +447,84 @@ def evaluate_news_catalysts(
         select(NewsEvent).where(NewsEvent.match_type.in_(("title_mention", "body_mention")))
         .order_by(NewsEvent.first_seen_at.desc()).limit(limit)
     ).all())
+
+    # Fetch all usable observations for this event window in one query. The
+    # previous per-event/per-printing query pattern multiplied DB round trips.
+    matched_ids = {
+        str(ref.get("scryfall_id"))
+        for event in events
+        for ref in (event.matched_printings if isinstance(event.matched_printings, list) else [])
+        if isinstance(ref, dict) and ref.get("scryfall_id")
+    }
+    observations_by_printing: dict[str, list[PriceObservation]] = {}
+    if events and matched_ids:
+        earliest_seen = min(event.first_seen_at for event in events)
+        rows = db.scalars(
+            select(PriceObservation).where(
+                PriceObservation.scryfall_id.in_(matched_ids),
+                PriceObservation.captured_at >= earliest_seen,
+                or_(PriceObservation.market_usd.is_not(None), PriceObservation.foil_usd.is_not(None), PriceObservation.etched_usd.is_not(None)),
+            ).order_by(PriceObservation.scryfall_id.asc(), PriceObservation.captured_at.asc())
+        ).all()
+        for row in rows:
+            observations_by_printing.setdefault(row.scryfall_id, []).append(row)
+
+    def utc_timestamp(value: datetime) -> float:
+        normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return normalized.timestamp()
+
+    def usable_price(row: PriceObservation) -> float | None:
+        value = row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd
+        return float(value) if value is not None else None
+
+    timestamp_cache = {
+        printing_id: [utc_timestamp(row.captured_at) for row in rows]
+        for printing_id, rows in observations_by_printing.items()
+    }
     outcomes: dict[int, list[dict[str, Any]]] = {h: [] for h in horizons}
     category_outcomes: dict[str, dict[int, list[float]]] = {}
 
     for event in events:
         matched = event.matched_printings if isinstance(event.matched_printings, list) else []
+        event_timestamp = utc_timestamp(event.first_seen_at)
         for printing_ref in matched:
-            printing_id = printing_ref.get("scryfall_id") if isinstance(printing_ref, dict) else None
+            if not isinstance(printing_ref, dict):
+                continue
+            printing_id = printing_ref.get("scryfall_id")
             if not printing_id:
                 continue
-            baseline = db.scalar(
-                select(PriceObservation).where(
-                    PriceObservation.scryfall_id == printing_id,
-                    PriceObservation.captured_at >= event.first_seen_at,
-                    or_(PriceObservation.market_usd.is_not(None), PriceObservation.foil_usd.is_not(None), PriceObservation.etched_usd.is_not(None)),
-                ).order_by(PriceObservation.captured_at.asc()).limit(1)
-            )
-            if baseline is None:
+            rows = observations_by_printing.get(str(printing_id), [])
+            timestamps = timestamp_cache.get(str(printing_id), [])
+            baseline_index = bisect_left(timestamps, event_timestamp)
+            if baseline_index >= len(rows):
                 continue
-            baseline_price = baseline.market_usd if baseline.market_usd is not None else baseline.foil_usd if baseline.foil_usd is not None else baseline.etched_usd
-            if baseline_price is None or float(baseline_price) <= 0:
+            baseline = rows[baseline_index]
+            baseline_price = usable_price(baseline)
+            if baseline_price is None or baseline_price <= 0:
                 continue
+
             for horizon in horizons:
-                target = event.first_seen_at + timedelta(days=horizon)
-                outcome = db.scalar(
-                    select(PriceObservation).where(
-                        PriceObservation.scryfall_id == printing_id,
-                        PriceObservation.captured_at >= target,
-                        or_(PriceObservation.market_usd.is_not(None), PriceObservation.foil_usd.is_not(None), PriceObservation.etched_usd.is_not(None)),
-                    ).order_by(PriceObservation.captured_at.asc()).limit(1)
-                )
-                if outcome is None:
+                target_timestamp = event_timestamp + horizon * 86400
+                outcome_index = bisect_left(timestamps, target_timestamp)
+                if outcome_index >= len(rows):
                     continue
-                outcome_price = outcome.market_usd if outcome.market_usd is not None else outcome.foil_usd if outcome.foil_usd is not None else outcome.etched_usd
+                outcome = rows[outcome_index]
+                outcome_price = usable_price(outcome)
                 if outcome_price is None:
                     continue
-                change_pct = round((float(outcome_price) / float(baseline_price) - 1) * 100, 2)
+                change_pct = round((outcome_price / baseline_price - 1) * 100, 2)
                 sample = {
                     "event_id": event.url_hash,
                     "title": event.title,
                     "source": event.source,
                     "category": event.category,
                     "first_seen_at": event.first_seen_at.isoformat(),
-                    "printing_id": printing_id,
+                    "printing_id": str(printing_id),
                     "card_name": printing_ref.get("name", ""),
                     "baseline_date": baseline.observed_on.isoformat(),
                     "outcome_date": outcome.observed_on.isoformat(),
-                    "baseline_price": float(baseline_price),
-                    "outcome_price": float(outcome_price),
+                    "baseline_price": baseline_price,
+                    "outcome_price": outcome_price,
                     "change_pct": change_pct,
                 }
                 outcomes[horizon].append(sample)
