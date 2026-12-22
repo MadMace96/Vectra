@@ -253,8 +253,12 @@ class OpportunityClassificationTests(unittest.TestCase):
             "change_7d_pct": -8, "change_30d_pct": 14,
             "latest_price": 25, "edhrec_rank": 400,
             "printings_count": 40, "recent_printings_365d": 1, "supply_data_fresh": True,
+            "change_90d_pct": 18, "drawdown_from_90d_high_pct": -18,
+            "range_position_90d_pct": 22,
         })
         self.assertEqual(recovery["dip_type"], "high_demand_pullback_watch")
+        self.assertIn("positive 30-day and 90-day trends", recovery["dip_explanation"])
+        self.assertIn("18.0% below its 90-day high", recovery["dip_explanation"])
         self.assertEqual(recovery["printing_count_tier"], "very_high")
         self.assertEqual(recovery["supply_demand_profile"], "high_interest_premium_many_printings")
         self.assertEqual(recovery["recent_printings_share_pct"], 2.5)
@@ -285,6 +289,25 @@ class OpportunityClassificationTests(unittest.TestCase):
             "supply_data_fresh": False,
         })
         self.assertEqual(result["dip_type"], "longer_term_recovery_watch")
+
+    def test_early_rebound_after_negative_quarter_is_not_high_demand_pullback(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 65,
+            "change_7d_pct": -4, "change_30d_pct": 9, "change_90d_pct": -13,
+            "latest_price": 25, "edhrec_rank": 400,
+            "recent_printings_365d": 1, "supply_data_fresh": True,
+        })
+        self.assertEqual(result["dip_type"], "recovery_attempt_watch")
+        self.assertIn("90-day trend remains negative", result["dip_explanation"])
+
+    def test_high_demand_pullback_requires_a_known_positive_ninety_day_trend(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
+            "change_7d_pct": -8, "change_30d_pct": 14,
+            "latest_price": 25, "edhrec_rank": 400,
+            "recent_printings_365d": 1, "supply_data_fresh": True,
+        })
+        self.assertEqual(result["dip_type"], "short_term_pullback")
 
     def test_missing_or_stale_supply_never_claims_reprint_pressure(self):
         result = classify_market_opportunity({
