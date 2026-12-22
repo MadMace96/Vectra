@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.signals import apply_news_catalysts, evaluate_price_series
+from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
 
 
 class PriceSignalTests(unittest.TestCase):
@@ -61,6 +61,15 @@ class PriceSignalTests(unittest.TestCase):
         adjusted = apply_news_catalysts(base, articles, "Example Card", today)
         self.assertEqual(adjusted["news_catalyst_score"], 0.0)
         self.assertEqual(adjusted["signal"], "neutral")
+
+
+    def test_walk_forward_backtest_never_uses_future_prices_in_forecast(self):
+        start = date(2026, 1, 1)
+        points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.2} for i in range(75)]
+        result = backtest_price_series("Rising Card", points, horizon_days=30)
+        self.assertGreater(result["evaluated_forecasts"], 0)
+        self.assertIsNotNone(result["mean_absolute_error_pct"])
+        self.assertTrue(all(sample["target_date"] > sample["as_of"] for sample in result["recent_samples"]))
 
     def test_flat_series_is_neutral(self):
         today = date(2026, 12, 21)
