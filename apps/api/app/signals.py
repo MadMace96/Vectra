@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from email.utils import parsedate_to_datetime
 from statistics import pstdev
 from typing import Any
 
