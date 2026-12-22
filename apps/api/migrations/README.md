@@ -29,3 +29,5 @@ The baseline revision has no downgrade because dropping the adopted schema would
 The daily workflow stores the visible top-50 forecast shortlist after price and research collection. Each run is idempotent by UTC snapshot date, model version, and horizon. Each printing snapshot stores the selected finish, input watermark, compact feature values, and the full forecast payload, including the news overlay.
 
 The shortlist is selected by absolute projected change, so it is a monitoring sample of the candidates shown to users—not an unbiased sample of the entire tracked universe. The existing walk-forward backtest remains the broader model evaluation. Snapshot rows are historical evidence and are not automatically deleted by the collector.
+
+Bump `MARKET_FORECAST_MODEL_VERSION` whenever the price formula, feature definitions, news overlay, or forecast-selection policy changes. Do not overwrite an existing run to retrofit a new model version; a new version creates a separate daily series.
