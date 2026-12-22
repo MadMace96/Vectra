@@ -17,7 +17,7 @@ from app.card_intelligence_models import (
 from app.competitive_models import CompetitiveDeck, CompetitiveDeckCard, CompetitiveEvent
 from app.database import get_db
 from app.market_driver_models import CardMarketDriverObservation
-from app.models import NewsEvent, PriceObservation, TrackedPrinting
+from app.models import ExternalPriceObservation, NewsEvent, PriceObservation, TrackedPrinting
 
 router = APIRouter(prefix="/api/v1/market", tags=["market evidence"])
 
@@ -73,6 +73,12 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
     collectible_rows = list(db.scalars(
         select(CardCollectibleProfile).where(CardCollectibleProfile.scryfall_id.in_(printing_ids))
     ).all()) if printing_ids else []
+    external_price_rows = list(db.scalars(
+        select(ExternalPriceObservation)
+        .where(ExternalPriceObservation.scryfall_id.in_(tracked_ids))
+        .order_by(ExternalPriceObservation.captured_at.desc())
+        .limit(5000)
+    ).all()) if tracked_ids else []
 
     # Competitive evidence is matched by exact normalized Oracle card name.
     card_key = profile.name.casefold().strip()
@@ -121,7 +127,7 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
             "note": "Exact card-name matches in recorded mainboards; deck presence is not proof of format win rate.",
         },
         "collector": {
-            "status": "metadata_only" if printing_ids or collector_count else "not_measured",
+            "status": "observed" if driver_by_dimension.get("collector") else "metadata_only" if printing_ids or collector_count else "not_measured",
             "evidence_count": len(printings) + collector_count + len(driver_by_dimension.get("collector", [])),
             "sources": ["Scryfall printing metadata", "Scryfall collector attributes"] if printing_ids else [],
             "latest_at": _latest([r.updated_at for r in printings] + [r.updated_at for r in collectible_rows] + [r.observed_at for r in driver_by_dimension.get("collector", [])]),
@@ -135,7 +141,7 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
             "note": "Source-attributed attention evidence; engagement is not purchase intent or unique buyers.",
         },
         "scarcity": {
-            "status": "metadata_only" if printings else "not_measured",
+            "status": "observed" if driver_by_dimension.get("scarcity") else "metadata_only" if printings else "not_measured",
             "evidence_count": len(printings) + len(driver_by_dimension.get("scarcity", [])),
             "sources": ["Scryfall printing metadata"] if printings else [],
             "latest_at": _latest([r.updated_at for r in printings] + [r.observed_at for r in driver_by_dimension.get("scarcity", [])]),
@@ -157,9 +163,9 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
         },
         "market_behavior": {
             "status": "observed" if price_count or driver_by_dimension.get("market_behavior") else "not_measured",
-            "evidence_count": price_count + len(driver_by_dimension.get("market_behavior", [])),
-            "sources": ["Cardbase / Scryfall price observations"] if price_count else [],
-            "latest_at": _latest([r.captured_at for r in price_rows] + [r.observed_at for r in driver_by_dimension.get("market_behavior", [])]),
+            "evidence_count": price_count + len(external_price_rows) + len(driver_by_dimension.get("market_behavior", [])),
+            "sources": sorted(({r.provider for r in external_price_rows} | {r.provider for r in price_rows})) if price_count or external_price_rows else [],
+            "latest_at": _latest([r.captured_at for r in price_rows] + [r.captured_at for r in external_price_rows] + [r.observed_at for r in driver_by_dimension.get("market_behavior", [])]),
             "note": "Historical price observations measure price behavior, not transaction volume or inventory.",
         },
     }
