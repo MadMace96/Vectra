@@ -3,13 +3,16 @@ import os
 import secrets
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from pydantic import BaseModel, Field
 
 from app.database import get_db, get_session_factory
 from app.market import build_market_signals_payload, require_ingestion_token
@@ -22,6 +25,18 @@ router = APIRouter(
 
 CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices"
 MAX_BATCH_SIZE = 25
+
+
+class MTGJSONPricePoint(BaseModel):
+    scryfall_id: str = Field(min_length=36, max_length=36)
+    finish: Literal["normal", "foil", "etched"]
+    observed_on: date
+    price: Decimal = Field(gt=0)
+
+
+class MTGJSONImportRequest(BaseModel):
+    source_build_date: date
+    points: list[MTGJSONPricePoint] = Field(min_length=1, max_length=10000)
 REQUEST_INTERVAL_SECONDS = 1.1
 MAX_CONCURRENT_REQUESTS = 5
 WORKER_LEASE_NAME = "cardbase-import"
@@ -362,6 +377,122 @@ def _progress_summary(total: int, state_counts: dict[str, int]) -> dict[str, int
         "remaining_printings": max(0, total - completed),
         "retryable_printings": failed + running + pending + not_started,
         "progress_percent": round((processed / total) * 100, 1) if total else 100.0,
+    }
+
+
+def _upsert_mtgjson_points(db: Session, points: list[MTGJSONPricePoint]) -> int:
+    """Upsert verified MTGJSON TCGplayer USD retail points in bounded batches."""
+    captured_at = utc_now()
+    deduplicated: dict[tuple[str, str, str, str, date], dict[str, Any]] = {}
+    for point in points:
+        key = (point.scryfall_id, "tcgplayer", point.finish, "retail", point.observed_on)
+        deduplicated[key] = {
+            "scryfall_id": point.scryfall_id,
+            "vendor": "tcgplayer",
+            "finish": point.finish,
+            "price_type": "retail",
+            "currency": "USD",
+            "observed_on": point.observed_on,
+            "raw_price": Decimal(str(point.price)),
+            "provider": "mtgjson",
+            "captured_at": captured_at,
+        }
+    if not deduplicated:
+        return 0
+
+    dialect = db.get_bind().dialect.name
+    insert_factory = pg_insert if dialect == "postgresql" else sqlite_insert if dialect == "sqlite" else None
+    if insert_factory is None:
+        raise HTTPException(status_code=500, detail=f"Unsupported database dialect for MTGJSON upsert: {dialect}")
+    statement = insert_factory(ExternalPriceObservation).values(list(deduplicated.values()))
+    statement = statement.on_conflict_do_update(
+        index_elements=[
+            ExternalPriceObservation.scryfall_id,
+            ExternalPriceObservation.vendor,
+            ExternalPriceObservation.finish,
+            ExternalPriceObservation.price_type,
+            ExternalPriceObservation.currency,
+            ExternalPriceObservation.observed_on,
+        ],
+        set_={
+            "raw_price": statement.excluded.raw_price,
+            "provider": "mtgjson",
+            "captured_at": captured_at,
+        },
+    )
+    db.execute(statement)
+    return len(deduplicated)
+
+
+@router.get("/jobs/{job_id}/scope", dependencies=[Depends(require_ingestion_token)])
+def cardbase_job_scope(job_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return the bounded printing scope saved with a completed Cardbase job."""
+    job = db.get(CardbaseImportJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Cardbase import job not found.")
+    scope_ids = list(dict.fromkeys(job.scope_ids or []))
+    if len(scope_ids) > 500:
+        raise HTTPException(status_code=413, detail="Job scope is too large for a targeted history import.")
+    rows = db.scalars(
+        select(TrackedPrinting).where(TrackedPrinting.scryfall_id.in_(scope_ids))
+    ).all() if scope_ids else []
+    by_id = {row.scryfall_id: row for row in rows}
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "printings": [
+            {
+                "scryfall_id": printing_id,
+                "name": by_id[printing_id].name,
+                "set_code": by_id[printing_id].set_code,
+                "collector_number": by_id[printing_id].collector_number,
+            }
+            for printing_id in scope_ids if printing_id in by_id
+        ],
+    }
+
+
+@router.post("/mtgjson/import", dependencies=[Depends(require_ingestion_token)])
+def import_mtgjson_history(payload: MTGJSONImportRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Import current MTGJSON TCGplayer USD retail history without mixing providers."""
+    today = datetime.now(timezone.utc).date()
+    if payload.source_build_date < today - timedelta(days=3) or payload.source_build_date > today + timedelta(days=1):
+        raise HTTPException(status_code=422, detail="MTGJSON build date is stale or unexpectedly in the future.")
+
+    requested_ids = {point.scryfall_id for point in payload.points}
+    active_ids = set(db.scalars(
+        select(TrackedPrinting.scryfall_id).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scryfall_id.in_(requested_ids),
+        )
+    ).all())
+    unknown_ids = requested_ids - active_ids
+    if unknown_ids:
+        raise HTTPException(status_code=422, detail=f"MTGJSON payload contains {len(unknown_ids)} inactive or unknown printings.")
+
+    cutoff = payload.source_build_date - timedelta(days=89)
+    eligible_points = [
+        point for point in payload.points
+        if cutoff <= point.observed_on <= payload.source_build_date
+    ]
+    if not eligible_points:
+        raise HTTPException(status_code=422, detail="MTGJSON payload contains no points inside its 90-day history window.")
+    latest_observation = max(point.observed_on for point in eligible_points)
+    if latest_observation < payload.source_build_date - timedelta(days=7):
+        raise HTTPException(status_code=422, detail="MTGJSON history does not contain a sufficiently recent observation.")
+
+    imported = _upsert_mtgjson_points(db, eligible_points)
+    db.commit()
+    return {
+        "status": "imported",
+        "provider": "mtgjson",
+        "vendor": "tcgplayer",
+        "price_type": "retail",
+        "currency": "USD",
+        "source_build_date": payload.source_build_date.isoformat(),
+        "latest_observation": latest_observation.isoformat(),
+        "printings": len(requested_ids),
+        "points_upserted": imported,
     }
 
 
