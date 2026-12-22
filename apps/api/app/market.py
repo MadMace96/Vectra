@@ -852,9 +852,51 @@ def summarize_market_evaluations(
             "model_beats_momentum_baseline": tier_beats_momentum,
             "reliability_status": tier_status,
         })
+    regime_names = ("low", "moderate", "high")
+    volatility_regime_summaries = []
+    for regime_name in regime_names:
+        regime_rows = [regime for item in evaluations for regime in item.get("volatility_regime_evaluations", []) if regime.get("regime") == regime_name]
+        regime_forecasts = sum(regime.get("evaluated_forecasts", 0) for regime in regime_rows)
+        regime_directional = sum(regime.get("directional_samples", 0) for regime in regime_rows)
+        regime_correct = sum(regime.get("directional_correct", 0) for regime in regime_rows)
+        regime_momentum_samples = sum(regime.get("momentum_baseline_samples", 0) for regime in regime_rows)
+        regime_model_error = sum((regime.get("mean_absolute_error_pct") or 0) * regime.get("evaluated_forecasts", 0) for regime in regime_rows)
+        regime_zero_error = sum((regime.get("zero_change_baseline_mae_pct") or 0) * regime.get("evaluated_forecasts", 0) for regime in regime_rows)
+        regime_momentum_error = sum((regime.get("momentum_baseline_mae_pct") or 0) * regime.get("momentum_baseline_samples", 0) for regime in regime_rows)
+        regime_paired_model_error = sum((regime.get("paired_model_mae_vs_momentum_pct") or 0) * regime.get("momentum_baseline_samples", 0) for regime in regime_rows)
+        regime_model_mae = regime_model_error / regime_forecasts if regime_forecasts else None
+        regime_zero_mae = regime_zero_error / regime_forecasts if regime_forecasts else None
+        regime_momentum_mae = regime_momentum_error / regime_momentum_samples if regime_momentum_samples else None
+        regime_paired_model_mae = regime_paired_model_error / regime_momentum_samples if regime_momentum_samples else None
+        regime_beats_zero = regime_model_mae < regime_zero_mae if regime_model_mae is not None and regime_zero_mae is not None else None
+        regime_beats_momentum = regime_paired_model_mae < regime_momentum_mae if regime_paired_model_mae is not None and regime_momentum_mae is not None else None
+        regime_status = (
+            "insufficient_sample" if regime_forecasts < minimum_forecasts
+            else "insufficient_directional_sample" if regime_directional < minimum_directional_samples
+            else "insufficient_baseline_sample" if regime_momentum_samples < minimum_forecasts
+            else "candidate_for_monitoring" if regime_beats_zero and regime_beats_momentum
+            else "baseline_not_beaten"
+        )
+        volatility_regime_summaries.append({
+            "regime": regime_name,
+            "evaluated_forecasts": regime_forecasts,
+            "directional_samples": regime_directional,
+            "directional_accuracy_pct": round(regime_correct / regime_directional * 100, 1) if regime_directional else None,
+            "momentum_baseline_samples": regime_momentum_samples,
+            "mean_absolute_error_pct": round(regime_model_mae, 2) if regime_model_mae is not None else None,
+            "zero_change_baseline_mae_pct": round(regime_zero_mae, 2) if regime_zero_mae is not None else None,
+            "momentum_baseline_mae_pct": round(regime_momentum_mae, 2) if regime_momentum_mae is not None else None,
+            "paired_model_mae_vs_momentum_pct": round(regime_paired_model_mae, 2) if regime_paired_model_mae is not None else None,
+            "model_beats_zero_change_baseline": regime_beats_zero,
+            "model_beats_momentum_baseline": regime_beats_momentum,
+            "reliability_status": regime_status,
+        })
+
     return {
         "horizon_days": 30,
         "tracked_printings_checked": tracked_printings_checked,
+        "volatility_regime_evaluations": volatility_regime_summaries,
+        "volatility_regime_method": "Each forecast is assigned using trailing daily-return standard deviation known at its forecast date: low below 2%, moderate 2% to below 5%, and high at least 5%. These exploratory bands are descriptive; each regime has independent sample gates and is compared with zero-change and paired momentum baselines.",
         "printings_with_backtest": len(evaluations),
         "printings_meeting_sample_threshold": sum(
             1 for item in evaluations
