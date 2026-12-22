@@ -12,7 +12,7 @@ from app.models import TrackedPrinting
 
 class CardIntelligenceTests(unittest.TestCase):
     def test_scryfall_mana_value_is_safe_for_widened_numeric_column(self):
-        self.assertEqual(_safe_mana_value(100000.0), Decimal("100000.0"))
+        self.assertEqual(_safe_mana_value(100000.0), 100000.0)
         self.assertIsNone(_safe_mana_value(float("inf")))
         self.assertIsNone(_safe_mana_value(1_000_000_000_000))
 
