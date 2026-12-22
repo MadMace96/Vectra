@@ -55,18 +55,36 @@ class PriceSignalTests(unittest.TestCase):
 
     def test_sparse_ninety_day_history_does_not_claim_a_reliable_price_range(self):
         today = date(2026, 12, 22)
-        points = [{"date": today - timedelta(days=90), "price": 10.0}]
+        points = [
+            {"date": today - timedelta(days=90), "price": 9.0},
+            {"date": today - timedelta(days=89), "price": 10.0},
+        ]
         points.extend(
             {"date": today - timedelta(days=7 - index), "price": 11.0 + index * 0.1}
             for index in range(8)
         )
         result = evaluate_price_series("Sparse Range Card", points, today)
         self.assertEqual(result["status"], "forecast")
-        self.assertEqual(result["range_observations_90d"], 8)
+        self.assertEqual(result["range_observations_90d"], 9)
         self.assertEqual(result["price_range_90d_status"], "sparse")
         self.assertIsNone(result["price_high_90d"])
         self.assertIsNone(result["drawdown_from_90d_high_pct"])
         self.assertIsNotNone(result["change_90d_pct"])
+
+    def test_old_history_cannot_hide_a_recent_gap_in_the_ninety_day_range(self):
+        today = date(2026, 12, 22)
+        points = [{"date": today - timedelta(days=200), "price": 5.0}]
+        points.extend(
+            {"date": today - timedelta(days=29 - index), "price": 10.0 + index * 0.1}
+            for index in range(30)
+        )
+        result = evaluate_price_series("Gapped Range Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertEqual(result["range_observations_90d"], 30)
+        self.assertEqual(result["price_range_90d_status"], "partial")
+        self.assertIsNone(result["price_high_90d"])
+        self.assertIsNone(result["price_low_90d"])
+        self.assertIsNone(result["drawdown_from_90d_high_pct"])
 
     def test_partial_history_does_not_claim_a_full_ninety_day_price_range(self):
         today = date(2026, 12, 21)
