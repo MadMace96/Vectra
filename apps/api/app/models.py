@@ -59,6 +59,18 @@ class CardbaseImportJob(Base):
     error_message: Mapped[str | None] = mapped_column(String(1000))
 
 
+class CardbaseWorkerLease(Base):
+    """Cross-process lease for the single Cardbase import worker."""
+    __tablename__ = "cardbase_worker_leases"
+
+    lease_name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    owner_token: Mapped[str | None] = mapped_column(String(100))
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class CardbaseImportState(Base):
     """Per-printing checkpoint for resumable Cardbase history imports."""
     __tablename__ = "cardbase_import_states"
