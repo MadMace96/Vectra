@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/market/ingest",
-      "schedule": "17 7 * * *"
+      "schedule": "17 20 * * *"
     }
   ],
   "git": {
