@@ -254,6 +254,12 @@ class OpportunityClassificationTests(unittest.TestCase):
         self.assertEqual(len({item["oracle_id"] for item in groups["upside"]}), 15)
         self.assertEqual(len({item["oracle_id"] for item in groups["downside"]}), 15)
         self.assertEqual(groups["upside"][0]["oracle_id"], "up-oracle-17")
+        cross_direction = select_market_candidates([
+            {"status": "forecast", "printing_id": "same-up", "oracle_id": "same-oracle", "projected_change_pct": 8, "confidence_pct": 60},
+            {"status": "forecast", "printing_id": "same-down", "oracle_id": "same-oracle", "projected_change_pct": -20, "confidence_pct": 70},
+        ])
+        self.assertEqual(len(cross_direction["upside"]), 0)
+        self.assertEqual(len(cross_direction["downside"]), 1)
 
     def test_neutral_forecast_is_not_promoted_to_candidate(self):
         result = classify_market_opportunity({
