@@ -23,17 +23,20 @@ const cardArt = (signal: MarketSignal) => signal.printing_id
   : "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(signal.name) + "&format=image&version=normal";
 
 function OpportunityCard({ signal, owned }: { signal: MarketSignal; owned: boolean }) {
-  const up = signal.signal === "upside_watch";
-  const down = signal.signal === "downside_watch";
+  const actualUp = (signal.change_7d_pct ?? 0) >= 15;
+  const actualDown = (signal.change_7d_pct ?? 0) <= -15;
+  const up = actualUp || signal.signal === "upside_watch";
+  const down = actualDown || signal.signal === "downside_watch";
   const movement = signal.projected_change_pct ?? 0;
   return <article className="opportunity-card">
     <div className="opportunity-art-wrap"><img className="opportunity-art" src={cardArt(signal)} alt={signal.name + " card art"} loading="lazy"/>
-      <span className={"opportunity-direction " + (up ? "up" : down ? "down" : "flat")}>{up ? "Potential spike" : down ? "Potential drop" : "Watch"}</span>
+      <span className={"opportunity-direction " + (up ? "up" : down ? "down" : "flat")}>{actualUp ? "Already spiking" : actualDown ? "Already dropping" : up ? "Potential spike" : down ? "Potential drop" : "Watch"}</span>
     </div>
     <div className="opportunity-content">
       <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing") .toUpperCase()} · {signal.observations || 0} price observations</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
       <div className="opportunity-prices"><span><small>Market now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day model</small><b>{money(signal.projected_price)}</b></span><span><small>7-day move</small><b>{signal.change_7d_pct == null ? "—" : (signal.change_7d_pct > 0 ? "+" : "") + signal.change_7d_pct.toFixed(1) + "%"}</b></span></div>
       <div className="opportunity-reasons"><b>Why MERX is watching</b>
+        {actualUp || actualDown ? <p>• Real market move: {signal.change_7d_pct! > 0 ? "+" : ""}{signal.change_7d_pct!.toFixed(1)}% over the last 7 days.</p> : null}
         {(signal.drivers?.length ? signal.drivers : ["Price history is accumulating; no validated directional driver yet."]).map((reason, index) => <p key={index}>• {reason}</p>)}
         {signal.news_catalysts?.slice(0, 3).map((item) => <p className="opportunity-catalyst" key={item.url}>• {item.label}: <a href={item.url} target="_blank" rel="noreferrer">{item.title} ↗</a>{item.historical_prior ? " · Prior " + item.historical_prior.samples + "-sample 7-day category outcome: " + (item.historical_prior.average_change_pct > 0 ? "+" : "") + item.historical_prior.average_change_pct.toFixed(1) + "% average" : ""}</p>)}
       </div>
@@ -80,11 +83,11 @@ export default function Home() {
   }, []);
 
   const ranked = useMemo(() => [...signals].sort((a, b) => Math.abs(b.projected_change_pct || 0) - Math.abs(a.projected_change_pct || 0)), [signals]);
-  const filtered = ranked.filter((item) => filter === "all" || (filter === "spikes" ? item.signal === "upside_watch" : item.signal === "downside_watch"));
+  const filtered = ranked.filter((item) => filter === "all" || (filter === "spikes" ? item.signal === "upside_watch" || (item.change_7d_pct ?? 0) >= 15 : item.signal === "downside_watch" || (item.change_7d_pct ?? 0) <= -15));
   const owned = filtered.filter((item) => ownedNames.has(item.name.toLowerCase().trim()));
   const watch = filtered.filter((item) => !ownedNames.has(item.name.toLowerCase().trim()));
-  const spikes = ranked.filter((item) => item.signal === "upside_watch").length;
-  const drops = ranked.filter((item) => item.signal === "downside_watch").length;
+  const spikes = ranked.filter((item) => item.signal === "upside_watch" || (item.change_7d_pct ?? 0) >= 15).length;
+  const drops = ranked.filter((item) => item.signal === "downside_watch" || (item.change_7d_pct ?? 0) <= -15).length;
 
   return <main className="shell dashboard-shell">
     <header className="topbar">
