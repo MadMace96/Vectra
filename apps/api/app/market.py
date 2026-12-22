@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now
-from app.signals import apply_news_catalysts, evaluate_price_series
+from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -381,7 +381,50 @@ async def get_market_research(
     }
 
 
-@router.get("/signals")
+
+
+@router.get("/evaluation")
+def evaluate_market_model(
+    days: int = Query(default=365, ge=60, le=1825),
+    limit: int = Query(default=200, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Retrospective walk-forward accuracy using only observations captured by MERX."""
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
+    tracked = list(db.scalars(
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
+        .order_by(TrackedPrinting.last_seen_at.desc()).limit(limit)
+    ).all())
+    evaluations = []
+    for printing in tracked:
+        rows = list(db.scalars(
+            select(PriceObservation)
+            .where(PriceObservation.scryfall_id == printing.scryfall_id, PriceObservation.observed_on >= cutoff)
+            .order_by(PriceObservation.observed_on.asc())
+        ).all())
+        points = [{"date": row.observed_on, "price": float(row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd) if row.market_usd is not None or row.foil_usd is not None or row.etched_usd is not None else None} for row in rows]
+        result = backtest_price_series(printing.name, points, horizon_days=30)
+        if result["evaluated_forecasts"]:
+            result["printing_id"] = printing.scryfall_id
+            result["set_code"] = printing.set_code
+            evaluations.append(result)
+    total = sum(item["evaluated_forecasts"] for item in evaluations)
+    directional_total = sum(item["directional_samples"] for item in evaluations)
+    correct = sum(round((item["directional_accuracy_pct"] or 0) * item["directional_samples"] / 100) for item in evaluations)
+    weighted_errors = sum((item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
+    return {
+        "horizon_days": 30,
+        "tracked_printings_checked": len(tracked),
+        "printings_with_backtest": len(evaluations),
+        "evaluated_forecasts": total,
+        "directional_samples": directional_total,
+        "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
+        "mean_absolute_error_pct": round(weighted_errors / total, 2) if total else None,
+        "method": "Walk-forward retrospective evaluation: each forecast uses only earlier observations, then compares its 30-day projection with the first available observation on or after day 30. This is historical fit, not a guarantee of future performance.",
+        "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
+        "status": "ready" if total else "collecting_history",
+    }
+\n\n@router.get("/signals")
 async def get_market_signals(
     limit: int = Query(default=50, ge=1, le=200),
     days: int = Query(default=90, ge=7, le=365),
