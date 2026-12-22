@@ -79,5 +79,29 @@ class PriceSignalTests(unittest.TestCase):
         self.assertEqual(result["projected_price"], 10.0)
 
 
+    def test_catalyst_adjustment_blends_with_prospective_category_history(self):
+        today = date(2026, 12, 21)
+        base = evaluate_price_series("Sol Ring", [
+            {"date": today - timedelta(days=13-i), "price": 10.0} for i in range(14)
+        ], today)
+        article = {
+            "title": "Sol Ring reprinted",
+            "summary": "New supply is coming.",
+            "url": "https://example.com/reprint-history",
+            "category": "reprint_watch",
+            "matched_cards": ["Sol Ring"],
+            "match_type": "title_mention",
+            "published_at": today.isoformat(),
+        }
+        heuristic_only = apply_news_catalysts(base.copy(), [article], "Sol Ring", today)
+        calibrated = apply_news_catalysts(
+            base.copy(), [article], "Sol Ring", today,
+            {"reprint_watch": {"samples": 12, "average_change_pct": -8.0, "positive_share_pct": 16.7}},
+        )
+        self.assertLess(calibrated["news_catalyst_score"], heuristic_only["news_catalyst_score"])
+        self.assertIn("history-calibrated", calibrated["news_catalysts"][0]["label"])
+        self.assertEqual(calibrated["news_catalysts"][0]["historical_prior"]["samples"], 12)
+
+
 if __name__ == "__main__":
     unittest.main()
