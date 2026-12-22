@@ -117,6 +117,18 @@ class HistoricalArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid entries"):
             self.archive.read_observations(["printing-a"], date(2026, 7, 1), date(2026, 7, 31))
 
+
+    def test_rejects_month_manifest_count_mismatch(self):
+        self.archive.write_month_partition(date(2026, 7, 1), [self.row])
+        objects = self._connect_written_objects_for_readback()
+        key = self.archive.month_manifest_key(date(2026, 7, 1))
+        manifest = json.loads(objects[key])
+        manifest["row_count"] = 2
+        objects[key] = json.dumps(manifest).encode()
+
+        with self.assertRaisesRegex(ValueError, "counts do not match"):
+            self.archive.read_observations(["printing-a"], date(2026, 7, 1), date(2026, 7, 31))
+
     def test_exporter_month_parser_and_year_rollover(self):
         self.assertEqual(parse_month("2026-12"), date(2026, 12, 1))
         self.assertEqual(next_month(date(2026, 12, 1)), date(2027, 1, 1))
