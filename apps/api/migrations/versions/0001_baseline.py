@@ -15,42 +15,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Existing deployments already have most or all of these tables. On a new
-    # database this creates the current model set; on existing databases it
-    # creates only missing tables and leaves existing data untouched.
-    from app.database import Base
-    import app.models  # noqa: F401
-    import app.competitive_models  # noqa: F401
-    import app.card_intelligence_models  # noqa: F401
-    import app.market_driver_models  # noqa: F401
-
+    # Existing deployments already have these model tables. The application
+    # bootstraps missing baseline tables before stamping/upgrading; this revision
+    # only records the two additive schema fixes from the legacy startup path.
     bind = op.get_bind()
-    # Pin this list to the schema that existed when the baseline was authored.
-    # New tables must arrive through later Alembic revisions; otherwise a fresh
-    # install would have them created here before their own migration runs.
-    baseline_table_names = (
-        "tracked_printings",
-        "price_observations",
-        "cardbase_import_jobs",
-        "cardbase_import_states",
-        "external_price_observations",
-        "market_news_events",
-        "market_ingestion_runs",
-        "competitive_events",
-        "competitive_decks",
-        "competitive_deck_cards",
-        "card_oracle_profiles",
-        "card_printing_profiles",
-        "card_oracle_snapshots",
-        "card_collectible_profiles",
-        "card_cultural_signals",
-        "card_market_driver_observations",
-    )
-    missing_models = [name for name in baseline_table_names if name not in Base.metadata.tables]
-    if missing_models:
-        raise RuntimeError(f"Baseline models are missing: {', '.join(missing_models)}")
-    baseline_tables = [Base.metadata.tables[name] for name in baseline_table_names]
-    Base.metadata.create_all(bind=bind, tables=baseline_tables)
     inspector = inspect(bind)
     tables = set(inspector.get_table_names())
 
