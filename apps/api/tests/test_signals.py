@@ -55,7 +55,10 @@ class PriceSignalTests(unittest.TestCase):
 
     def test_sparse_ninety_day_history_does_not_claim_a_reliable_price_range(self):
         today = date(2026, 12, 22)
-        points = [{"date": today - timedelta(days=89), "price": 10.0}]
+        points = [
+            {"date": today - timedelta(days=90), "price": 9.0},
+            {"date": today - timedelta(days=89), "price": 10.0},
+        ]
         points.extend(
             {"date": today - timedelta(days=7 - index), "price": 11.0 + index * 0.1}
             for index in range(8)
