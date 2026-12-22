@@ -9,8 +9,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
+
+
+class MarketUniverseCoverageTests(unittest.TestCase):
+    def test_discovery_includes_commander_and_major_competitive_formats(self):
+        queries = [item["q"] for item in MARKET_UNIVERSE_QUERIES]
+        for fmt in ("standard", "pioneer", "modern", "legacy", "pauper"):
+            self.assertTrue(any(f"legal:{fmt}" in query for query in queries), fmt)
+        self.assertTrue(any(item["order"] == "edhrec" for item in MARKET_UNIVERSE_QUERIES))
+        self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 2)
+        self.assertEqual(len(queries), 9)
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
