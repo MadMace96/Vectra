@@ -327,14 +327,20 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
     for days in windows:
         cutoff = current_day - timedelta(days=days - 1)
         expressions.extend((
-            func.count(ExternalPriceObservation.id).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"points_{days}d"),
+            func.count(func.distinct(ExternalPriceObservation.observed_on)).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"points_{days}d"),
             func.min(ExternalPriceObservation.observed_on).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"first_{days}d"),
             func.max(ExternalPriceObservation.observed_on).filter(ExternalPriceObservation.observed_on >= cutoff).label(f"last_{days}d"),
         ))
+    normalized_finish = case(
+        (ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil")), "normal"),
+        (ExternalPriceObservation.finish == "foil", "foil"),
+        (ExternalPriceObservation.finish == "etched", "etched"),
+        else_="other",
+    )
     rows = db.execute(
         select(
             ExternalPriceObservation.scryfall_id,
-            ExternalPriceObservation.finish,
+            normalized_finish.label("finish"),
             *expressions,
         )
         .select_from(ExternalPriceObservation)
@@ -347,7 +353,7 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
             ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
             ExternalPriceObservation.observed_on >= current_day - timedelta(days=179),
         )
-        .group_by(ExternalPriceObservation.scryfall_id, ExternalPriceObservation.finish)
+        .group_by(ExternalPriceObservation.scryfall_id, normalized_finish)
     ).all()
 
     finish_priority = {"normal": 0, "nonfoil": 0, "non-foil": 0, "foil": 1, "etched": 2}
