@@ -497,8 +497,8 @@ def _research_category(text: str) -> str:
     return "market_commentary"
 
 
-@router.get("/research")
-async def get_market_research(
+@router.post("/research/collect", dependencies=[Depends(require_ingestion_token)])
+async def collect_market_research(
     limit: int = Query(default=10, ge=1, le=30),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -630,6 +630,47 @@ async def get_market_research(
 
 
 
+@router.get("/research")
+def get_market_research(
+    limit: int = Query(default=10, ge=1, le=30),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the persisted research archive without making external requests or writes."""
+    events = list(db.scalars(
+        select(NewsEvent).order_by(NewsEvent.first_seen_at.desc()).limit(limit)
+    ).all())
+    articles = []
+    for event in events:
+        matched_printings = event.matched_printings if isinstance(event.matched_printings, list) else []
+        matched_cards = list(dict.fromkeys(
+            str(ref.get("name") or "").strip()
+            for ref in matched_printings
+            if isinstance(ref, dict) and ref.get("name")
+        ))
+        articles.append({
+            "title": event.title,
+            "url": event.url,
+            "source": event.source,
+            "published_at": event.published_at.isoformat() if event.published_at else None,
+            "summary": event.summary or "",
+            "category": event.category,
+            "matched_cards": matched_cards,
+            "matched_printings": matched_printings,
+            "match_type": event.match_type,
+            "catalyst_label": "Potential catalyst" if matched_cards else "Market research",
+        })
+    archived_total = int(db.scalar(select(func.count()).select_from(NewsEvent)) or 0)
+    return {
+        "sources": [source for source, _ in RESEARCH_FEEDS],
+        "tracked_names_checked": 0,
+        "new_events_archived": 0,
+        "total_archived_events": archived_total,
+        "archive_note": "first_seen_at records when Vectra Optima first observed an item; older publication dates are not treated as historical market observations.",
+        "articles": articles,
+        "feed_errors": [],
+        "note": "Read-only view of previously collected research. Article mentions are leads, not proof of causation.",
+        "collection_status": "read_only",
+    }
 
 
 @router.get("/catalysts/evaluation")
@@ -1057,7 +1098,7 @@ async def get_market_signals(
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
         signals.append(signal)
-    research = await get_market_research(limit=30, db=db)
+    research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
     catalyst_priors = load_catalyst_category_priors(db)
     for item in signals:
