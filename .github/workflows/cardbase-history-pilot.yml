@@ -4,10 +4,6 @@ name: MTGJSON history expansion
 on:
   schedule:
     - cron: "30 3 * * 1"
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/cardbase-history-pilot.yml"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +32,7 @@ jobs:
         env:
           VECTRA_API_URL: https://merx-api-production.up.railway.app
           VECTRA_API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
-          MTGJSON_SCOPE_LIMIT: 200
+          MTGJSON_SCOPE_LIMIT: 100
         run: python scripts/import_mtgjson_history.py
       - name: Refresh supply metrics for the expanded cohort
         env:
