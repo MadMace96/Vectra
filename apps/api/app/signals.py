@@ -283,6 +283,22 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
     change30 = _pct_change(p30, latest) if p30 is not None else None
     change90 = _pct_change(p90, latest) if p90 is not None else None
 
+    # A full 90-day range is separate from a 90-day trend anchor. Do not
+    # present a partial history as a complete trading range.
+    has_full_90d_range = (latest_date - start_date).days >= 89
+    range_points_90d = [
+        point for point in clean
+        if point["date"] >= latest_date.fromordinal(latest_date.toordinal() - 89)
+    ] if has_full_90d_range else []
+    high_90d = max((point["price"] for point in range_points_90d), default=None)
+    low_90d = min((point["price"] for point in range_points_90d), default=None)
+    drawdown_90d = _pct_change(high_90d, latest) if high_90d is not None else None
+    range_position_90d = (
+        (latest - low_90d) / (high_90d - low_90d) * 100.0
+        if high_90d is not None and low_90d is not None and high_90d > low_90d
+        else None
+    )
+
     returns = []
     for previous, current in zip(clean, clean[1:]):
         if previous["price"] > 0:
@@ -325,6 +341,10 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         "change_7d_pct": round(change7, 1) if change7 is not None else None,
         "change_30d_pct": round(change30, 1) if change30 is not None else None,
         "change_90d_pct": round(change90, 1) if change90 is not None else None,
+        "price_high_90d": round(high_90d, 2) if high_90d is not None else None,
+        "price_low_90d": round(low_90d, 2) if low_90d is not None else None,
+        "drawdown_from_90d_high_pct": round(drawdown_90d, 1) if drawdown_90d is not None else None,
+        "range_position_90d_pct": round(range_position_90d, 1) if range_position_90d is not None else None,
         "volatility_pct": round(volatility, 1),
         "confidence_pct": confidence,
         "observations": len(clean),

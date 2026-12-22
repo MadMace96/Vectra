@@ -23,6 +23,34 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIsNotNone(result["change_90d_pct"])
         self.assertGreater(result["change_90d_pct"], 0)
 
+    def test_full_ninety_day_range_reports_high_drawdown_and_position(self):
+        today = date(2026, 12, 21)
+        points = []
+        for index in range(100):
+            day = today - timedelta(days=99 - index)
+            price = 10 + index * 0.1 if index < 75 else 17.5 - (index - 75) * 0.12
+            points.append({"date": day, "price": price})
+        result = evaluate_price_series("Pullback Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertIsNotNone(result["price_high_90d"])
+        self.assertIsNotNone(result["price_low_90d"])
+        self.assertLess(result["drawdown_from_90d_high_pct"], 0)
+        self.assertGreaterEqual(result["range_position_90d_pct"], 0)
+        self.assertLessEqual(result["range_position_90d_pct"], 100)
+
+    def test_partial_history_does_not_claim_a_full_ninety_day_price_range(self):
+        today = date(2026, 12, 21)
+        points = [
+            {"date": today - timedelta(days=29 - index), "price": 10 + index * 0.1}
+            for index in range(30)
+        ]
+        result = evaluate_price_series("Short Range Card", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertIsNone(result["price_high_90d"])
+        self.assertIsNone(result["price_low_90d"])
+        self.assertIsNone(result["drawdown_from_90d_high_pct"])
+        self.assertIsNone(result["range_position_90d_pct"])
+
     def test_positive_momentum_produces_upside_watch(self):
         today = date(2026, 12, 21)
         points = [{"date": today - timedelta(days=13-i), "price": 10 + i * 0.4} for i in range(14)]

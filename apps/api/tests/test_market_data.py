@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, build_canonical_market_series, build_market_signals_payload, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 
 
@@ -34,6 +34,22 @@ class BatchedPriceHistoryTests(unittest.TestCase):
     def tearDown(self):
         self.session.close()
         self.engine.dispose()
+
+    def test_signal_builder_keeps_ninety_day_anchor_and_staleness_buffer(self):
+        captured = {}
+
+        def fake_history(db, printing_ids, cutoff):
+            captured["cutoff"] = cutoff
+            return {}
+
+        with patch("app.market.load_price_history_by_printing", side_effect=fake_history), patch(
+            "app.market.get_market_research", return_value={"articles": [], "feed_errors": []}
+        ), patch("app.market.load_catalyst_category_priors", return_value={}):
+            payload = build_market_signals_payload(self.session, days=90)
+
+        today = datetime.now(timezone.utc).date()
+        self.assertEqual((today - captured["cutoff"]).days, 97)
+        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0})
 
     def test_groups_ordered_history_for_multiple_printings(self):
         grouped = load_price_history_by_printing(
