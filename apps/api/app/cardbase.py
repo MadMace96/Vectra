@@ -21,6 +21,7 @@ router = APIRouter(
 CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices"
 MAX_BATCH_SIZE = 25
 REQUEST_INTERVAL_SECONDS = 1.1
+MAX_CONCURRENT_REQUESTS = 5
 _import_lock = asyncio.Lock()
 _worker_scheduled = False
 _watchdog_task: asyncio.Task | None = None
@@ -176,6 +177,37 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     }
 
 
+class _RequestPacer:
+    """Space request starts to stay below Cardbase's 60/minute limit."""
+    def __init__(self, interval_seconds: float) -> None:
+        self.interval_seconds = interval_seconds
+        self._last_started = 0.0
+        self._lock = asyncio.Lock()
+
+    async def wait_turn(self) -> None:
+        async with self._lock:
+            loop = asyncio.get_running_loop()
+            delay = self.interval_seconds - (loop.time() - self._last_started)
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._last_started = loop.time()
+
+
+async def _fetch_cardbase_response(
+    client: httpx.AsyncClient,
+    printing: TrackedPrinting,
+    headers: dict[str, str],
+    semaphore: asyncio.Semaphore,
+    pacer: _RequestPacer,
+) -> httpx.Response:
+    async with semaphore:
+        await pacer.wait_turn()
+        return await client.get(
+            CARDBASE_PRICE_URL.format(scryfall_id=printing.scryfall_id),
+            headers=headers,
+        )
+
+
 async def _import_batch(
     db: Session,
     limit: int,
@@ -208,34 +240,58 @@ async def _import_batch(
             "message": "No pending printings remain in this import pass.",
         }
 
-    attempted_count = 0
+    attempted_count = len(candidates)
     completed_count = 0
     failed_count = 0
     inserted_total = 0
     updated_total = 0
     point_total = 0
+    rate_limited = False
     errors: list[dict[str, str]] = []
 
-    async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
-        for index, printing in enumerate(candidates):
-            state = db.get(CardbaseImportState, printing.scryfall_id)
-            if state is None:
-                state = CardbaseImportState(scryfall_id=printing.scryfall_id, status="running")
-                db.add(state)
-            state.status = "running"
-            state.attempted_at = utc_now()
-            state.error_message = None
-            db.commit()
-            attempted_count += 1
+    # Commit checkpoints before network calls. If the process is interrupted,
+    # running rows are eligible for retry by the next worker.
+    for printing in candidates:
+        state = db.get(CardbaseImportState, printing.scryfall_id)
+        if state is None:
+            state = CardbaseImportState(scryfall_id=printing.scryfall_id, status="running")
+            db.add(state)
+        state.status = "running"
+        state.attempted_at = utc_now()
+        state.error_message = None
+    db.commit()
 
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+    pacer = _RequestPacer(REQUEST_INTERVAL_SECONDS)
+
+    async with httpx.AsyncClient(
+        timeout=25,
+        follow_redirects=True,
+        limits=httpx.Limits(max_connections=MAX_CONCURRENT_REQUESTS, max_keepalive_connections=MAX_CONCURRENT_REQUESTS),
+    ) as client:
+        responses = await asyncio.gather(
+            *(_fetch_cardbase_response(client, printing, headers, semaphore, pacer) for printing in candidates),
+            return_exceptions=True,
+        )
+
+        # Network requests are concurrent; all database writes stay sequential
+        # on the single SQLAlchemy Session.
+        for printing, result in zip(candidates, responses):
+            state = db.get(CardbaseImportState, printing.scryfall_id)
             try:
-                response = await client.get(
-                    CARDBASE_PRICE_URL.format(scryfall_id=printing.scryfall_id),
-                    headers=headers,
-                )
+                if isinstance(result, BaseException):
+                    raise result
+                response = result
                 if response.status_code == 429:
                     retry_after = response.headers.get("Retry-After", "unknown")
-                    raise RuntimeError(f"Cardbase rate limit reached (Retry-After: {retry_after}). Resume this batch later.")
+                    rate_limited = True
+                    message = f"Cardbase rate limit reached (Retry-After: {retry_after}); this printing is queued for retry."
+                    state.status = "pending"
+                    state.error_message = message[:1000]
+                    state.attempted_at = utc_now()
+                    db.commit()
+                    errors.append({"scryfall_id": printing.scryfall_id, "error": message[:220]})
+                    continue
                 if response.status_code in (401, 403):
                     raise HTTPException(status_code=502, detail="Cardbase rejected the configured API key. Check the Railway CARDBASE_API_KEY value.")
                 response.raise_for_status()
@@ -278,14 +334,9 @@ async def _import_batch(
                 db.commit()
                 failed_count += 1
                 errors.append({"scryfall_id": printing.scryfall_id, "error": str(exc)[:220]})
-                if "rate limit" in str(exc).lower():
-                    break
-
-            if index + 1 < len(candidates):
-                await asyncio.sleep(REQUEST_INTERVAL_SECONDS)
 
     return {
-        "status": "partial" if failed_count else "completed",
+        "status": "rate_limited" if rate_limited else "partial" if failed_count else "completed",
         "attempted": attempted_count,
         "completed": completed_count,
         "failed": failed_count,
@@ -298,7 +349,6 @@ async def _import_batch(
         "resume": "Call this endpoint again to continue. Completed printings are skipped; pass retry_failed=true to retry failed printings.",
         "price_unit_policy": "Raw Cardbase values are preserved as supplied. No currency or minor-unit conversion is assumed.",
     }
-
 
 @router.post("/import", dependencies=[Depends(require_ingestion_token)])
 async def import_cardbase_history(
