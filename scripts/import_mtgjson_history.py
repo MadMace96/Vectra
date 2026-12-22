@@ -45,15 +45,13 @@ def download_file(session: requests.Session, url: str, destination: Path) -> int
     return size
 
 
-def load_build_date(session: requests.Session) -> date:
-    response = session.get(f"{MTGJSON_BASE}/Meta.json", timeout=(10, 60))
-    response.raise_for_status()
-    payload = response.json()
-    meta = payload.get("meta") or {}
-    data = payload.get("data") or {}
-    raw_date = meta.get("date") or data.get("date")
+def load_prices_build_date(prices_path: Path) -> date:
+    # Read only the small top-level metadata object before streaming the large data map.
+    with gzip.open(prices_path, "rb") as source:
+        metadata = next(ijson.items(source, "meta"), {})
+    raw_date = (metadata or {}).get("date")
     if not raw_date:
-        raise RuntimeError("MTGJSON Meta.json did not include a build date.")
+        raise RuntimeError("MTGJSON AllPrices file did not include a build date.")
     return date.fromisoformat(str(raw_date)[:10])
 
 
@@ -171,11 +169,6 @@ def main() -> None:
         raise RuntimeError(f"Cardbase job {job_id} has no saved printing scope.")
     print(f"Using Cardbase job {job_id}: {len(printings)} printings.")
 
-    source_build_date = load_build_date(session)
-    today = date.today()
-    if source_build_date < today - timedelta(days=7):
-        raise RuntimeError(f"MTGJSON build is stale: {source_build_date.isoformat()}.")
-
     set_codes = load_scryfall_set_codes(session, printings)
     uuid_to_scryfall = map_mtgjson_uuids(session, printings, set_codes)
     if not uuid_to_scryfall:
@@ -186,6 +179,11 @@ def main() -> None:
         prices_path = Path(temp_dir) / "AllPrices.json.gz"
         compressed_bytes = download_file(session, BULK_PRICES_URL, prices_path)
         print(f"Downloaded MTGJSON AllPrices: {compressed_bytes / (1024 * 1024):.1f} MiB compressed.")
+        source_build_date = load_prices_build_date(prices_path)
+        today = date.today()
+        if source_build_date < today - timedelta(days=7):
+            raise RuntimeError(f"MTGJSON build is stale: {source_build_date.isoformat()}.")
+        print(f"MTGJSON AllPrices build date: {source_build_date.isoformat()}.")
         points = extract_tcgplayer_points(prices_path, uuid_to_scryfall, source_build_date)
 
     if not points:
