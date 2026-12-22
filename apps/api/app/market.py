@@ -243,6 +243,45 @@ def load_price_history_by_printing(
     return grouped
 
 
+def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, Any]:
+    """Build one finish-consistent USD price series for signals and backtests.
+
+    Prefer the regular/nonfoil market series when it exists anywhere in the
+    history. Fall back to foil, then etched, only when the preferred finish has
+    no usable observations at all. Never switch finishes to fill individual
+    daily gaps: that can create artificial price jumps.
+    """
+    finish_fields = (
+        ("normal", "market_usd"),
+        ("foil", "foil_usd"),
+        ("etched", "etched_usd"),
+    )
+    selected_finish = None
+    selected_field = None
+    for finish, field in finish_fields:
+        if any(getattr(row, field, None) is not None for row in history):
+            selected_finish, selected_field = finish, field
+            break
+
+    if selected_field is None:
+        return {"finish": None, "points": []}
+
+    points = []
+    for row in sorted(history, key=lambda item: item.observed_on):
+        value = getattr(row, selected_field, None)
+        if value is None:
+            continue
+        try:
+            price = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if price <= 0:
+            continue
+        points.append({"date": row.observed_on, "price": price})
+
+    return {"finish": selected_finish, "points": points}
+
+
 @router.get("/status", dependencies=[Depends(require_ingestion_token)])
 def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
@@ -1012,8 +1051,8 @@ def evaluate_market_model(
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
         rows = histories.get(printing.scryfall_id, [])
-        points = [{"date": row.observed_on, "price": float(row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd) if row.market_usd is not None or row.foil_usd is not None or row.etched_usd is not None else None} for row in rows]
-        result = backtest_price_series(printing.name, points, horizon_days=30)
+        series = build_canonical_market_series(rows)
+        result = backtest_price_series(printing.name, series["points"], horizon_days=30)
         if result["evaluated_forecasts"]:
             result["printing_id"] = printing.scryfall_id
             result["set_code"] = printing.set_code
@@ -1093,8 +1132,9 @@ async def get_market_signals(
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
         observations = histories.get(printing.scryfall_id, [])
-        points = [{"date": row.observed_on, "price": float(row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd) if row.market_usd is not None or row.foil_usd is not None or row.etched_usd is not None else None} for row in observations]
-        signal = evaluate_price_series(printing.name, points, datetime.now(timezone.utc).date())
+        series = build_canonical_market_series(observations)
+        signal = evaluate_price_series(printing.name, series["points"], datetime.now(timezone.utc).date())
+        signal["price_finish"] = series["finish"]
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
         signals.append(signal)
