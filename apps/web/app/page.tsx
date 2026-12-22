@@ -33,7 +33,7 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
   const predictedDown = signal.signal === "downside_watch";
   const predictability = predictedUp ? evaluation?.up_directional_accuracy_pct : predictedDown ? evaluation?.down_directional_accuracy_pct : null;
   const predictabilitySamples = predictedUp ? evaluation?.up_directional_samples || 0 : predictedDown ? evaluation?.down_directional_samples || 0 : 0;
-  const errorBand = evaluation?.forecast_error_p80_pct;
+  const errorBand = evaluation?.forecast_error_p80_pct == null ? null : evaluation.forecast_error_p80_pct + Math.abs(signal.news_catalyst_score || 0);
   const rangeLowChange = errorBand == null ? null : Math.max(-99, movement - errorBand);
   const rangeHighChange = errorBand == null ? null : movement + errorBand;
   const rangeLowPrice = rangeLowChange == null || signal.latest_price == null ? null : signal.latest_price * (1 + rangeLowChange / 100);
