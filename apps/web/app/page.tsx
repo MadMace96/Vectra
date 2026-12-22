@@ -59,6 +59,7 @@ export default function Home() {
   const [ownedNames, setOwnedNames] = useState<Set<string>>(new Set());
   const [signals, setSignals] = useState<MarketSignal[]>([]);
   const [signalsStatus, setSignalsStatus] = useState("Loading market opportunities…");
+  const [forecastWarmup, setForecastWarmup] = useState("");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
   const [evaluation, setEvaluation] = useState<ModelEvaluation | null>(null);
@@ -82,6 +83,21 @@ export default function Home() {
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
         setSignalsStatus((result.candidate_counts?.upside ?? rows.filter((item) => item.opportunity_direction === "upside").length) + " upside · " + (result.candidate_counts?.downside ?? rows.filter((item) => item.opportunity_direction === "downside").length) + " downside candidates");
+        const analyzed = Number(result.tracked ?? 0);
+        const ready = Number(result.forecast_ready ?? 0);
+        const reasons = result.insufficient_data_reasons && typeof result.insufficient_data_reasons === "object"
+          ? result.insufficient_data_reasons as Record<string, number> : {};
+        const minimumHistory = Object.entries(reasons).find(([reason]) => reason.includes("7 observations across 7 calendar days"));
+        const noHistory = Object.entries(reasons).find(([reason]) => reason.includes("No valid market observations"));
+        if (ready === 0 && analyzed > 0 && minimumHistory) {
+          setForecastWarmup(`Fresh price history is rebuilding. 0 of ${analyzed.toLocaleString()} tracked printings currently meet the seven-observation, seven-day minimum; ${minimumHistory[1].toLocaleString()} need more recent observations.`);
+        } else if (ready === 0 && analyzed > 0 && noHistory) {
+          setForecastWarmup(`Fresh price history is rebuilding. ${noHistory[1].toLocaleString()} tracked printings do not yet have usable recent price observations.`);
+        } else if (ready < analyzed && analyzed > 0) {
+          setForecastWarmup(`${ready.toLocaleString()} of ${analyzed.toLocaleString()} tracked printings currently have enough recent history for a forecast.`);
+        } else {
+          setForecastWarmup("");
+        }
         const articles = Array.isArray(result.research_articles) ? result.research_articles as ResearchArticle[] : [];
         setResearch(articles);
         setResearchStatus(result.research_status || "Research feed checked");
@@ -125,7 +141,7 @@ export default function Home() {
       {filtered.length ? <>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>In your collection</h3><span>{owned.length} cards</span></div>{owned.length ? <div className="opportunity-grid">{owned.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned evaluation={evaluation}/> )}</div> : <p className="dashboard-empty compact-empty">No current signals for your cards.</p>}</div>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Other opportunities</h3><span>{watch.length} cards</span></div>{watch.length ? <div className="opportunity-grid">{watch.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={false} evaluation={evaluation}/>)}</div> : <p className="dashboard-empty compact-empty">No other signals right now.</p>}</div>
-      </> : <div className="dashboard-empty"><h3>No signals yet</h3><p>More price history is needed before Vectra Optima can make a useful estimate.</p></div>}
+      </> : <div className="dashboard-empty">{ranked.length === 0 ? <><h3>Building a reliable shortlist</h3><p>{forecastWarmup || "No cards currently meet the candidate requirements. Fresh price history is still being evaluated."}</p></> : <><h3>No candidates in this direction</h3><p>There are no current candidates in this category. The other direction may still have opportunities.</p></>}</div>}
     </section>
 
     <section className="dashboard-lower-grid market-lower-grid">
