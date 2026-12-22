@@ -46,6 +46,22 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertEqual(result["articles"][0]["matched_cards"], ["Example Card"])
         self.assertEqual(result["articles"][0]["match_type"], "title_mention")
 
+    def test_market_status_exposes_read_only_pipeline_stage_checkpoints(self):
+        from app.market import market_status
+
+        with patch.object(self.session, "commit") as commit:
+            result = market_status(db=self.session)
+
+        commit.assert_not_called()
+        pipeline = result["pipeline"]
+        self.assertIsNone(pipeline["cardbase"]["latest_job"])
+        self.assertFalse(pipeline["cardbase"]["worker_lease"]["active"])
+        self.assertEqual(pipeline["research"]["archived_events"], 1)
+        self.assertEqual(pipeline["supply"]["oracle_profiles"], 0)
+        self.assertEqual(pipeline["forecast_snapshots"]["total_snapshot_rows"], 0)
+        self.assertIsNone(pipeline["forecast_snapshots"]["latest_run"])
+        self.assertNotIn("owner_token", str(pipeline))
+
     def test_external_collection_is_a_separate_authenticated_post_route(self):
         routes = {
             (route.path, method)
