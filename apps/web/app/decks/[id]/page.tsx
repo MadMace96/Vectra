@@ -6,6 +6,11 @@ import { useParams } from "next/navigation";
 type Printing = {
   id?: string;
   set_name?: string;
+  set_code?: string;
+  collector_number?: string;
+  rarity?: string;
+  released_at?: string;
+  finishes?: string[];
   mana_cost?: string;
   cmc?: number;
   type_line?: string;
@@ -38,6 +43,8 @@ export default function DecksPage() {
   const [deckSort, setDeckSort] = useState("name");
   const [deckView, setDeckView] = useState<"grid" | "list">("grid");
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
+  const [availablePrintings, setAvailablePrintings] = useState<Printing[]>([]);
+  const [printingsLoading, setPrintingsLoading] = useState(false);
 
   useEffect(() => {
     try {
@@ -84,6 +91,34 @@ export default function DecksPage() {
     return () => { cancelled = true; };
   }, [ready, decks, priceLookupAttempted]);
 
+
+  useEffect(() => {
+    if (!selectedCard) { setAvailablePrintings([]); return; }
+    let cancelled = false;
+    setPrintingsLoading(true);
+    fetch("/api/scryfall/printings?name=" + encodeURIComponent(selectedCard.name))
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load printings.");
+        return Array.isArray(result.printings) ? result.printings as Printing[] : [];
+      })
+      .then((rows) => { if (!cancelled) setAvailablePrintings(rows); })
+      .catch((error) => { if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load printings."); })
+      .finally(() => { if (!cancelled) setPrintingsLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedCard?.name]);
+
+  function chooseDeckPrinting(printing: Printing) {
+    if (!activeId || !selectedCard) return;
+    const updated = { ...selectedCard, printing };
+    setDecks((current) => current.map((deck) => {
+      if (deck.id !== activeId) return deck;
+      const existing = deck.cards?.length ? deck.cards : deckCards;
+      return { ...deck, cards: existing.map((card) => card.name === selectedCard.name ? { ...card, printing } : card) };
+    }));
+    setSelectedCard(updated);
+    setMessage("Updated " + selectedCard.name + " to " + (printing.set_name || "the selected printing") + " in this deck.");
+  }
 
   const activeDeck = decks.find((deck) => deck.id === activeId);
   const deckCards = useMemo(() => activeDeck?.cards?.length ? activeDeck.cards.map((entry) => { const owned = cards.find((card) => card.name === entry.name); return {...entry, printing:entry.printing || owned?.printing}; }) : cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
@@ -197,7 +232,7 @@ export default function DecksPage() {
               {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
             </div>
             <div className="deck-view-toolbar"><div><strong>Deck cards</strong><span>{deckCards.length} unique · {deckSize} total</span></div><div className="deck-view-controls"><label className="control-field"><span>Sort by</span><select value={deckSort} onChange={(event)=>setDeckSort(event.target.value)}><option value="name">Card name</option><option value="mana">Mana value</option><option value="type">Card type</option><option value="price-high">Price: high to low</option><option value="price-low">Price: low to high</option><option value="quantity">Quantity</option></select></label><div className="deck-view-toggle" aria-label="Card view"><button type="button" className={deckView === "grid" ? "active" : ""} onClick={()=>setDeckView("grid")}>Gallery</button><button type="button" className={deckView === "list" ? "active" : ""} onClick={()=>setDeckView("list")}>List</button></div></div></div><div className={deckView === "grid" ? "deck-card-grid" : "deck-card-list"}>{sortedDeckCards.map((card) => <article className={deckView === "grid" ? "deck-card" : "deck-card-row"} key={card.name}><button type="button" className="deck-card-preview" onClick={()=>setSelectedCard(card)} aria-label={"View "+card.name}><img src={imageOf(card)} alt={card.name} loading="lazy"/></button><div className="deck-card-info"><b>{card.name}</b><small>×{card.quantity} · {card.printing?.type_line || "Type unavailable"} · {card.printing?.set_name || "Set unavailable"}</small><small>{card.printing?.cmc !== undefined ? "MV "+card.printing.cmc : "MV unavailable"} · {marketPriceOf(card.printing) ? "$"+Number(marketPriceOf(card.printing)).toFixed(2) : "Price unavailable"}</small></div><button type="button" className="text-button" onClick={() => removeCard(card.name)}>Remove</button></article>)}{deckCards.length === 0 && <p className="small">This deck is empty. Search your collection above and add cards to get started.</p>}</div>
-            {selectedCard && <div className="modal-backdrop" role="presentation" onClick={()=>setSelectedCard(null)}><section className="deck-card-viewer" role="dialog" aria-modal="true" aria-label={selectedCard.name} onClick={(event)=>event.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setSelectedCard(null)} aria-label="Close card viewer">×</button><img className="deck-viewer-art" src={imageOf(selectedCard)} alt={selectedCard.name}/><div className="deck-viewer-details"><div className="eyebrow">Card details</div><h2>{selectedCard.name}</h2><p className="small">{selectedCard.printing?.type_line || "Type unavailable"}</p><p className="small">{selectedCard.printing?.mana_cost || "Mana cost unavailable"} · Mana value {selectedCard.printing?.cmc ?? "—"}</p><p className="small">{selectedCard.printing?.set_name || "Set unavailable"}</p><div className="price-list"><span>Market price <b>{marketPriceOf(selectedCard.printing) ? "$"+Number(marketPriceOf(selectedCard.printing)).toFixed(2) : "Unavailable"}</b></span><span>Quantity <b>×{selectedCard.quantity}</b></span></div><button type="button" className="primary-button" onClick={()=>setSelectedCard(null)}>Back to deck</button></div></section></div>}
+            {selectedCard && <div className="modal-backdrop" role="presentation" onClick={()=>setSelectedCard(null)}><section className="deck-card-viewer" role="dialog" aria-modal="true" aria-label={selectedCard.name} onClick={(event)=>event.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setSelectedCard(null)} aria-label="Close card viewer">×</button><img className="deck-viewer-art" src={imageOf(selectedCard)} alt={selectedCard.name}/><div className="deck-viewer-details"><div className="eyebrow">Card details</div><h2>{selectedCard.name}</h2><p className="small">{selectedCard.printing?.type_line || "Type unavailable"}</p><p className="small">{selectedCard.printing?.mana_cost || "Mana cost unavailable"} · Mana value {selectedCard.printing?.cmc ?? "—"}</p><p className="small">{selectedCard.printing?.set_name || "Set unavailable"}</p><div className="price-list"><span>Market price <b>{marketPriceOf(selectedCard.printing) ? "$"+Number(marketPriceOf(selectedCard.printing)).toFixed(2) : "Unavailable for this printing"}</b></span><span>Quantity <b>×{selectedCard.quantity}</b></span></div><div className="printing-list-head"><h3>Choose owned version for this deck</h3><span>{printingsLoading ? "Loading…" : availablePrintings.length + " printings"}</span></div><p className="small">This changes the printing and valuation for this deck only. Your collection selection and other decks stay unchanged.</p><div className="printing-list">{availablePrintings.map((printing) => <button type="button" className={"printing-option" + (selectedCard.printing?.id === printing.id ? " active" : "")} key={printing.id} onClick={() => chooseDeckPrinting(printing)}><img src={printing.image_uris?.normal || printing.card_faces?.[0]?.image_uris?.normal || imageOf(selectedCard)} alt="" loading="lazy"/><span><b>{printing.set_name || "Unknown set"}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number || "—"} · {printing.rarity || "—"}{printing.finishes?.includes("foil") ? " · Foil" : ""}</small></span><strong>{printing.prices?.usd || printing.prices?.usd_foil || printing.prices?.usd_etched ? "$"+(printing.prices.usd || printing.prices.usd_foil || printing.prices.usd_etched) : "—"}</strong></button>)}</div><button type="button" className="primary-button" onClick={()=>setSelectedCard(null)}>Back to deck</button></div></section></div>}
           </>}
         </section>
       </div>
