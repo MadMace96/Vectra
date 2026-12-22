@@ -33,24 +33,14 @@ class DatabaseMigrationTests(unittest.TestCase):
         finally:
             engine.dispose()
 
-    def test_baseline_does_not_precreate_tables_for_future_revisions(self):
+    def test_baseline_adds_legacy_scope_column_without_losing_existing_rows(self):
         engine = create_engine("sqlite:///:memory:")
+        created = datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat()
         future_table = Table(
             "future_revision_table",
             Base.metadata,
             Column("id", Integer, primary_key=True),
         )
-        try:
-            with patch("app.database.get_engine", return_value=engine):
-                initialize_database()
-            self.assertNotIn("future_revision_table", inspect(engine).get_table_names())
-        finally:
-            Base.metadata.remove(future_table)
-            engine.dispose()
-
-    def test_baseline_adds_legacy_scope_column_without_losing_existing_rows(self):
-        engine = create_engine("sqlite:///:memory:")
-        created = datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat()
         try:
             with engine.begin() as connection:
                 connection.execute(text("""
@@ -85,7 +75,9 @@ class DatabaseMigrationTests(unittest.TestCase):
                 "ix_tracked_printings_scope",
                 {index["name"] for index in inspect(engine).get_indexes("tracked_printings")},
             )
+            self.assertNotIn("future_revision_table", inspect(engine).get_table_names())
         finally:
+            Base.metadata.remove(future_table)
             engine.dispose()
 
 
