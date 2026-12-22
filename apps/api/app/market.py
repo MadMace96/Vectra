@@ -1736,13 +1736,35 @@ def get_forecast_snapshot_evaluation(
             "momentum_final_errors": [],
             "direction_correct": 0,
             "news_overlay_lifts": [],
+            "downside_classifications": {},
         })
         group["snapshot_count"] += 1
+
+        feature_snapshot = snapshot.feature_snapshot or {}
+        snapshot_direction = feature_snapshot.get("opportunity_direction")
+        if snapshot_direction is None:
+            snapshot_direction = "downside" if float(snapshot.projected_change_pct) < 0 else "upside"
+        classification_group = None
+        if snapshot_direction == "downside":
+            dip_type = str(feature_snapshot.get("dip_type") or "unclassified_downside")
+            classification_group = group["downside_classifications"].setdefault(dip_type, {
+                "snapshot_count": 0,
+                "evaluated": 0,
+                "awaiting_price_observation": 0,
+                "actual_changes": [],
+                "absolute_errors": [],
+                "rebounded": 0,
+                "continued_decline": 0,
+                "flat": 0,
+            })
+            classification_group["snapshot_count"] += 1
 
         field = finish_fields.get(snapshot.price_finish)
         if field is None or snapshot.latest_price is None or float(snapshot.latest_price) <= 0:
             group["awaiting_price_observation"] += 1
             awaiting_total += 1
+            if classification_group is not None:
+                classification_group["awaiting_price_observation"] += 1
             continue
 
         target_date = snapshot.as_of + timedelta(days=run.horizon_days)
@@ -1765,6 +1787,8 @@ def get_forecast_snapshot_evaluation(
         if actual_row is None:
             group["awaiting_price_observation"] += 1
             awaiting_total += 1
+            if classification_group is not None:
+                classification_group["awaiting_price_observation"] += 1
             continue
 
         actual_price = float(getattr(actual_row, field))
@@ -1796,6 +1820,16 @@ def get_forecast_snapshot_evaluation(
         group["zero_change_errors"].append(zero_error)
         group["direction_correct"] += int(predicted_direction == actual_direction)
         group["news_overlay_lifts"].append(price_only_error - final_error)
+        if classification_group is not None:
+            classification_group["evaluated"] += 1
+            classification_group["actual_changes"].append(actual_change)
+            classification_group["absolute_errors"].append(final_error)
+            if actual_change > 0:
+                classification_group["rebounded"] += 1
+            elif actual_change < 0:
+                classification_group["continued_decline"] += 1
+            else:
+                classification_group["flat"] += 1
 
     results = []
     evaluated_total = 0
@@ -1829,6 +1863,21 @@ def get_forecast_snapshot_evaluation(
             ) if n else None,
             "directional_accuracy_pct": round(group["direction_correct"] / n * 100, 1) if n else None,
             "news_overlay_mae_lift_pct": round(mean(group["news_overlay_lifts"]), 3) if n else None,
+            "downside_classification_outcomes": [
+                {
+                    "dip_type": dip_type,
+                    "snapshot_count": outcome["snapshot_count"],
+                    "evaluated": outcome["evaluated"],
+                    "awaiting_price_observation": outcome["awaiting_price_observation"],
+                    "mean_actual_change_pct": round(mean(outcome["actual_changes"]), 3) if outcome["evaluated"] else None,
+                    "median_actual_change_pct": round(median(outcome["actual_changes"]), 3) if outcome["evaluated"] else None,
+                    "mean_absolute_error_pct": round(mean(outcome["absolute_errors"]), 3) if outcome["evaluated"] else None,
+                    "30_day_rebound_rate_pct": round(outcome["rebounded"] / outcome["evaluated"] * 100, 1) if outcome["evaluated"] else None,
+                    "30_day_continued_decline_rate_pct": round(outcome["continued_decline"] / outcome["evaluated"] * 100, 1) if outcome["evaluated"] else None,
+                    "30_day_flat_rate_pct": round(outcome["flat"] / outcome["evaluated"] * 100, 1) if outcome["evaluated"] else None,
+                }
+                for dip_type, outcome in sorted(group["downside_classifications"].items())
+            ],
         })
 
     results.sort(key=lambda item: (item["model_version"], item["horizon_days"]))
@@ -1840,5 +1889,5 @@ def get_forecast_snapshot_evaluation(
         "awaiting_price_observation": awaiting_total,
         "outcome_grace_days": 7,
         "groups": results,
-        "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after the target date. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
+        "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after the target date. Downside classification rebound means the 30-day observed price finished above the snapshot price; continued decline means it finished below. These are descriptive rates, not proof of causation or investment probabilities, and require adequate sample counts. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
     }
