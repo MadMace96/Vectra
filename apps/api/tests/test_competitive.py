@@ -100,8 +100,8 @@ class CompetitiveParsingTests(unittest.TestCase):
             "startDate": time.time() - 86400,
             "topCut": 8,
             "standings": [
-                {"id": "player-a", "standing": 1, "decklist": "4 Lightning Bolt\\n4 Monastery Swiftspear"},
-                {"id": "player-b", "standing": 2, "decklist": "4 Lightning Bolt\\n4 Monastery Swiftspear"},
+                {"id": "player-a", "standing": 1, "decklist": "4 Lightning Bolt\n4 Monastery Swiftspear"},
+                {"id": "player-b", "standing": 2, "decklist": "4 Lightning Bolt\n4 Monastery Swiftspear"},
                 {"id": "player-c", "standing": 3, "decklist": "4 Opt"},
             ],
         }
