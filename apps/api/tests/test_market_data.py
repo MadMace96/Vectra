@@ -1,13 +1,15 @@
 import unittest
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.market import load_price_history_by_printing, summarize_market_evaluations
-from app.models import PriceObservation, TrackedPrinting
+from app.models import ExternalPriceObservation, PriceObservation, TrackedPrinting
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
@@ -49,6 +51,30 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         )
         self.assertEqual(len(grouped["printing-a"]), 1)
         self.assertEqual(grouped["printing-a"][0].observed_on, date(2026, 12, 20))
+
+
+    def test_archived_usd_retail_history_fills_missing_price_dates(self):
+        archived = [
+            SimpleNamespace(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 18),
+                raw_price=Decimal("9.25"), provider="cardbase",
+                captured_at=datetime(2026, 12, 19, tzinfo=timezone.utc),
+            ),
+            SimpleNamespace(
+                scryfall_id="printing-a", vendor="cardmarket", finish="normal",
+                price_type="retail", currency="EUR", observed_on=date(2026, 12, 18),
+                raw_price=Decimal("8.25"), provider="cardbase",
+                captured_at=datetime(2026, 12, 19, tzinfo=timezone.utc),
+            ),
+        ]
+        archive = SimpleNamespace(read_observations=Mock(return_value=archived))
+        with patch("app.historical_archive.archive_store_from_env", return_value=archive):
+            grouped = load_price_history_by_printing(
+                self.session, ["printing-a"], date(2026, 12, 18)
+            )
+        by_day = {row.observed_on: row for row in grouped["printing-a"]}
+        self.assertEqual(by_day[date(2026, 12, 18)].market_usd, Decimal("9.25"))
 
     def test_empty_printing_list_returns_empty_without_query(self):
         self.assertEqual(load_price_history_by_printing(self.session, [], date(2026, 12, 19)), {})
