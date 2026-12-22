@@ -96,6 +96,13 @@ class S3HistoricalPriceArchive:
             item["scryfall_id"], item["vendor"], item["finish"],
             item["price_type"], item["currency"], item["observed_on"],
         ))
+        natural_keys = [
+            (item["scryfall_id"], item["vendor"], item["finish"],
+             item["price_type"], item["currency"], item["observed_on"])
+            for item in normalized
+        ]
+        if len(natural_keys) != len(set(natural_keys)):
+            raise ValueError("Archive partition contains duplicate observation keys.")
         raw = b"".join(
             json.dumps(item, separators=(",", ":"), sort_keys=True).encode("utf-8") + b"\n"
             for item in normalized
@@ -137,6 +144,8 @@ class S3HistoricalPriceArchive:
         compressed = response["Body"].read()
         manifest_response = self.client.get_object(Bucket=self.bucket, Key=key + ".manifest.json")
         manifest = json.loads(manifest_response["Body"].read())
+        if manifest.get("format_version") != 1 or manifest.get("object_key") != key:
+            raise ValueError(f"Historical archive manifest mismatch for {key}.")
         if hashlib.sha256(compressed).hexdigest() != manifest.get("sha256_compressed"):
             raise ValueError(f"Historical archive checksum mismatch for {key}.")
         records = []
@@ -157,6 +166,12 @@ class S3HistoricalPriceArchive:
             ))
         if len(records) != int(manifest.get("row_count", -1)):
             raise ValueError(f"Historical archive row-count mismatch for {key}.")
+        dates = [row.observed_on.isoformat() for row in records]
+        if (
+            min(dates, default=None) != manifest.get("first_observed_on")
+            or max(dates, default=None) != manifest.get("last_observed_on")
+        ):
+            raise ValueError(f"Historical archive date-range mismatch for {key}.")
         return records
 
     def read_observations(
