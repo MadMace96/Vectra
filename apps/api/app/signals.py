@@ -231,6 +231,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
         "mean_absolute_error_pct": round(sum(errors) / len(errors), 2) if errors else None,
         "zero_change_baseline_mae_pct": round(sum(zero_change_errors) / len(zero_change_errors), 2) if zero_change_errors else None,
+        "momentum_baseline_samples": len(momentum_errors),
         "momentum_baseline_mae_pct": round(sum(momentum_errors) / len(momentum_errors), 2) if momentum_errors else None,
         "momentum_baseline_directional_samples": len(momentum_directional),
         "momentum_baseline_directional_correct": sum(momentum_directional),
