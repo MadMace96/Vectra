@@ -19,14 +19,13 @@ jobs:
     steps:
       - name: Validate configuration
         env:
-          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          test -n "$API_URL" || (echo "Missing VECTRA_API_URL secret" && exit 1)
           test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
       - name: Collect daily TCGplayer-reported prices
         env:
-          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           curl --fail-with-body --silent --show-error \
@@ -36,7 +35,7 @@ jobs:
             -H "Accept: application/json"
       - name: Archive market news and match collection catalysts
         env:
-          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           curl --fail-with-body --silent --show-error \
@@ -46,7 +45,7 @@ jobs:
             -H "Accept: application/json"
       - name: Refresh Cardbase history for high-impact candidates
         env:
-          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           response=$(curl --fail-with-body --silent --show-error \
@@ -82,7 +81,7 @@ jobs:
           fi
       - name: Refresh printing supply and Commander-interest evidence
         env:
-          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           # Run after the bounded Cardbase refresh so supply evidence is
@@ -94,7 +93,7 @@ jobs:
             -H "Accept: application/json"
       - name: Snapshot daily forecast shortlist
         env:
-          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           curl --fail-with-body --silent --show-error \
