@@ -95,7 +95,7 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
     }
 
 
-def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]], card_name: str, today: date) -> dict[str, Any]:
+def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]], card_name: str, today: date, historical_priors: dict[str, dict[str, float]] | None = None) -> dict[str, Any]:
     """Apply small, explainable news adjustments; article mentions are leads, not causal proof."""
     if signal.get("status") != "forecast":
         return signal
@@ -151,10 +151,19 @@ def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]],
                 decay = 0.5
         else:
             decay = 0.5
+        prior = (historical_priors or {}).get(category)
+        historical_adjustment = 0.0
+        if prior and prior.get("samples", 0) >= 5:
+            # Blend the original explainable catalyst rule with the category's observed
+            # prospective 7-day outcome. The empirical component is deliberately bounded.
+            historical_adjustment = max(-2.0, min(2.0, float(prior.get("average_change_pct", 0.0)) * 0.2))
+            impact = (impact * 0.5) + (historical_adjustment * 0.5)
+            label += " · history-calibrated"
         contribution = impact * strength * decay
         score += contribution
         impacts.append({"title": title, "url": url, "source": article.get("source"), "category": category,
-                        "label": label, "match_type": article.get("match_type"), "impact_points": round(contribution, 2)})
+                        "label": label, "match_type": article.get("match_type"), "impact_points": round(contribution, 2),
+                        "historical_prior": prior if prior and prior.get("samples", 0) >= 5 else None})
     adjustment = max(-3.5, min(3.5, score))
     latest = float(signal["latest_price"])
     price_only_change = float(signal.get("projected_change_pct") or 0)
