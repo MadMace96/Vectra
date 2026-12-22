@@ -1,7 +1,7 @@
 """Evidence coverage reporting without blending unlike signals into a desirability score."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -148,11 +148,11 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
             "note": "Reserved List, rarity, release date and reprint flags are metadata proxies; actual print run and circulating supply are not measured.",
         },
         "availability": {
-            "status": "not_measured",
+            "status": "observed" if driver_by_dimension.get("availability") else "not_measured",
             "evidence_count": len(driver_by_dimension.get("availability", [])),
             "sources": sorted({r.provider for r in driver_by_dimension.get("availability", [])}),
             "latest_at": _latest([r.observed_at for r in driver_by_dimension.get("availability", [])]),
-            "note": "No verified live listing depth, seller concentration or sales-velocity feed is connected.",
+            "note": "Only explicitly ingested provider observations are counted; no live listing depth, seller concentration or sales-velocity feed is currently connected.",
         },
         "catalyst": {
             "status": "observed" if catalyst_count or driver_by_dimension.get("catalyst") else "not_measured",
