@@ -8,7 +8,7 @@ from app.main import startup
 class ApiStartupTests(unittest.TestCase):
     def test_startup_initializes_database_without_starting_daily_ingestion(self):
         with patch("app.main.initialize_database") as initialize:
-            with patch("app.main.asyncio.create_task") as create_task:
+            with patch("asyncio.create_task") as create_task:
                 asyncio.run(startup())
 
         initialize.assert_called_once_with()
