@@ -16,6 +16,7 @@ from app.competitive import router as competitive_router
 from app.card_intelligence import router as card_intelligence_router
 from app.market_drivers import router as market_drivers_router
 from app.youtube_signals import router as youtube_signals_router
+from app.x_signals import router as x_signals_router
 from app.evidence_coverage import router as evidence_coverage_router
 
 logger = logging.getLogger("merx.scheduler")
@@ -92,6 +93,7 @@ app.include_router(competitive_router)
 app.include_router(card_intelligence_router)
 app.include_router(market_drivers_router)
 app.include_router(youtube_signals_router)
+app.include_router(x_signals_router)
 app.include_router(evidence_coverage_router)
 
 
