@@ -367,6 +367,12 @@ async def _run_full_import(job_id: int, days: int) -> None:
         async with _import_lock:
             factory = get_session_factory()
             with factory() as db:
+                job = db.get(CardbaseImportJob, job_id)
+                if job is None:
+                    raise RuntimeError("Cardbase import job checkpoint disappeared.")
+                job.error_message = None
+                db.commit()
+                paused_for_rate_limit = False
                 while True:
                     result = await _import_batch(db, MAX_BATCH_SIZE, days, False)
                     job = db.get(CardbaseImportJob, job_id)
@@ -375,12 +381,19 @@ async def _run_full_import(job_id: int, days: int) -> None:
                     job.attempted_printings += int(result.get("attempted", 0))
                     job.failed_printings += int(result.get("failed", 0))
                     job.imported_points += int(result.get("points_processed", 0))
+                    if result.get("status") == "rate_limited":
+                        job.error_message = "Cardbase rate limit reached; the checkpointed worker will retry after its cooldown."
+                        job.status = "running"
+                        job.finished_at = None
+                        paused_for_rate_limit = True
+                        db.commit()
+                        break
                     db.commit()
                     if int(result.get("attempted", 0)) == 0:
                         break
                     await asyncio.sleep(0.5)
                 job = db.get(CardbaseImportJob, job_id)
-                if job:
+                if job and not paused_for_rate_limit:
                     job.status = "completed" if job.failed_printings == 0 else "completed_with_errors"
                     job.finished_at = utc_now()
                     db.commit()
