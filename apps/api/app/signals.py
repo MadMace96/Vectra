@@ -117,6 +117,7 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
         direction = "downside"
         change_7d = signal.get("change_7d_pct")
         change_30d = signal.get("change_30d_pct")
+        change_90d = signal.get("change_90d_pct")
         supply_fresh = bool(signal.get("supply_data_fresh"))
         try:
             high_value = float(signal.get("latest_price") or 0) >= 10.0
@@ -124,28 +125,69 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
         except (TypeError, ValueError, OverflowError):
             high_value, edhrec_rank = False, None
 
-        # A well-followed, higher-value card can still be a pullback candidate
-        # even with many historical printings. One recent printing is not
-        # automatically treated as a structural supply shock.
-        if supply_fresh and recent_prints is not None and recent_prints >= 3:
+        # Multiple printings are evidence of additional supply, not print-run
+        # size. Require sustained price weakness before calling it an overhang.
+        if (
+            supply_fresh and recent_prints is not None and recent_prints >= 3
+            and change_30d is not None and change_30d < 0
+            and change_90d is not None and change_90d < 0
+        ):
+            dip_type = "sustained_reprint_overhang_watch"
+            dip_explanation = (
+                "Three or more distinct printings appeared in the last 365 days, "
+                "while both 30-day and 90-day price trends are negative. This is "
+                "consistent with sustained supply pressure, but printing counts "
+                "do not reveal print-run size or prove causation."
+            )
+        elif (
+            supply_fresh and recent_prints is not None and recent_prints >= 3
+        ):
             dip_type = "multiple_recent_printings"
-            dip_explanation = "Three or more distinct printings appeared in the last 365 days. This is a supply-pressure warning, not proof that demand has weakened."
+            dip_explanation = (
+                "Three or more distinct printings appeared in the last 365 days. "
+                "This is a supply-pressure warning only; price persistence and "
+                "demand absorption are not yet established."
+            )
         elif (
             supply_fresh and recent_prints is not None and recent_prints <= 1
             and high_value and edhrec_rank is not None and edhrec_rank <= 1000
-            and change_7d is not None and change_30d is not None and change_7d < 0 < change_30d
+            and change_7d is not None and change_30d is not None
+            and change_7d < 0 < change_30d
         ):
             dip_type = "high_demand_pullback_watch"
-            dip_explanation = "A $10+ card with a strong EDHREC popularity proxy is pulling back within a positive 30-day trend, with no more than one recent printing recorded. Many lifetime printings alone do not invalidate demand resilience. This is a watchlist candidate, not a buy signal."
-        elif supply_fresh and recent_prints is not None and recent_prints >= 1:
+            dip_explanation = (
+                "A $10+ card with a strong EDHREC popularity proxy is pulling "
+                "back within a positive 30-day trend, with no more than one "
+                "recent printing recorded. Many lifetime printings alone do "
+                "not invalidate demand resilience. This is a watchlist candidate, "
+                "not a buy signal."
+            )
+        elif (
+            supply_fresh and recent_prints is not None and recent_prints >= 1
+            and change_30d is not None and change_30d < 0
+        ):
             dip_type = "recent_reprint_pressure"
-            dip_explanation = "A new printing appeared in the last 365 days; monitor whether added supply is overwhelming demand."
+            dip_explanation = (
+                "At least one distinct printing appeared in the last 365 days "
+                "and the 30-day price trend is negative. Added supply may be "
+                "contributing, but the relationship is not proven."
+            )
+        elif (
+            change_7d is not None and change_30d is not None and change_90d is not None
+            and change_7d < 0 and change_30d < 0 < change_90d
+        ):
+            dip_type = "longer_term_recovery_watch"
+            dip_explanation = (
+                "The recent 7-day and 30-day trends are negative, but the "
+                "90-day trend remains positive. This may be a pullback within "
+                "a longer recovery rather than a structural decline."
+            )
         elif change_7d is not None and change_30d is not None and change_7d < 0 < change_30d:
             dip_type = "short_term_pullback"
             dip_explanation = "The short-term price is falling while the 30-day trend remains positive; demand resilience still needs confirmation."
         elif change_30d is not None and change_30d < 0:
             dip_type = "persistent_downtrend"
-            dip_explanation = "Both the short-term forecast and 30-day trend are negative; recovery evidence is not established."
+            dip_explanation = "The 30-day trend is negative and recovery evidence is not established."
         else:
             dip_type = "unclassified_decline"
             dip_explanation = "The decline does not yet have enough trend or supply evidence for a stronger classification."
@@ -236,8 +278,10 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
 
     p7 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 7))
     p30 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 30))
+    p90 = _nearest_price(clean, latest_date.fromordinal(latest_date.toordinal() - 90))
     change7 = _pct_change(p7, latest)
     change30 = _pct_change(p30, latest) if p30 is not None else None
+    change90 = _pct_change(p90, latest) if p90 is not None else None
 
     returns = []
     for previous, current in zip(clean, clean[1:]):
@@ -280,6 +324,7 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         "projected_change_pct": round(projected_change, 1),
         "change_7d_pct": round(change7, 1) if change7 is not None else None,
         "change_30d_pct": round(change30, 1) if change30 is not None else None,
+        "change_90d_pct": round(change90, 1) if change90 is not None else None,
         "volatility_pct": round(volatility, 1),
         "confidence_pct": confidence,
         "observations": len(clean),
