@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
   if (!apiUrl || !token) {
     return NextResponse.json({ error: "Persistent market analysis is not connected yet." }, { status: 503 });
   }
-  const limit = request.nextUrl.searchParams.get("limit") || "50";
+  const limit = request.nextUrl.searchParams.get("limit") || "15";
   const days = request.nextUrl.searchParams.get("days") || "90";
   try {
     const response = await fetch(
