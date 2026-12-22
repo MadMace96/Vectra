@@ -306,7 +306,7 @@ export default function CollectionPage() {
         const namedFallback = byName.get(card.name);
         return {
           ...card,
-          printing: (hasMarketPrice(exactPrinting) ? exactPrinting : undefined) || namedFallback || exactPrinting || card.printing,
+          printing: exactPrinting || namedFallback || card.printing,
           metadataLoaded: true,
         };
       }));
