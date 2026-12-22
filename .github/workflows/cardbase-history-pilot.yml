@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install streaming importer dependencies
         run: python -m pip install --disable-pip-version-check requests ijson
+      - name: Compile streaming importer
+        run: python -m py_compile scripts/import_mtgjson_history.py
       - name: Import recent TCGplayer history from MTGJSON
         env:
           VECTRA_API_URL: https://merx-api-production.up.railway.app
