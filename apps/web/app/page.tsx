@@ -13,7 +13,7 @@ type MarketSignal = {
   news_catalysts?: { title: string; url: string; label: string; impact_points: number; source?: string; historical_prior?: { samples: number; average_change_pct: number; positive_share_pct: number } | null }[];
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
-type ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number };
+type ModelEvaluation = { status: string; evaluated_forecasts: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; model_beats_zero_change_baseline?: boolean | null };
 type CatalystEvaluation = { status: string; events_checked: number; events_with_matches: number; summary: Record<string, { samples: number; average_change_pct: number | null; positive_share_pct: number | null }> };
 
 const COLLECTION_KEY = "vectra-collection";
@@ -28,19 +28,15 @@ function OpportunityCard({ signal, owned }: { signal: MarketSignal; owned: boole
   const up = actualUp || signal.signal === "upside_watch";
   const down = actualDown || signal.signal === "downside_watch";
   const movement = signal.projected_change_pct ?? 0;
+  const reason = signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
   return <article className="opportunity-card">
     <div className="opportunity-art-wrap"><img className="opportunity-art" src={cardArt(signal)} alt={signal.name + " card art"} loading="lazy"/>
-      <span className={"opportunity-direction " + (up ? "up" : down ? "down" : "flat")}>{actualUp ? "Already spiking" : actualDown ? "Already dropping" : up ? "Potential spike" : down ? "Potential drop" : "Watch"}</span>
+      <span className={"opportunity-direction " + (up ? "up" : down ? "down" : "flat")}>{actualUp ? "Rising" : actualDown ? "Falling" : up ? "Potential rise" : down ? "Potential drop" : "Watch"}</span>
     </div>
     <div className="opportunity-content">
-      <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing") .toUpperCase()} · {signal.observations || 0} price observations</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
-      <div className="opportunity-prices"><span><small>Market now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day model</small><b>{money(signal.projected_price)}</b></span><span><small>7-day move</small><b>{signal.change_7d_pct == null ? "—" : (signal.change_7d_pct > 0 ? "+" : "") + signal.change_7d_pct.toFixed(1) + "%"}</b></span></div>
-      <div className="opportunity-reasons"><b>Why MERX is watching</b>
-        {actualUp || actualDown ? <p>• Real market move: {signal.change_7d_pct! > 0 ? "+" : ""}{signal.change_7d_pct!.toFixed(1)}% over the last 7 days.</p> : null}
-        {(signal.drivers?.length ? signal.drivers : ["Price history is accumulating; no validated directional driver yet."]).map((reason, index) => <p key={index}>• {reason}</p>)}
-        {signal.news_catalysts?.slice(0, 3).map((item) => <p className="opportunity-catalyst" key={item.url}>• {item.label}: <a href={item.url} target="_blank" rel="noreferrer">{item.title} ↗</a>{item.historical_prior ? " · Prior " + item.historical_prior.samples + "-sample 7-day category outcome: " + (item.historical_prior.average_change_pct > 0 ? "+" : "") + item.historical_prior.average_change_pct.toFixed(1) + "% average" : ""}</p>)}
-      </div>
-      <div className="opportunity-footer"><span>{owned ? "In your collection" : "Not in your collection"}</span><span>Data confidence: {signal.confidence_pct ?? "—"}% · As of {signal.as_of || "—"}</span></div>
+      <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing").toUpperCase()} · {owned ? "Owned" : "Market watch"}</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
+      <div className="opportunity-prices"><span><small>Now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day estimate</small><b>{money(signal.projected_price)}</b></span></div>
+      {reason ? <details className="opportunity-details"><summary>Why this signal?</summary><p>{reason}</p>{signal.news_catalysts?.[0] ? <a href={signal.news_catalysts[0].url} target="_blank" rel="noreferrer">{signal.news_catalysts[0].title} ↗</a> : null}</details> : null}
     </div>
   </article>;
 }
@@ -71,13 +67,13 @@ export default function Home() {
         if (cancelled) return;
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
-        setSignalsStatus(rows.filter((item) => item.status === "forecast").length + " forecast-ready · " + (result.insufficient_data || 0) + " still building history");
+        setSignalsStatus(rows.filter((item) => item.status === "forecast").length + " forecasts");
         const articles = Array.isArray(result.research_articles) ? result.research_articles as ResearchArticle[] : [];
         setResearch(articles);
         setResearchStatus(result.research_status || "Research feed checked");
       })
       .catch((error) => { if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable."); });
-    fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
+    fetch("/api/market/evaluation?days=183&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Catalyst evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
@@ -97,38 +93,41 @@ export default function Home() {
     </header>
 
     <section className="dashboard-hero market-hero">
-      <div><div className="eyebrow">MERX Optima / Market intelligence</div><h1>Find the move<br/><span>before the market.</span></h1>
-        <p className="sub">Potential spikes, emerging drops, real market prices, and the evidence behind each signal. Your collection is used only to identify which opportunities you already own.</p>
-        <div className="dashboard-actions"><a className="primary-button" href="/collection">Manage collection →</a><a className="secondary-button" href="/decks">Deck optimizer</a></div>
+      <div><div className="eyebrow">Market overview</div><h1>Know the market.<br/><span>Spot the move.</span></h1>
+        <div className="dashboard-actions"><a className="primary-button" href="/collection">My collection</a><a className="secondary-button" href="/decks">My decks</a></div>
       </div>
-      <div className="market-hero-stats"><div><b>{spikes}</b><span>Potential spikes</span></div><div><b>{drops}</b><span>Potential drops</span></div><div><b>{signals.length}</b><span>Cards with forecasts</span></div></div>
+      <div className="market-hero-stats">
+        <div><b>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "—"}</b><span>30-day accuracy</span></div>
+        <div><b>{evaluation?.evaluated_forecasts ?? "—"}</b><span>Tested forecasts</span></div>
+        <div><b>{spikes + drops}</b><span>Market signals</span></div>
+      </div>
     </section>
-
-    <section className="market-sync-status"><div><strong>Live market intelligence</strong><small>{signalsStatus}</small></div><div className="market-sync-metrics"><span>Price source: TCGplayer-reported market prices via Scryfall / TCGCSV</span><span>30-day outlook</span></div></section>
+    <section className="market-sync-status"><div><strong>Market data</strong><small>{signalsStatus}</small></div><div className="market-sync-metrics"><span>30-day estimates · TCGplayer market prices</span></div></section>
 
     <section className="market-opportunities">
-      <div className="dashboard-section-head"><div><div className="eyebrow">Opportunity scanner</div><h2>Market movers & potential opportunities</h2><p className="small">Cards are ranked by the size of the modelled move. Select a filter to focus the feed.</p></div>
+      <div className="dashboard-section-head"><div><div className="eyebrow">Predictions</div><h2>Market signals</h2></div>
         <div className="opportunity-filters"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All</button><button className={filter === "spikes" ? "active" : ""} onClick={() => setFilter("spikes")}>Potential spikes</button><button className={filter === "drops" ? "active" : ""} onClick={() => setFilter("drops")}>Potential drops</button></div>
       </div>
       {filtered.length ? <>
-        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Your collection · actionable movers</h3><span>{owned.length} cards</span></div>{owned.length ? <div className="opportunity-grid">{owned.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned/> )}</div> : <p className="dashboard-empty compact-empty">No cards in your collection currently meet the forecast criteria. This is not a negative rating; it means no sufficiently supported directional signal is available.</p>}</div>
-        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Outside your collection · market watch</h3><span>{watch.length} cards</span></div>{watch.length ? <div className="opportunity-grid">{watch.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={false}/>)}</div> : <p className="dashboard-empty compact-empty">No additional cards in the currently tracked market dataset. The wider-market discovery scanner is the next expansion; MERX will not invent untracked prices or pretend this is the entire MTG market.</p>}</div>
-      </> : <div className="dashboard-empty"><h3>No validated directional signals yet</h3><p>{signalsStatus}. MERX will show cards when there is enough price history to support a forecast rather than filling the dashboard with guesses.</p></div>}
+        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>In your collection</h3><span>{owned.length} cards</span></div>{owned.length ? <div className="opportunity-grid">{owned.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned/> )}</div> : <p className="dashboard-empty compact-empty">No current signals for your cards.</p>}</div>
+        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Other opportunities</h3><span>{watch.length} cards</span></div>{watch.length ? <div className="opportunity-grid">{watch.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={false}/>)}</div> : <p className="dashboard-empty compact-empty">No other signals right now.</p>}</div>
+      </> : <div className="dashboard-empty"><h3>No signals yet</h3><p>More price history is needed before MERX can make a useful estimate.</p></div>}
     </section>
 
     <section className="dashboard-lower-grid market-lower-grid">
-      <article className="panel dashboard-intel-panel"><div className="eyebrow">Model quality / transparency</div><h2>How reliable are the signals?</h2>
-        <div className="intel-status-list">
-          <div><span className="intel-indicator active"/><span><b>Price-model backtest</b><small>{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " walk-forward 30-day forecasts across " + evaluation.printings_with_backtest + " printings" : "Collecting enough daily history to test prior forecasts"}</small></span><em>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "% directional accuracy" : "Pending"}</em></div>
-          <div><span className="intel-indicator"/><span><b>News catalyst track record</b><small>{catalystEvaluation?.events_with_matches ? catalystEvaluation.events_with_matches + " matched archived events · " + (catalystEvaluation.summary["7"]?.samples || 0) + " seven-day outcomes" : "Building prospective event and price history"}</small></span><em>{catalystEvaluation?.summary["7"]?.average_change_pct != null ? (catalystEvaluation.summary["7"].average_change_pct > 0 ? "+" : "") + catalystEvaluation.summary["7"].average_change_pct + "% average" : "Not enough samples"}</em></div>
-        </div>
-        <p className="helper-text">Confidence is a data-quality score, not a probability of profit. Backtests are historical simulations; news correlations are observational, not proof of causation. No sales-volume or inventory feed is currently included.</p>
+      <article className="panel dashboard-intel-panel">
+        <div className="model-score-head"><div><div className="eyebrow">Model performance</div><h2>Prediction accuracy</h2></div><strong>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "—"}</strong></div>
+        <p className="model-score-note">{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " historical 30-day forecasts · " + evaluation.printings_with_backtest + " printings tested" : "Accuracy will appear when enough historical outcomes are available."}</p>
+        {evaluation?.mean_absolute_error_pct != null ? <div className="model-score-meta"><span>Average forecast error</span><b>{evaluation.mean_absolute_error_pct.toFixed(2)}%</b></div> : null}
+        {evaluation?.model_beats_zero_change_baseline != null ? <div className="model-score-meta"><span>Beats no-change baseline</span><b>{evaluation.model_beats_zero_change_baseline ? "Yes" : "Not yet"}</b></div> : null}
+        <p className="helper-text">Historical test results, not a guarantee. Accuracy measures direction, not profit.</p>
       </article>
-      <article className="panel"><div className="eyebrow">Market context</div><h2>Research & catalysts</h2><p className="small">{researchStatus}</p>
-        {research.length ? research.slice(0, 8).map((article) => <article className="research-item" key={article.url}><div className="research-item-meta"><span>{article.source}</span><span>{article.category.replaceAll("_", " ")}</span></div><a href={article.url} target="_blank" rel="noreferrer"><b>{article.title}</b> ↗</a><p>{article.summary}</p>{article.matched_cards.length ? <div className="research-card-matches"><span>Matched cards in your tracked collection</span>{article.matched_cards.map((name) => <i key={name}>{name}</i>)}</div> : null}</article>) : <p className="helper-text">{researchStatus}</p>}
-      </article>
+      <details className="panel research-disclosure"><summary><span><span className="eyebrow">Market context</span><b>News & catalysts</b></span><small>{research.length} updates</small></summary>
+        <p className="small">{researchStatus}</p>
+        {research.length ? research.slice(0, 5).map((article) => <article className="research-item" key={article.url}><div className="research-item-meta"><span>{article.source}</span><span>{article.category.replaceAll("_", " ")}</span></div><a href={article.url} target="_blank" rel="noreferrer"><b>{article.title}</b> ↗</a><p>{article.summary}</p></article>) : <p className="helper-text">No recent updates.</p>}
+      </details>
     </section>
 
-    <footer className="notice">Market prices are TCGplayer Market Price estimates supplied through Scryfall and TCGCSV daily snapshots, not guaranteed sale prices. Forecasts are estimates, not guarantees or financial advice. MERX does not execute trades.</footer>
+    <footer className="notice">Prices are estimates, not guaranteed sale prices. Predictions are not guarantees.</footer>
   </main>;
 }

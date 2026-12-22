@@ -416,3 +416,37 @@
 .market-lower-grid{grid-template-columns:1fr 1fr}
 @media(max-width:900px){.market-hero{grid-template-columns:minmax(0,1fr) 210px}.opportunity-grid{grid-template-columns:1fr}}
 @media(max-width:620px){.market-hero{grid-template-columns:1fr}.market-hero-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.market-hero-stats>div{display:grid;gap:4px;padding:9px}.market-hero-stats b{font-size:20px}.market-hero-stats span{font-size:8px}.market-opportunities .dashboard-section-head{display:grid}.opportunity-filters{width:100%}.opportunity-filters button{flex:1;padding:9px 5px}.opportunity-card{grid-template-columns:100px minmax(0,1fr);gap:10px;padding:9px}.opportunity-card-heading h3{font-size:12px}.opportunity-change{font-size:14px}.opportunity-prices{gap:4px}.opportunity-prices b{font-size:9px}.opportunity-prices small{font-size:7px}.market-lower-grid{grid-template-columns:1fr}}
+
+
+/* Cleaner market dashboard: compact cards and visible model score. */
+.model-score-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.model-score-head h2{margin:5px 0 0;font-size:18px}
+.model-score-head>strong{font-size:clamp(28px,4vw,40px);line-height:1;color:#75d9a8;font-variant-numeric:tabular-nums}
+.model-score-note{margin:12px 0;color:var(--muted);font-size:11px;line-height:1.5}
+.model-score-meta{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.model-score-meta b{color:var(--text)}
+.opportunity-details{margin-top:8px;padding-top:7px;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}
+.opportunity-details summary{cursor:pointer;color:#ffbd8a;font-weight:650;list-style:none}
+.opportunity-details summary::-webkit-details-marker{display:none}
+.opportunity-details p{margin:7px 0 4px;line-height:1.5}
+.opportunity-details a{display:inline-block;margin:2px 0;color:#ffbd8a;text-decoration:underline;text-underline-offset:2px}
+.research-disclosure{align-self:start}
+.research-disclosure>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer;list-style:none}
+.research-disclosure>summary::-webkit-details-marker{display:none}
+.research-disclosure>summary>span{display:grid;gap:5px}
+.research-disclosure>summary b{font-size:17px}
+.research-disclosure>summary>small{color:var(--muted);font-size:10px}
+.research-disclosure[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.market-hero .dashboard-actions{margin-top:20px}
+.market-hero .dashboard-actions .primary-button,.market-hero .dashboard-actions .secondary-button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 15px}
+.market-sync-metrics{font-size:10px}
+.opportunity-card{grid-template-columns:112px minmax(0,1fr);gap:12px}
+.opportunity-prices{grid-template-columns:repeat(2,minmax(0,1fr));margin:9px 0;padding:8px 0}
+.opportunity-prices small{font-size:9px}
+.opportunity-prices b{font-size:12px}
+@media(max-width:620px){
+  .model-score-head h2{font-size:16px}
+  .model-score-head>strong{font-size:32px}
+  .opportunity-card{grid-template-columns:88px minmax(0,1fr);gap:9px}
+  .opportunity-prices b{font-size:10px}
+}
