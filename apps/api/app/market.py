@@ -383,9 +383,13 @@ async def get_market_research(
     # Archive each feed item idempotently. first_seen_at is MERX observation time,
     # never backdated to publication time, so prospective outcomes remain honest.
     archived = 0
+    seen_hashes: set[str] = set()
     for article in articles:
         url = str(article["url"]).strip()
         url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        if url_hash in seen_hashes:
+            continue
+        seen_hashes.add(url_hash)
         existing = db.get(NewsEvent, url_hash)
         published_at = None
         raw_published = article.get("published_at")
