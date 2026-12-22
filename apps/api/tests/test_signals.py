@@ -108,6 +108,51 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIn("history-calibrated", calibrated["news_catalysts"][0]["label"])
         self.assertEqual(calibrated["news_catalysts"][0]["historical_prior"]["samples"], 12)
 
+    def test_walk_forward_requires_bounded_future_horizon(self):
+        start = date(2026, 1, 1)
+        points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.1} for i in range(7)]
+        points.append({"date": start + timedelta(days=44), "price": 15.0})
+        result = backtest_price_series("Sparse Card", points, horizon_days=30)
+        self.assertEqual(result["evaluated_forecasts"], 0)
+        self.assertEqual(result["skipped_no_horizon_data"], 2)
+        self.assertEqual(result["horizon_tolerance_days"], 7)
+        self.assertEqual(result["reliability_status"], "insufficient_sample")
+
+    def test_walk_forward_compares_model_and_momentum_on_identical_samples(self):
+        start = date(2026, 1, 1)
+        points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.12} for i in range(100)]
+        result = backtest_price_series("Momentum Card", points, horizon_days=30)
+        self.assertEqual(result["momentum_baseline_samples"], result["evaluated_forecasts"] - 1)
+        self.assertIsNotNone(result["paired_model_mae_vs_momentum_pct"])
+        self.assertIsNotNone(result["directional_coverage_pct"])
+        self.assertEqual(result["momentum_baseline_name"], "7-day momentum linear carry-forward")
+        sample = result["recent_samples"][-1]
+        offset = (date.fromisoformat(sample["as_of"]) - start).days
+        seven_day_change = (points[offset]["price"] / points[offset - 7]["price"] - 1.0) * 100.0
+        self.assertAlmostEqual(sample["momentum_baseline_change_pct"], round(seven_day_change * 30.0 / 7.0, 1))
+        self.assertIn(result["model_beats_momentum_baseline"], (True, False))
+        self.assertIn(result["reliability_status"], (
+            "insufficient_sample", "insufficient_directional_sample",
+            "insufficient_baseline_sample", "candidate_for_monitoring", "baseline_not_beaten",
+        ))
+        self.assertTrue(all(
+            sample["actual_horizon_days"] <= 37 for sample in result["recent_samples"]
+        ))
+
+    def test_walk_forward_reports_insufficient_sample_instead_of_reliability(self):
+        start = date(2026, 1, 1)
+        points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.1} for i in range(50)]
+        result = backtest_price_series("Short History", points, horizon_days=30)
+        self.assertLess(result["evaluated_forecasts"], 30)
+        self.assertEqual(result["reliability_status"], "insufficient_sample")
+
+    def test_short_horizon_uses_narrower_tolerance(self):
+        start = date(2026, 1, 1)
+        points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.05} for i in range(40)]
+        result = backtest_price_series("Short Horizon", points, horizon_days=7)
+        self.assertEqual(result["horizon_tolerance_days"], 1)
+        self.assertTrue(all(sample["actual_horizon_days"] <= 8 for sample in result["recent_samples"]))
+
 
 if __name__ == "__main__":
     unittest.main()

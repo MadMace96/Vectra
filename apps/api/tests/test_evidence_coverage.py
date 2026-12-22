@@ -88,6 +88,20 @@ class EvidenceCoverageTests(unittest.TestCase):
         self.assertEqual(result["dimensions"]["scarcity"]["status"], "observed")
         self.assertIn("research-feed", result["dimensions"]["scarcity"]["sources"])
 
+    def test_printing_scoped_market_driver_is_included_in_oracle_coverage(self):
+        now = datetime.now(timezone.utc)
+        self.db.add(CardMarketDriverObservation(
+            scryfall_id="printing-1", card_name="Fan Favorite", dimension="availability",
+            signal_type="listing_depth", provider="licensed-inventory",
+            provider_observation_id="printing-scoped-1", observed_at=now,
+            metric_name="active_listing_count", metric_value=17, metadata_json={},
+        ))
+        self.db.commit()
+        result = get_evidence_coverage("oracle-1", self.db)
+        self.assertEqual(result["dimensions"]["availability"]["status"], "observed")
+        self.assertEqual(result["dimensions"]["availability"]["evidence_count"], 1)
+        self.assertEqual(result["dimensions"]["availability"]["sources"], ["licensed-inventory"])
+
 
 if __name__ == "__main__":
     unittest.main()
