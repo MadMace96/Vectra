@@ -115,6 +115,7 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
             "mechanical_roles": infer_mechanical_roles(type_line, oracle_text, keywords),
             "role_version": ROLE_VERSION,
             "reserved_list": bool(card.get("reserved", False)),
+            "edhrec_rank": int(card["edhrec_rank"]) if isinstance(card.get("edhrec_rank"), int) and card["edhrec_rank"] > 0 else None,
             "updated_at": now,
         }
         snapshot = {key: value for key, value in values.items() if key != "updated_at"}
