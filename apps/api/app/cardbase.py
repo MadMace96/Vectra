@@ -133,21 +133,60 @@ def _upsert_series(
     return inserted, updated
 
 
-@router.get("/status", dependencies=[Depends(require_ingestion_token)])
-def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
-    total = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
-    completed = int(db.scalar(select(func.count()).select_from(CardbaseImportState).where(CardbaseImportState.status == "completed")) or 0)
-    failed = int(db.scalar(select(func.count()).select_from(CardbaseImportState).where(CardbaseImportState.status == "failed")) or 0)
-    imported_points = int(db.scalar(select(func.count()).select_from(ExternalPriceObservation)) or 0)
-    distinct_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
-    latest = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
-    latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+def _progress_summary(total: int, state_counts: dict[str, int]) -> dict[str, int | float]:
+    """Build progress from per-printing checkpoints, scoped by active tracking."""
+    completed = max(0, int(state_counts.get("completed", 0)))
+    failed = max(0, int(state_counts.get("failed", 0)))
+    running = max(0, int(state_counts.get("running", 0)))
+    pending = max(0, int(state_counts.get("pending", 0)))
+    known = completed + failed + running + pending
+    not_started = max(0, total - known)
+    processed = completed + failed
     return {
-        "provider": "cardbase",
         "tracked_printings": total,
         "completed_printings": completed,
         "failed_printings": failed,
+        "running_printings": running,
+        "pending_printings": pending,
+        "not_started_printings": not_started,
+        "processed_printings": processed,
         "remaining_printings": max(0, total - completed),
+        "retryable_printings": failed + running + pending + not_started,
+        "progress_percent": round((processed / total) * 100, 1) if total else 100.0,
+    }
+
+
+@router.get("/status", dependencies=[Depends(require_ingestion_token)])
+def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    total = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
+    state_rows = db.execute(
+        select(CardbaseImportState.status, func.count())
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == CardbaseImportState.scryfall_id)
+        .where(TrackedPrinting.active.is_(True))
+        .group_by(CardbaseImportState.status)
+    ).all()
+    state_counts = {str(status): int(count) for status, count in state_rows}
+    progress = _progress_summary(total, state_counts)
+    imported_points = int(db.scalar(
+        select(func.count())
+        .select_from(ExternalPriceObservation)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
+        .where(TrackedPrinting.active.is_(True))
+    ) or 0)
+    distinct_printings = int(db.scalar(
+        select(func.count(func.distinct(ExternalPriceObservation.scryfall_id)))
+        .select_from(ExternalPriceObservation)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
+        .where(TrackedPrinting.active.is_(True))
+    ) or 0)
+    latest = db.scalar(select(CardbaseImportState).join(
+        TrackedPrinting, TrackedPrinting.scryfall_id == CardbaseImportState.scryfall_id
+    ).where(TrackedPrinting.active.is_(True)).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    return {
+        "provider": "cardbase",
+        **progress,
+        "state_counts": state_counts,
         "printings_with_history": distinct_printings,
         "historical_price_points": imported_points,
         "latest_attempt": {
