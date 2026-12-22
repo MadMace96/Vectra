@@ -9,8 +9,8 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base
-from app.cardbase import MTGJSONPricePoint, _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _select_independent_refresh_scope, _upsert_mtgjson_points, _upsert_series, cardbase_job_scope
-from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting
+from app.cardbase import MTGJSONPricePoint, _RequestPacer, _acquire_cardbase_worker_lease, _import_batch, _as_date, _as_decimal, _has_recent_worker_activity, _heartbeat_cardbase_worker_lease, _progress_summary, _release_cardbase_worker_lease, _run_full_import, _select_candidate_refresh_scope, _select_independent_refresh_scope, _select_mtgjson_refresh_scope, _upsert_mtgjson_points, _upsert_series, cardbase_job_scope
+from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, PriceObservation, TrackedPrinting
 
 
 class CardbaseHistoryTests(unittest.TestCase):
@@ -122,6 +122,39 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual([item["scryfall_id"] for item in result["printings"]], [second, first])
         self.assertEqual(result["printings"][0]["set_code"], "tst")
         self.assertEqual(result["printings"][0]["collector_number"], "2")
+
+    def test_mtgjson_scope_prefers_unimported_user_printings_with_current_prices(self):
+        today = date.today()
+        now = datetime.now(timezone.utc)
+        user_id = "00000000-0000-0000-0000-000000000002"
+        market_id = "00000000-0000-0000-0000-000000000003"
+        self.db.add_all([
+            TrackedPrinting(scryfall_id=user_id, name="User High Interest", active=True, scope="user"),
+            TrackedPrinting(scryfall_id=market_id, name="Market High Price", active=True, scope="market"),
+            PriceObservation(
+                scryfall_id="00000000-0000-0000-0000-000000000001",
+                observed_on=today, captured_at=now, market_usd=Decimal("100.00"),
+            ),
+            PriceObservation(
+                scryfall_id=user_id, observed_on=today, captured_at=now,
+                market_usd=Decimal("50.00"),
+            ),
+            PriceObservation(
+                scryfall_id=market_id, observed_on=today, captured_at=now,
+                market_usd=Decimal("200.00"),
+            ),
+            ExternalPriceObservation(
+                scryfall_id="00000000-0000-0000-0000-000000000001",
+                vendor="tcgplayer", finish="normal", price_type="retail", currency="USD",
+                observed_on=today - timedelta(days=1), raw_price=Decimal("100.00"), provider="mtgjson",
+            ),
+        ])
+        self.db.commit()
+
+        scope = _select_mtgjson_refresh_scope(self.db, limit=2, today=today)
+        self.assertEqual([item["scryfall_id"] for item in scope], [user_id, market_id])
+        self.assertEqual(scope[0]["scope"], "user")
+        self.assertEqual(scope[1]["scope"], "market")
 
     def test_provider_values_are_preserved_without_guessing_scale(self):
         series = [{

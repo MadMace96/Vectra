@@ -171,7 +171,7 @@ def load_price_history_by_printing(
     printing_ids: list[str],
     cutoff: date,
 ) -> dict[str, list[PriceObservation]]:
-    """Load Scryfall snapshots plus Cardbase TCGplayer USD retail history in two batched queries."""
+    """Load Scryfall snapshots plus preferred MTGJSON/Cardbase TCGplayer USD history in two batched queries."""
     if not printing_ids:
         return {}
     rows = db.scalars(
@@ -772,7 +772,7 @@ def get_price_history(
         "provider": points[-1].provider if points else "Scryfall",
         "price_source": points[-1].price_source if points else "TCGplayer-reported market prices",
         "currency": "USD",
-        "history_note": "Cardbase TCGplayer retail USD fills historical dates and missing finishes; any same-day Scryfall snapshots remain authoritative.",
+        "history_note": "MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable; same-day Scryfall snapshots remain authoritative.",
         "points": [{
             "date": point.observed_on.isoformat(),
             "captured_at": point.captured_at.isoformat(),
@@ -1523,8 +1523,8 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     selected_downside = selected_groups["downside"]
     selected = selected_upside + selected_downside
     return {
-        "provider": "Cardbase historical + Scryfall snapshots where available",
-        "price_source": "TCGplayer retail USD (Cardbase archive; Scryfall daily snapshots where available)",
+        "provider": "MTGJSON TCGplayer history + Scryfall daily snapshots; Cardbase fallback where MTGJSON is unavailable",
+        "price_source": "TCGplayer retail USD (MTGJSON AllPrices; Cardbase fallback for unimported printings; Scryfall daily snapshots)",
         "currency": "USD",
         "model_version": MARKET_FORECAST_MODEL_VERSION,
         "horizon_days": 30,
@@ -1536,7 +1536,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
-        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. Cardbase TCGplayer retail USD history is used, incorporating Scryfall daily snapshots where available; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
@@ -1545,6 +1545,14 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "opportunity_groups": {"upside": selected_upside, "downside": selected_downside},
         "signals": selected,
     }
+
+
+def _scryfall_search_total(response: httpx.Response) -> int:
+    """Scryfall returns 404 when a search has zero matches; treat that as a valid zero."""
+    if response.status_code == 404:
+        return 0
+    response.raise_for_status()
+    return int(response.json().get("total_cards") or 0)
 
 
 @router.post("/supply/collect", dependencies=[Depends(require_ingestion_token)])
@@ -1587,17 +1595,14 @@ async def collect_candidate_supply_metrics(db: Session = Depends(get_db)) -> dic
                     SCRYFALL_SEARCH_URL,
                     params={"q": f"oracleid:{oracle_id}", "unique": "prints", "order": "released", "dir": "desc"},
                 )
-                all_response.raise_for_status()
-                all_payload = all_response.json()
-                total_printings = int(all_payload.get("total_cards") or 0)
+                total_printings = _scryfall_search_total(all_response)
                 await asyncio.sleep(0.1)
 
                 recent_response = await client.get(
                     SCRYFALL_SEARCH_URL,
                     params={"q": f"oracleid:{oracle_id} released>={cutoff}", "unique": "prints"},
                 )
-                recent_response.raise_for_status()
-                recent_printings = int(recent_response.json().get("total_cards") or 0)
+                recent_printings = _scryfall_search_total(recent_response)
 
                 profile = db.get(CardOracleProfile, oracle_id)
                 if profile is None:
@@ -1634,8 +1639,9 @@ def get_market_signals(
 def snapshot_market_forecasts(
     db: Session = Depends(get_db),
     rebuild_empty: bool = False,
+    append_missing: bool = False,
 ) -> dict[str, Any]:
-    """Persist a daily snapshot; only an empty run may be explicitly re-evaluated."""
+    """Persist a daily snapshot; append only new candidates and never overwrite saved forecasts."""
     generated_at = utc_now()
     snapshot_date = generated_at.date()
     existing = db.scalar(
@@ -1646,12 +1652,19 @@ def snapshot_market_forecasts(
         )
     )
     rebuilding_empty = False
+    appending_missing = False
+    existing_rows = 0
+    existing_ids: set[str] = set()
     if existing is not None:
         existing_rows = int(db.scalar(
             select(func.count()).select_from(ForecastSnapshot).where(ForecastSnapshot.run_id == existing.id)
         ) or 0)
+        existing_ids = set(db.scalars(
+            select(ForecastSnapshot.scryfall_id).where(ForecastSnapshot.run_id == existing.id)
+        ).all())
         rebuilding_empty = bool(rebuild_empty and existing.snapshot_count == 0 and existing_rows == 0)
-        if not rebuilding_empty:
+        appending_missing = bool(append_missing and existing_rows == existing.snapshot_count)
+        if not rebuilding_empty and not appending_missing:
             return {
                 "status": "already_exists",
                 "run_id": existing.id,
@@ -1663,7 +1676,11 @@ def snapshot_market_forecasts(
             }
 
     payload = build_market_signals_payload(db, limit=15, days=90)
-    forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
+    candidate_forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
+    forecasts = [
+        item for item in candidate_forecasts
+        if not appending_missing or str(item.get("printing_id")) not in existing_ids
+    ]
     watermarks = []
     for item in forecasts:
         raw = item.get("input_watermark")
@@ -1675,6 +1692,8 @@ def snapshot_market_forecasts(
                 )
             except (TypeError, ValueError, OverflowError):
                 continue
+    if existing is not None and existing.source_watermark is not None:
+        watermarks.append(existing.source_watermark)
     source_watermark = max(watermarks) if watermarks else None
 
     if existing is None:
@@ -1699,7 +1718,7 @@ def snapshot_market_forecasts(
         run.status = "completed"
         run.tracked_count = int(payload["tracked"])
         run.forecast_ready_count = int(payload["forecast_ready"])
-        run.snapshot_count = len(forecasts)
+        run.snapshot_count = existing_rows + len(forecasts)
         run.selection_policy = "top_15_upside_and_15_downside_impact_confidence"
         run.source_watermark = source_watermark
     try:
@@ -1781,15 +1800,22 @@ def snapshot_market_forecasts(
         db.rollback()
         raise
 
+    result_status = (
+        "rebuilt_empty" if rebuilding_empty
+        else "appended" if appending_missing and forecasts
+        else "no_new_candidates" if appending_missing
+        else "created"
+    )
     return {
-        "status": "rebuilt_empty" if rebuilding_empty else "created",
+        "status": result_status,
         "run_id": run.id,
         "snapshot_date": snapshot_date.isoformat(),
         "model_version": MARKET_FORECAST_MODEL_VERSION,
         "horizon_days": 30,
         "tracked": int(payload["tracked"]),
         "forecast_ready": int(payload["forecast_ready"]),
-        "snapshots_saved": len(forecasts),
+        "snapshots_saved": run.snapshot_count,
+        "snapshots_added": len(forecasts),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
     }

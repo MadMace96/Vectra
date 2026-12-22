@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, build_canonical_market_series, build_market_signals_payload, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 
 
@@ -175,6 +175,22 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         )
         self.assertEqual(coverage["30d"]["eligible_price_points"], 3)
         self.assertEqual(coverage["30d"]["printings_meeting_forecast_minimum"], 0)
+
+    def test_scryfall_empty_search_is_a_valid_zero_printing_count(self):
+        class FakeResponse:
+            def __init__(self, status_code, payload=None):
+                self.status_code = status_code
+                self.payload = payload or {}
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise RuntimeError("unexpected HTTP error")
+
+            def json(self):
+                return self.payload
+
+        self.assertEqual(_scryfall_search_total(FakeResponse(404)), 0)
+        self.assertEqual(_scryfall_search_total(FakeResponse(200, {"total_cards": 7})), 7)
 
     def test_history_loader_excludes_unsupported_cardbase_finishes(self):
         now = datetime(2026, 12, 21, tzinfo=timezone.utc)
