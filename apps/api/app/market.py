@@ -757,6 +757,12 @@ def evaluate_market_model(
     directional_total = sum(item["directional_samples"] for item in evaluations)
     correct = sum(item["directional_correct"] for item in evaluations)
     weighted_errors = sum((item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
+    weighted_zero_baseline_errors = sum((item["zero_change_baseline_mae_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
+    weighted_momentum_errors = sum((item["momentum_baseline_mae_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
+    momentum_directional_total = sum(item["momentum_baseline_directional_samples"] for item in evaluations)
+    momentum_directional_correct = sum(item["momentum_baseline_directional_correct"] for item in evaluations)
+    model_mae = weighted_errors / total if total else None
+    zero_baseline_mae = weighted_zero_baseline_errors / total if total else None
     return {
         "horizon_days": 30,
         "tracked_printings_checked": len(tracked),
@@ -764,8 +770,13 @@ def evaluate_market_model(
         "evaluated_forecasts": total,
         "directional_samples": directional_total,
         "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
-        "mean_absolute_error_pct": round(weighted_errors / total, 2) if total else None,
-        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier dated TCGplayer retail USD observations (Cardbase historical archive plus Scryfall daily snapshots where available), then compares its 30-day projection with the first available observation on or after day 30. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
+        "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
+        "zero_change_baseline_mae_pct": round(zero_baseline_mae, 2) if zero_baseline_mae is not None else None,
+        "momentum_baseline_mae_pct": round(weighted_momentum_errors / total, 2) if total else None,
+        "momentum_baseline_directional_samples": momentum_directional_total,
+        "momentum_baseline_directional_accuracy_pct": round(momentum_directional_correct / momentum_directional_total * 100, 1) if momentum_directional_total else None,
+        "model_beats_zero_change_baseline": model_mae < zero_baseline_mae if model_mae is not None and zero_baseline_mae is not None else None,
+        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier dated TCGplayer retail USD observations (Cardbase historical archive plus Scryfall daily snapshots where available), then compares its 30-day projection with the first available observation on or after day 30. Includes zero-change and prior-7-day-momentum baselines. Samples overlap across adjacent forecast dates, so results are descriptive rather than independent-trial significance estimates. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
         "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
         "status": "ready" if total else "collecting_history",
     }
