@@ -29,8 +29,10 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
   const down = actualDown || signal.signal === "downside_watch";
   const movement = signal.projected_change_pct ?? 0;
   const reason = signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
-  const predictability = up ? evaluation?.up_directional_accuracy_pct : down ? evaluation?.down_directional_accuracy_pct : null;
-  const predictabilitySamples = up ? evaluation?.up_directional_samples || 0 : down ? evaluation?.down_directional_samples || 0 : 0;
+  const predictedUp = signal.signal === "upside_watch";
+  const predictedDown = signal.signal === "downside_watch";
+  const predictability = predictedUp ? evaluation?.up_directional_accuracy_pct : predictedDown ? evaluation?.down_directional_accuracy_pct : null;
+  const predictabilitySamples = predictedUp ? evaluation?.up_directional_samples || 0 : predictedDown ? evaluation?.down_directional_samples || 0 : 0;
   const errorBand = evaluation?.forecast_error_p80_pct;
   const rangeLowChange = errorBand == null ? null : Math.max(-99, movement - errorBand);
   const rangeHighChange = errorBand == null ? null : movement + errorBand;
@@ -43,7 +45,7 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
     <div className="opportunity-content">
       <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing").toUpperCase()} · {owned ? "Owned" : "Market watch"}</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
       <div className="opportunity-prices"><span><small>Now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day estimate</small><b>{money(signal.projected_price)}</b></span></div>
-      <div className="opportunity-prices forecast-range"><span><small>Forecast range · 30 days</small><b>{rangeLowPrice == null || rangeHighPrice == null ? "Building history" : money(rangeLowPrice) + " – " + money(rangeHighPrice)}</b><small>{rangeLowChange == null || rangeHighChange == null ? "Not enough backtest data" : (rangeLowChange > 0 ? "+" : "") + rangeLowChange.toFixed(1) + "% to " + (rangeHighChange > 0 ? "+" : "") + rangeHighChange.toFixed(1) + "%"}</small></span><span><small>Directional predictability</small><b>{predictability == null || predictabilitySamples < 20 ? "Building" : predictability.toFixed(1) + "%"}</b><small>{predictabilitySamples} historical {up ? "rise" : down ? "drop" : "direction"} tests</small></span></div>
+      <div className="opportunity-prices forecast-range"><span><small>Forecast range · 30 days</small><b>{rangeLowPrice == null || rangeHighPrice == null ? "Building history" : money(rangeLowPrice) + " – " + money(rangeHighPrice)}</b><small>{rangeLowChange == null || rangeHighChange == null ? "Not enough backtest data" : (rangeLowChange > 0 ? "+" : "") + rangeLowChange.toFixed(1) + "% to " + (rangeHighChange > 0 ? "+" : "") + rangeHighChange.toFixed(1) + "%"}</small></span><span><small>Directional predictability</small><b>{predictability == null || predictabilitySamples < 20 ? "Building" : predictability.toFixed(1) + "%"}</b><small>{predictabilitySamples} historical {predictedUp ? "rise" : predictedDown ? "drop" : "direction"} tests</small></span></div>
       {reason ? <details className="opportunity-details"><summary>Why this signal?</summary><p>{reason}</p>{signal.news_catalysts?.[0] ? <a href={signal.news_catalysts[0].url} target="_blank" rel="noreferrer">{signal.news_catalysts[0].title} ↗</a> : null}</details> : null}
     </div>
   </article>;
