@@ -146,7 +146,8 @@ export default function Home() {
           <p className="sub">Momentum-based estimates from your tracked printings. Signals require at least seven daily observations; confidence is a data-quality score, not a probability of profit.</p>
           <div className="intel-status-list">
             <div><span className="intel-indicator active"/> <span><b>Price history</b><small>Daily TCGplayer Market Price via Scryfall / TCGCSV</small></span><em>Connected</em></div>
-            <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>\n            <div><span className="intel-indicator"/> <span><b>Historical validation</b><small>{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " walk-forward 30-day forecasts across " + evaluation.printings_with_backtest + " printings" : "Collecting enough daily history to test past forecasts"}</small></span><em>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "% direction" : "Pending"}</em></div>
+            <div><span className="intel-indicator active"/> <span><b>Trend model</b><small>7/30-day momentum, agreement and volatility</small></span><em>Beta</em></div>
+            <div><span className="intel-indicator"/> <span><b>Historical validation</b><small>{evaluation?.evaluated_forecasts ? evaluation.evaluated_forecasts + " walk-forward 30-day forecasts across " + evaluation.printings_with_backtest + " printings" : "Collecting enough daily history to test past forecasts"}</small></span><em>{evaluation?.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "% direction" : "Pending"}</em></div>
           </div>
           <div className="market-signal-list">
             {signals.length ? signals.slice(0, 5).map((signal) => <div className="market-signal-row" key={signal.name}>
