@@ -26,6 +26,12 @@ from app.signals import apply_news_catalysts, backtest_price_series, evaluate_pr
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
 TCGCSV_GROUPS_URL = "https://tcgcsv.com/tcgplayer/1/groups"
+SCRYFALL_SEARCH_URL = "https://api.scryfall.com/cards/search"
+MARKET_UNIVERSE_QUERIES = (
+    {"q": "game:paper usd>=1", "order": "edhrec", "dir": "desc"},
+    {"q": "game:paper usd>=3", "order": "usd", "dir": "desc"},
+)
+MARKET_UNIVERSE_PAGES_PER_QUERY = 3
 
 
 class TrackPrinting(BaseModel):
@@ -56,6 +62,85 @@ def decimal_price(value: Any) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
 
+async def sync_global_market_universe(db: Session) -> dict[str, Any]:
+    """
+    Discover a bounded, market-wide candidate universe from Scryfall.
+    This is deliberately separate from local collection ownership: rows are
+    tagged scope=market unless the printing is already user-tracked.
+    """
+    discovered: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    headers = {
+        "User-Agent": "MERX-MTG-Market-Universe/0.1",
+        "Accept": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=35, headers=headers) as client:
+        for query in MARKET_UNIVERSE_QUERIES:
+            for page in range(1, MARKET_UNIVERSE_PAGES_PER_QUERY + 1):
+                try:
+                    response = await client.get(
+                        SCRYFALL_SEARCH_URL,
+                        params={**query, "unique": "prints", "page": page},
+                    )
+                    if response.status_code == 404:
+                        break
+                    response.raise_for_status()
+                    payload = response.json()
+                    for card in payload.get("data", []):
+                        card_id = str(card.get("id") or "")
+                        prices = card.get("prices") or {}
+                        if not card_id or not any(prices.get(key) for key in ("usd", "usd_foil", "usd_etched")):
+                            continue
+                        discovered[card_id] = card
+                    if not payload.get("has_more"):
+                        break
+                    await asyncio.sleep(0.12)
+                except Exception as exc:
+                    errors.append(f"{query['order']} page {page}: {str(exc)[:160]}")
+                    break
+
+    now = utc_now()
+    added = 0
+    refreshed = 0
+    for card_id, card in discovered.items():
+        row = db.get(TrackedPrinting, card_id)
+        if row is None:
+            row = TrackedPrinting(
+                scryfall_id=card_id,
+                name=str(card.get("name") or "Unknown card")[:300],
+                set_code=str(card.get("set") or "")[:20] or None,
+                collector_number=str(card.get("collector_number") or "")[:40] or None,
+                active=True,
+                scope="market",
+                created_at=now,
+                last_seen_at=now,
+            )
+            db.add(row)
+            added += 1
+        else:
+            # Never demote a user's explicitly tracked printing to market-only.
+            if row.scope != "user":
+                row.scope = "market"
+            row.name = str(card.get("name") or row.name)[:300]
+            row.set_code = str(card.get("set") or row.set_code or "")[:20] or None
+            row.collector_number = str(card.get("collector_number") or row.collector_number or "")[:40] or None
+            row.active = True
+            row.last_seen_at = now
+            refreshed += 1
+    if discovered:
+        db.commit()
+    return {
+        "status": "partial" if errors else "completed",
+        "queries": len(MARKET_UNIVERSE_QUERIES),
+        "pages_per_query": MARKET_UNIVERSE_PAGES_PER_QUERY,
+        "discovered_printings": len(discovered),
+        "new_market_printings": added,
+        "refreshed_printings": refreshed,
+        "errors": errors,
+        "coverage_note": "Bounded Scryfall discovery ranked by EDHREC popularity and reported USD price; this is a growing candidate universe, not an exhaustive catalog of every paper printing.",
+    }
+
+
 def load_price_history_by_printing(
     db: Session,
     printing_ids: list[str],
@@ -81,11 +166,15 @@ def load_price_history_by_printing(
 @router.get("/status", dependencies=[Depends(require_ingestion_token)])
 def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True))) or 0)
+    user_tracked = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "user")) or 0)
+    market_universe = int(db.scalar(select(func.count()).select_from(TrackedPrinting).where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "market")) or 0)
     observations = int(db.scalar(select(func.count()).select_from(PriceObservation)) or 0)
     with_history = int(db.scalar(select(func.count(func.distinct(PriceObservation.scryfall_id))).select_from(PriceObservation)) or 0)
     latest_run = db.scalar(select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(1))
     return {
         "tracked_printings": tracked,
+        "user_tracked_printings": user_tracked,
+        "market_universe_printings": market_universe,
         "printings_with_history": with_history,
         "price_observations": observations,
         "latest_ingestion": {
@@ -116,6 +205,7 @@ def track_printings(payload: TrackRequest, db: Session = Depends(get_db)) -> dic
             row.set_code = item.set_code
             row.collector_number = item.collector_number
             row.active = True
+            row.scope = "user"
             row.last_seen_at = now
     db.commit()
     return {"received": len(payload.printings), "newly_tracked": added}
@@ -129,6 +219,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     db.commit()
     db.refresh(run)
 
+    universe_sync = await sync_global_market_universe(db)
     tracked = list(db.scalars(select(TrackedPrinting).where(TrackedPrinting.active.is_(True))).all())
     run.tracked_count = len(tracked)
     db.commit()
@@ -136,7 +227,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
         run.status = "completed"
         run.finished_at = utc_now()
         db.commit()
-        return {"status": "completed", "tracked": 0, "updated": 0, "missing_prices": 0}
+        return {"status": "completed", "tracked": 0, "updated": 0, "missing_prices": 0, "market_universe": universe_sync}
 
     updated = 0
     missing = 0
@@ -246,7 +337,7 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
         run.missing_price_count = missing
         run.finished_at = utc_now()
         db.commit()
-        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat()}
+        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "market_universe": universe_sync}
     except Exception as exc:
         db.rollback()
         run = db.get(IngestionRun, run.id)
@@ -713,6 +804,8 @@ async def get_market_signals(
         "currency": "USD",
         "horizon_days": 30,
         "tracked": len(tracked),
+        "user_tracked": sum(1 for item in tracked if item.scope == "user"),
+        "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
         "insufficient_data": len(signals) - len(forecasts),
         "methodology": "Momentum and trend agreement adjusted for realized volatility, with a conservative recency-weighted news context overlay. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
