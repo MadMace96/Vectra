@@ -1,8 +1,9 @@
 name: MTGJSON history expansion
 
-# This path filter makes the first merge run the pilot once. Later code pushes
-# do not retrigger it; manual runs remain available from Actions.
+# Import a bounded cohort weekly; the path filter also runs the first expansion on merge.
 on:
+  schedule:
+    - cron: "30 3 * * 1"
   push:
     branches: [main]
     paths:
