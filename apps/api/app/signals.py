@@ -256,6 +256,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         samples.append({
             "as_of": as_of.isoformat(),
             "as_of_price": round(clean[index]["price"], 4),
+            "as_of_volatility_pct": float(forecast.get("volatility_pct") or 0.0),
             "target_date": future["date"].isoformat(),
             "actual_horizon_days": (future["date"] - as_of).days,
             "predicted_change_pct": round(predicted, 1),
@@ -340,10 +341,51 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
             "reliability_status": tier_reliability,
         })
 
+    volatility_regimes = [("low", 0.0, 2.0), ("moderate", 2.0, 5.0), ("high", 5.0, float("inf"))]
+    volatility_evaluations = []
+    for regime_name, lower, upper in volatility_regimes:
+        regime_samples = [sample for sample in samples if lower <= sample["as_of_volatility_pct"] < upper]
+        regime_model_errors = [sample["absolute_error_pct"] for sample in regime_samples]
+        regime_zero_errors = [abs(sample["actual_change_pct"]) for sample in regime_samples]
+        paired = [sample for sample in regime_samples if sample["momentum_baseline_error_pct"] is not None]
+        regime_momentum_errors = [sample["momentum_baseline_error_pct"] for sample in paired]
+        regime_paired_model_errors = [sample["absolute_error_pct"] for sample in paired]
+        regime_directional = [sample for sample in regime_samples if abs(sample["actual_change_pct"]) >= 0.5 and abs(sample["predicted_change_pct"]) >= 0.5]
+        regime_model_mae = sum(regime_model_errors) / len(regime_model_errors) if regime_model_errors else None
+        regime_zero_mae = sum(regime_zero_errors) / len(regime_zero_errors) if regime_zero_errors else None
+        regime_momentum_mae = sum(regime_momentum_errors) / len(regime_momentum_errors) if regime_momentum_errors else None
+        regime_paired_model_mae = sum(regime_paired_model_errors) / len(regime_paired_model_errors) if regime_paired_model_errors else None
+        regime_beats_zero = regime_model_mae < regime_zero_mae if regime_model_mae is not None and regime_zero_mae is not None else None
+        regime_beats_momentum = regime_paired_model_mae < regime_momentum_mae if regime_paired_model_mae is not None and regime_momentum_mae is not None else None
+        regime_reliability = (
+            "insufficient_sample" if len(regime_samples) < minimum_forecasts
+            else "insufficient_directional_sample" if len(regime_directional) < minimum_directional_samples
+            else "insufficient_baseline_sample" if len(paired) < minimum_forecasts
+            else "candidate_for_monitoring" if regime_beats_zero and regime_beats_momentum
+            else "baseline_not_beaten"
+        )
+        volatility_evaluations.append({
+            "regime": regime_name,
+            "volatility_floor_pct": lower,
+            "volatility_ceiling_pct": None if upper == float("inf") else upper,
+            "evaluated_forecasts": len(regime_samples),
+            "directional_samples": len(regime_directional),
+            "directional_correct": sum((sample["actual_change_pct"] > 0) == (sample["predicted_change_pct"] > 0) for sample in regime_directional),
+            "momentum_baseline_samples": len(paired),
+            "mean_absolute_error_pct": round(regime_model_mae, 2) if regime_model_mae is not None else None,
+            "zero_change_baseline_mae_pct": round(regime_zero_mae, 2) if regime_zero_mae is not None else None,
+            "momentum_baseline_mae_pct": round(regime_momentum_mae, 2) if regime_momentum_mae is not None else None,
+            "paired_model_mae_vs_momentum_pct": round(regime_paired_model_mae, 2) if regime_paired_model_mae is not None else None,
+            "model_beats_zero_change_baseline": regime_beats_zero,
+            "model_beats_momentum_baseline": regime_beats_momentum,
+            "reliability_status": regime_reliability,
+        })
+
     return {
         "name": name,
         "horizon_days": horizon_days,
         "price_tier_evaluations": tier_evaluations,
+        "volatility_regime_evaluations": volatility_evaluations,
         "evaluated_forecasts": len(errors),
         "skipped_no_horizon_data": skipped_no_horizon_data,
         "horizon_tolerance_days": horizon_tolerance_days,
