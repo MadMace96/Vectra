@@ -718,6 +718,105 @@ async def _run_full_import(job_id: int, days: int, owner_token: str) -> None:
         _worker_scheduled = False
 
 
+async def _run_candidate_refresh(
+    job_id: int,
+    days: int,
+    printing_ids: list[str],
+    owner_token: str,
+) -> None:
+    """Refresh only a persisted shortlist cohort, with one bounded failed retry."""
+    global _worker_scheduled
+    factory = get_session_factory()
+    try:
+        async with _import_lock:
+            with factory() as db:
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
+                job = db.get(CardbaseImportJob, job_id)
+                if job is None:
+                    raise RuntimeError("Cardbase candidate refresh checkpoint disappeared.")
+                job.error_message = None
+                db.commit()
+
+                result = await _import_batch(
+                    db, len(printing_ids), days, False, printing_ids=printing_ids
+                )
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
+                job = db.get(CardbaseImportJob, job_id)
+                if job is None:
+                    raise RuntimeError("Cardbase candidate refresh checkpoint disappeared.")
+                job.attempted_printings += int(result.get("attempted", 0))
+                job.failed_printings += int(result.get("failed", 0))
+                job.imported_points += int(result.get("points_processed", 0))
+                if result.get("status") == "rate_limited":
+                    job.status = "running"
+                    job.finished_at = None
+                    job.error_message = "Cardbase rate limit reached; the bounded candidate cohort will resume after cooldown."
+                    db.commit()
+                    return
+                db.commit()
+
+                failed_ids = list(db.scalars(
+                    select(CardbaseImportState.scryfall_id).where(
+                        CardbaseImportState.scryfall_id.in_(printing_ids),
+                        CardbaseImportState.status == "failed",
+                    )
+                ).all())
+                if failed_ids:
+                    retry_result = await _import_batch(
+                        db, len(failed_ids), days, True, printing_ids=failed_ids
+                    )
+                    if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                        return
+                    job = db.get(CardbaseImportJob, job_id)
+                    if job is None:
+                        raise RuntimeError("Cardbase candidate refresh checkpoint disappeared.")
+                    job.attempted_printings += int(retry_result.get("attempted", 0))
+                    job.failed_printings += int(retry_result.get("failed", 0))
+                    job.imported_points += int(retry_result.get("points_processed", 0))
+                    if retry_result.get("status") == "rate_limited":
+                        job.status = "running"
+                        job.finished_at = None
+                        job.error_message = "Cardbase rate limit reached during the bounded retry; the cohort will resume after cooldown."
+                        db.commit()
+                        return
+                    db.commit()
+
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.failed_printings = int(db.scalar(
+                        select(func.count())
+                        .select_from(CardbaseImportState)
+                        .where(
+                            CardbaseImportState.scryfall_id.in_(printing_ids),
+                            CardbaseImportState.status == "failed",
+                        )
+                    ) or 0)
+                    job.status = "completed" if job.failed_printings == 0 else "completed_with_errors"
+                    job.finished_at = utc_now()
+                    db.commit()
+    except Exception as exc:
+        with factory() as db:
+            if _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.status = "failed"
+                    job.error_message = str(exc)[:1000]
+                    job.finished_at = utc_now()
+                    db.commit()
+    finally:
+        try:
+            with factory() as db:
+                _release_cardbase_worker_lease(db, owner_token, job_id)
+                db.commit()
+        except Exception:
+            pass
+        _worker_scheduled = False
+
+
 async def _cardbase_worker_watchdog() -> None:
     """Resume a checkpointed import only after acquiring its database lease."""
     global _worker_scheduled
