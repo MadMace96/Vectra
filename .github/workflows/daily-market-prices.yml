@@ -54,6 +54,31 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/supply/collect" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+      - name: Refresh Cardbase history for high-impact candidates
+        env:
+          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          response=$(curl --fail-with-body --silent --show-error \
+            -X POST "${API_URL%/}/api/v1/market/cardbase/refresh-candidates" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json")
+          echo "$response"
+          job_id=$(printf '%s' "$response" | jq -r '.job_id // empty')
+          if [ -n "$job_id" ]; then
+            for attempt in $(seq 1 30); do
+              status_response=$(curl --fail-with-body --silent --show-error \
+                "${API_URL%/}/api/v1/market/cardbase/status" \
+                -H "X-Vectra-Token: $API_TOKEN" \
+                -H "Accept: application/json")
+              job_status=$(printf '%s' "$status_response" | jq -r '.latest_job.status // empty')
+              if [ "$job_status" = "completed" ] || [ "$job_status" = "completed_with_errors" ] || [ "$job_status" = "failed" ]; then
+                echo "$status_response"
+                break
+              fi
+              sleep 2
+            done
+          fi
       - name: Snapshot daily forecast shortlist
         env:
           API_URL: ${{ secrets.VECTRA_API_URL }}
