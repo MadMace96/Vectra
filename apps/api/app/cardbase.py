@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import case, func, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.database import get_db, get_session_factory
 from app.market import build_market_signals_payload, require_ingestion_token
-from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting, utc_now
+from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, PriceObservation, TrackedPrinting, utc_now
 
 router = APIRouter(
     prefix="/api/v1/market/cardbase",
@@ -422,6 +422,99 @@ def _upsert_mtgjson_points(db: Session, points: list[MTGJSONPricePoint]) -> int:
     )
     db.execute(statement)
     return len(deduplicated)
+
+
+def _select_mtgjson_refresh_scope(
+    db: Session,
+    limit: int = 200,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Choose unimported, actively priced printings, favoring user collection and value."""
+    current_day = today or utc_now().date()
+    price_cutoff = current_day - timedelta(days=7)
+    history_cutoff = current_day - timedelta(days=89)
+    recent_mtgjson = select(ExternalPriceObservation.scryfall_id).where(
+        ExternalPriceObservation.vendor == "tcgplayer",
+        ExternalPriceObservation.price_type == "retail",
+        ExternalPriceObservation.currency == "USD",
+        ExternalPriceObservation.provider == "mtgjson",
+        ExternalPriceObservation.observed_on >= history_cutoff,
+    )
+    latest_dates = (
+        select(
+            PriceObservation.scryfall_id.label("scryfall_id"),
+            func.max(PriceObservation.observed_on).label("latest_day"),
+        )
+        .where(PriceObservation.observed_on >= price_cutoff)
+        .group_by(PriceObservation.scryfall_id)
+        .subquery()
+    )
+    latest_prices = (
+        select(
+            PriceObservation.scryfall_id.label("scryfall_id"),
+            PriceObservation.market_usd.label("market_usd"),
+            PriceObservation.foil_usd.label("foil_usd"),
+            PriceObservation.etched_usd.label("etched_usd"),
+        )
+        .join(
+            latest_dates,
+            and_(
+                PriceObservation.scryfall_id == latest_dates.c.scryfall_id,
+                PriceObservation.observed_on == latest_dates.c.latest_day,
+            ),
+        )
+        .subquery()
+    )
+    current_price = case(
+        (latest_prices.c.market_usd > 0, latest_prices.c.market_usd),
+        (latest_prices.c.foil_usd > 0, latest_prices.c.foil_usd),
+        else_=latest_prices.c.etched_usd,
+    )
+    rows = db.execute(
+        select(TrackedPrinting, current_price.label("current_price"))
+        .join(latest_prices, latest_prices.c.scryfall_id == TrackedPrinting.scryfall_id)
+        .where(
+            TrackedPrinting.active.is_(True),
+            or_(
+                latest_prices.c.market_usd > 0,
+                latest_prices.c.foil_usd > 0,
+                latest_prices.c.etched_usd > 0,
+            ),
+            ~TrackedPrinting.scryfall_id.in_(recent_mtgjson),
+        )
+        .order_by(
+            case((TrackedPrinting.scope == "user", 0), else_=1),
+            current_price.desc(),
+            TrackedPrinting.last_seen_at.desc(),
+        )
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "scryfall_id": printing.scryfall_id,
+            "name": printing.name,
+            "set_code": printing.set_code,
+            "collector_number": printing.collector_number,
+            "current_price": float(price) if price is not None else None,
+            "scope": printing.scope,
+        }
+        for printing, price in rows
+    ]
+
+
+@router.get("/mtgjson/scope", dependencies=[Depends(require_ingestion_token)])
+def mtgjson_history_scope(
+    limit: int = Query(default=200, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return a bounded, forecast-independent cohort for recent MTGJSON history."""
+    printings = _select_mtgjson_refresh_scope(db, limit=limit)
+    return {
+        "status": "selected",
+        "selection_policy": "active_printings_with_prices_in_last_7_days; user_collection_first; highest_current_price_first; exclude_mtgjson_history_within_90_days",
+        "limit": limit,
+        "printings": printings,
+    }
 
 
 @router.get("/jobs/{job_id}/scope", dependencies=[Depends(require_ingestion_token)])
