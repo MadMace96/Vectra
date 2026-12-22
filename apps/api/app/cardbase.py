@@ -828,6 +828,7 @@ async def _cardbase_worker_watchdog() -> None:
             factory = get_session_factory()
             job_id = None
             days = 183
+            scope_ids = None
             owner_token = secrets.token_urlsafe(32)
             with factory() as db:
                 latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
@@ -840,11 +841,15 @@ async def _cardbase_worker_watchdog() -> None:
                     db.commit()
                     job_id = latest_job.id
                     days = latest_job.days
+                    scope_ids = latest_job.scope_ids
                     _worker_scheduled = True
                 else:
                     db.rollback()
             if job_id is not None:
-                await _run_full_import(job_id, days, owner_token)
+                if scope_ids:
+                    await _run_candidate_refresh(job_id, days, scope_ids, owner_token)
+                else:
+                    await _run_full_import(job_id, days, owner_token)
         except Exception:
             continue
 
@@ -876,7 +881,10 @@ def start_full_cardbase_import(
             return {"status": "already_running", "job_id": latest.id}
         db.commit()
         _worker_scheduled = True
-        background_tasks.add_task(_run_full_import, latest.id, latest.days, owner_token)
+        if latest.scope_ids:
+            background_tasks.add_task(_run_candidate_refresh, latest.id, latest.days, latest.scope_ids, owner_token)
+        else:
+            background_tasks.add_task(_run_full_import, latest.id, latest.days, owner_token)
         return {
             "status": "resumed",
             "job_id": latest.id,
