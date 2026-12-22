@@ -1,6 +1,6 @@
 {
-  "name": "MERX Collectibles",
-  "short_name": "MERX",
+  "name": "Vectra Optima — Collectibles",
+  "short_name": "Vectra Optima",
   "description": "Collectibles market intelligence, beginning with Magic: The Gathering.",
   "start_url": "/",
   "display": "standalone",
@@ -8,7 +8,7 @@
   "theme_color": "#090d18",
   "icons": [
     {
-      "src": "/merx-icon.svg",
+      "src": "/vectra-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
