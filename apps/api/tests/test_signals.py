@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
+from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series
 
 
 class PriceSignalTests(unittest.TestCase):
@@ -197,6 +197,41 @@ class PriceSignalTests(unittest.TestCase):
         result = backtest_price_series("Short Horizon", points, horizon_days=7)
         self.assertEqual(result["horizon_tolerance_days"], 1)
         self.assertTrue(all(sample["actual_horizon_days"] <= 8 for sample in result["recent_samples"]))
+
+
+class OpportunityClassificationTests(unittest.TestCase):
+    def test_downside_is_separated_into_reprint_pressure_and_recovery_watch(self):
+        reprint = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -8, "confidence_pct": 70,
+            "change_7d_pct": -5, "change_30d_pct": -12,
+            "recent_printings_365d": 3, "supply_data_fresh": True,
+        })
+        self.assertEqual(reprint["opportunity_direction"], "downside")
+        self.assertEqual(reprint["dip_type"], "multiple_recent_printings")
+
+        recovery = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -6, "confidence_pct": 60,
+            "change_7d_pct": -8, "change_30d_pct": 14,
+            "latest_price": 25, "edhrec_rank": 400,
+            "recent_printings_365d": 0, "supply_data_fresh": True,
+        })
+        self.assertEqual(recovery["dip_type"], "high_demand_pullback_watch")
+        self.assertIn("not a buy signal", recovery["dip_explanation"])
+
+    def test_missing_or_stale_supply_never_claims_reprint_pressure(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -9, "confidence_pct": 55,
+            "change_7d_pct": -6, "change_30d_pct": -15,
+            "recent_printings_365d": 5, "supply_data_fresh": False,
+        })
+        self.assertEqual(result["dip_type"], "persistent_downtrend")
+
+    def test_neutral_forecast_is_not_promoted_to_candidate(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": 1.2, "confidence_pct": 50,
+        })
+        self.assertEqual(result["opportunity_direction"], "watch")
+        self.assertIsNone(result["dip_type"])
 
 
 if __name__ == "__main__":
