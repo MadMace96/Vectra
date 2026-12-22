@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, JSON, Numeric, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, JSON, Numeric, String, Text, Integer, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -51,3 +51,16 @@ class CardPrintingProfile(Base):
     frame_effects: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     oracle_profile: Mapped[CardOracleProfile | None] = relationship(back_populates="printings")
+
+
+
+class CardOracleSnapshot(Base):
+    """Append-only snapshots preserve Oracle text, roles and legality as observed."""
+    __tablename__ = "card_oracle_snapshots"
+    __table_args__ = (UniqueConstraint("oracle_id", "profile_hash", name="uq_card_oracle_snapshot_hash"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    oracle_id: Mapped[str] = mapped_column(ForeignKey("card_oracle_profiles.oracle_id", ondelete="CASCADE"), nullable=False, index=True)
+    profile_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
