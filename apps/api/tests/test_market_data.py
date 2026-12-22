@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import load_price_history_by_printing
+from app.market import load_price_history_by_printing, summarize_market_evaluations
 from app.models import PriceObservation, TrackedPrinting
 
 
@@ -52,6 +52,48 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
     def test_empty_printing_list_returns_empty_without_query(self):
         self.assertEqual(load_price_history_by_printing(self.session, [], date(2026, 12, 19)), {})
+
+class MarketEvaluationAggregationTests(unittest.TestCase):
+    def test_model_and_momentum_are_aggregated_on_paired_samples(self):
+        evaluations = [
+            {
+                "evaluated_forecasts": 40, "directional_samples": 25, "directional_correct": 15,
+                "up_directional_samples": 15, "up_directional_correct": 10,
+                "down_directional_samples": 10, "down_directional_correct": 5,
+                "forecast_error_p80_pct": 12.0, "mean_absolute_error_pct": 5.0,
+                "zero_change_baseline_mae_pct": 8.0, "momentum_baseline_samples": 39,
+                "momentum_baseline_mae_pct": 6.0, "paired_model_mae_vs_momentum_pct": 5.5,
+                "momentum_baseline_directional_samples": 20, "momentum_baseline_directional_correct": 12,
+                "reliability_status": "candidate_for_monitoring",
+            },
+            {
+                "evaluated_forecasts": 20, "directional_samples": 10, "directional_correct": 6,
+                "up_directional_samples": 6, "up_directional_correct": 4,
+                "down_directional_samples": 4, "down_directional_correct": 2,
+                "forecast_error_p80_pct": 10.0, "mean_absolute_error_pct": 4.0,
+                "zero_change_baseline_mae_pct": 7.0, "momentum_baseline_samples": 19,
+                "momentum_baseline_mae_pct": 5.0, "paired_model_mae_vs_momentum_pct": 4.5,
+                "momentum_baseline_directional_samples": 9, "momentum_baseline_directional_correct": 6,
+                "reliability_status": "insufficient_sample",
+            },
+        ]
+        result = summarize_market_evaluations(evaluations, tracked_printings_checked=75)
+        self.assertEqual(result["evaluated_forecasts"], 60)
+        self.assertEqual(result["momentum_baseline_samples"], 58)
+        self.assertEqual(result["mean_absolute_error_pct"], 4.67)
+        self.assertEqual(result["momentum_baseline_mae_pct"], 5.67)
+        self.assertEqual(result["paired_model_mae_vs_momentum_pct"], 5.17)
+        self.assertTrue(result["model_beats_zero_change_baseline"])
+        self.assertTrue(result["model_beats_momentum_baseline"])
+        self.assertEqual(result["reliability_status"], "candidate_for_monitoring")
+        self.assertEqual(result["printings_candidate_for_monitoring"], 1)
+        self.assertEqual(result["directional_coverage_pct"], 58.3)
+
+    def test_empty_evaluation_is_not_reliable(self):
+        result = summarize_market_evaluations([], tracked_printings_checked=12)
+        self.assertEqual(result["reliability_status"], "insufficient_sample")
+        self.assertIsNone(result["model_beats_momentum_baseline"])
+        self.assertEqual(result["status"], "collecting_history")
 
 
 if __name__ == "__main__":
