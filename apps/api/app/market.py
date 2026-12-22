@@ -42,7 +42,7 @@ MARKET_UNIVERSE_QUERIES = (
     {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
 )
 MARKET_UNIVERSE_PAGES_PER_QUERY = 3
-MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v5"
+MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v6"
 
 
 class TrackPrinting(BaseModel):
