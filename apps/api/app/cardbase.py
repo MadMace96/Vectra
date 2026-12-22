@@ -429,7 +429,7 @@ def _select_mtgjson_refresh_scope(
     limit: int = 200,
     today: date | None = None,
 ) -> list[dict[str, Any]]:
-    """Choose unimported, actively priced printings, favoring user collection and value."""
+    """Choose unimported actively priced printings across the market universe first."""
     current_day = today or utc_now().date()
     price_cutoff = current_day - timedelta(days=7)
     history_cutoff = current_day - timedelta(days=89)
@@ -483,7 +483,7 @@ def _select_mtgjson_refresh_scope(
             ~TrackedPrinting.scryfall_id.in_(recent_mtgjson),
         )
         .order_by(
-            case((TrackedPrinting.scope == "user", 0), else_=1),
+            case((TrackedPrinting.scope == "market", 0), else_=1),
             current_price.desc(),
             TrackedPrinting.last_seen_at.desc(),
         )
