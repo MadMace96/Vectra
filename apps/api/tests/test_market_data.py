@@ -123,6 +123,29 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(coverage["30d"]["eligible_price_points"], 10)
         self.assertEqual(coverage["30d"]["printings_meeting_forecast_minimum"], 1)
 
+    def test_history_loader_excludes_unsupported_cardbase_finishes(self):
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        self.session.add_all([
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="normal",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 20),
+                raw_price=Decimal("10.00"), provider="cardbase", captured_at=now,
+            ),
+            ExternalPriceObservation(
+                scryfall_id="printing-a", vendor="tcgplayer", finish="oversized",
+                price_type="retail", currency="USD", observed_on=date(2026, 12, 20),
+                raw_price=Decimal("99.00"), provider="cardbase", captured_at=now,
+            ),
+        ])
+        self.session.commit()
+
+        grouped = load_price_history_by_printing(
+            self.session, ["printing-a"], date(2026, 12, 20)
+        )
+        series = build_canonical_market_series(grouped["printing-a"])
+        self.assertEqual(series["finish"], "normal")
+        self.assertEqual(series["points"][0]["price"], 10.0)
+
     def test_cutoff_excludes_older_observations(self):
         grouped = load_price_history_by_printing(
             self.session,
