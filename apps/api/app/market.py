@@ -772,7 +772,7 @@ def get_price_history(
         "provider": points[-1].provider if points else "Scryfall",
         "price_source": points[-1].price_source if points else "TCGplayer-reported market prices",
         "currency": "USD",
-        "history_note": "Cardbase TCGplayer retail USD fills historical dates and missing finishes; any same-day Scryfall snapshots remain authoritative.",
+        "history_note": "MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable; same-day Scryfall snapshots remain authoritative.",
         "points": [{
             "date": point.observed_on.isoformat(),
             "captured_at": point.captured_at.isoformat(),
@@ -1523,8 +1523,8 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     selected_downside = selected_groups["downside"]
     selected = selected_upside + selected_downside
     return {
-        "provider": "Cardbase historical + Scryfall snapshots where available",
-        "price_source": "TCGplayer retail USD (Cardbase archive; Scryfall daily snapshots where available)",
+        "provider": "MTGJSON TCGplayer history + Scryfall daily snapshots; Cardbase fallback where MTGJSON is unavailable",
+        "price_source": "TCGplayer retail USD (MTGJSON AllPrices; Cardbase fallback for unimported printings; Scryfall daily snapshots)",
         "currency": "USD",
         "model_version": MARKET_FORECAST_MODEL_VERSION,
         "horizon_days": 30,
@@ -1536,7 +1536,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
-        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. Cardbase TCGplayer retail USD history is used, incorporating Scryfall daily snapshots where available; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
