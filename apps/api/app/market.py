@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.models import ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
+from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
 from app.card_intelligence import upsert_scryfall_metadata
@@ -444,9 +444,37 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     cardbase_printings = int(db.scalar(select(func.count(func.distinct(ExternalPriceObservation.scryfall_id))).select_from(ExternalPriceObservation)) or 0)
     with_history = int(db.scalar(select(func.count(func.distinct(PriceObservation.scryfall_id))).select_from(PriceObservation)) or 0)
     latest_run = db.scalar(select(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(1))
+    latest_cardbase_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    cardbase_lease = db.get(CardbaseWorkerLease, "cardbase-import")
+    latest_snapshot_run = db.scalar(select(ForecastSnapshotRun).order_by(ForecastSnapshotRun.snapshot_date.desc()).limit(1))
+    snapshot_rows = int(db.scalar(select(func.count()).select_from(ForecastSnapshot)) or 0)
+    research_events = int(db.scalar(select(func.count()).select_from(NewsEvent)) or 0)
+    latest_research_seen_at = db.scalar(select(func.max(NewsEvent.first_seen_at)))
+    oracle_profiles = int(db.scalar(select(func.count()).select_from(CardOracleProfile)) or 0)
+    fresh_oracle_profiles = int(db.scalar(
+        select(func.count()).select_from(CardOracleProfile)
+        .where(CardOracleProfile.supply_checked_at >= utc_now() - timedelta(days=30))
+    ) or 0)
+    eligible_external = (
+        ExternalPriceObservation.vendor == "tcgplayer",
+        ExternalPriceObservation.price_type == "retail",
+        ExternalPriceObservation.currency == "USD",
+        ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
+    )
+    latest_external_observed_on = db.scalar(
+        select(func.max(ExternalPriceObservation.observed_on)).where(*eligible_external)
+    )
+    latest_external_captured_at = db.scalar(
+        select(func.max(ExternalPriceObservation.captured_at)).where(*eligible_external)
+    )
     history_coverage = _market_price_history_coverage(db, tracked)
     now = utc_now()
     ingestion_age_seconds = max(0, int((now - latest_run.started_at).total_seconds())) if latest_run else None
+    lease_active = bool(
+        cardbase_lease is not None
+        and cardbase_lease.owner_token
+        and cardbase_lease.expires_at > now
+    )
     return {
         "tracked_printings": tracked,
         "user_tracked_printings": user_tracked,
@@ -467,6 +495,52 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "missing_prices": latest_run.missing_price_count,
             "error": latest_run.error_message,
         } if latest_run else None,
+        "pipeline": {
+            "cardbase": {
+                "latest_job": {
+                    "id": latest_cardbase_job.id,
+                    "status": latest_cardbase_job.status,
+                    "started_at": latest_cardbase_job.started_at.isoformat() if latest_cardbase_job.started_at else None,
+                    "finished_at": latest_cardbase_job.finished_at.isoformat() if latest_cardbase_job.finished_at else None,
+                    "attempted_printings": latest_cardbase_job.attempted_printings,
+                    "failed_printings": latest_cardbase_job.failed_printings,
+                    "imported_points": latest_cardbase_job.imported_points,
+                    "scope_printings": len(latest_cardbase_job.scope_ids or []),
+                    "error": latest_cardbase_job.error_message,
+                } if latest_cardbase_job else None,
+                "worker_lease": {
+                    "active": lease_active,
+                    "job_id": cardbase_lease.job_id,
+                    "expires_at": cardbase_lease.expires_at.isoformat() if cardbase_lease.expires_at else None,
+                } if cardbase_lease else {"active": False, "job_id": None, "expires_at": None},
+            },
+            "research": {
+                "archived_events": research_events,
+                "latest_first_seen_at": latest_research_seen_at.isoformat() if latest_research_seen_at else None,
+            },
+            "supply": {
+                "oracle_profiles": oracle_profiles,
+                "fresh_oracle_profiles": fresh_oracle_profiles,
+                "freshness_window_days": 30,
+            },
+            "historical_prices": {
+                "latest_tcgplayer_usd_retail_observed_on": latest_external_observed_on.isoformat() if latest_external_observed_on else None,
+                "latest_tcgplayer_usd_retail_captured_at": latest_external_captured_at.isoformat() if latest_external_captured_at else None,
+            },
+            "forecast_snapshots": {
+                "latest_run": {
+                    "snapshot_date": latest_snapshot_run.snapshot_date.isoformat(),
+                    "model_version": latest_snapshot_run.model_version,
+                    "horizon_days": latest_snapshot_run.horizon_days,
+                    "status": latest_snapshot_run.status,
+                    "tracked": latest_snapshot_run.tracked_count,
+                    "forecast_ready": latest_snapshot_run.forecast_ready_count,
+                    "snapshots_saved": latest_snapshot_run.snapshot_count,
+                    "source_watermark": latest_snapshot_run.source_watermark.isoformat() if latest_snapshot_run.source_watermark else None,
+                } if latest_snapshot_run else None,
+                "total_snapshot_rows": snapshot_rows,
+            },
+        },
     }
 
 
