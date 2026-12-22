@@ -8,8 +8,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import _market_price_history_coverage, build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
-from app.models import ExternalPriceObservation, NewsEvent, PriceObservation, TrackedPrinting
+from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
@@ -42,6 +42,20 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         )
         self.assertEqual([row.market_usd for row in grouped["printing-a"]], [Decimal("10.0000"), Decimal("11.0000")])
         self.assertEqual(len(grouped["printing-b"]), 1)
+
+    def test_stale_ingestion_runs_are_marked_interrupted_before_a_new_run(self):
+        old_started = datetime(2026, 12, 22, 8, 9, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 22, 17, 30, tzinfo=timezone.utc)
+        run = IngestionRun(started_at=old_started, status="running")
+        self.session.add(run)
+        self.session.commit()
+
+        recovered = _interrupt_stale_market_ingestions(self.session, now, stale_minutes=30)
+        self.session.refresh(run)
+        self.assertEqual(recovered, 1)
+        self.assertEqual(run.status, "interrupted")
+        self.assertEqual(run.finished_at, now)
+        self.assertIn("Recovered as interrupted", run.error_message)
 
     def test_coverage_uses_the_same_preferred_finish_as_forecasts(self):
         now = datetime(2026, 12, 21, tzinfo=timezone.utc)
