@@ -4,7 +4,7 @@
 
 PostgreSQL remains Vectra's operational store. The optional object archive stores
 monthly, gzip-compressed JSON Lines partitions under
-\`external-price-observations/YYYY/MM.jsonl.gz\`. Each row preserves the original
+`external-price-observations/YYYY/MM.jsonl.gz`. Each row preserves the original
 printing ID, vendor, finish, price type, currency, observation date, raw decimal,
 provider, and capture timestamp. A sibling manifest records format version,
 row count, date bounds, and SHA-256 of the compressed object.
@@ -18,9 +18,9 @@ without being mixed into USD price calculations.
 
 ## Configuration
 
-The feature is disabled unless \`HISTORICAL_ARCHIVE_ENABLED=true\`. When enabled,
+The feature is disabled unless `HISTORICAL_ARCHIVE_ENABLED=true`. When enabled,
 configure the S3-compatible bucket, endpoint, access key, secret key, and region
-using the \`HISTORICAL_ARCHIVE_*\` environment variables. Cloudflare R2 is the
+using the `HISTORICAL_ARCHIVE_*` environment variables. Cloudflare R2 is the
 intended first provider; its endpoint is S3-compatible.
 
 No bucket is created by this code. No credentials are provisioned. No production
@@ -39,3 +39,28 @@ A future migration tool must:
 
 Do not use lossy weekly/monthly averages: daily observations are needed for
 volatility, spikes, backtesting, and forecast evaluation.
+
+
+## Export procedure
+
+The exporter is dry-run by default and targets one complete calendar month:
+
+\`\`\`bash
+cd apps/api
+PYTHONPATH=. python scripts/archive_historical_prices.py --month 2026-07
+\`\`\`
+
+Only after the bucket and credentials are configured should an operator request
+an upload:
+
+\`\`\`bash
+cd apps/api
+PYTHONPATH=. python scripts/archive_historical_prices.py --month 2026-07 --write
+\`\`\`
+
+The exporter refuses to replace an existing monthly object unless
+\`--overwrite\` is also supplied. After upload, it reads the object and manifest
+back and compares every natural key, raw decimal, provider, and capture time
+against PostgreSQL. A mismatch stops the process. The exporter never deletes
+PostgreSQL rows; a separate retention migration is still required and is not
+implemented in this phase.
