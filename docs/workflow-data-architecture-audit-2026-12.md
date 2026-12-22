@@ -118,3 +118,38 @@ Vectra has useful foundations: raw price provenance, separate Oracle and printin
 ## Boundaries observed
 
 No historical observations were deleted or rewritten. No database indexes were changed. No paid resources or object-storage bucket were provisioned. No bulk Cardbase/social ingestion was triggered. Archive remains opt-in; PostgreSQL remains authoritative.
+
+
+## Implementation follow-through — December 22, 2026
+
+The following audit items have now been implemented and merged:
+
+| Area | Follow-through |
+|---|---|
+| Daily ingestion ownership | API in-process daily scheduler removed; GitHub Actions is the scheduled owner. Workflow concurrency now prevents overlapping runs. |
+| Research collection | External feed collection moved to authenticated POST; research GET is read-only. |
+| Canonical price series | Shared finish selection is used across market signals, catalyst evaluation, and category priors. Duplicate daily observations are resolved deterministically by capture time. |
+| Cardbase import | Historical lookups are batched per printing; invalid zero/non-finite values can be filled by positive Cardbase prices without overwriting valid Scryfall values. |
+| Coverage diagnostics | 30/90/180-day coverage windows are aggregated in one database scan. |
+| Schema management | Alembic version ledger and startup advisory lock are active. Existing schema adoption is non-destructive. |
+| Forecast history | Daily top-50 forecast snapshots record model version, horizon, finish, source watermark, compact features, and full forecast payload. |
+| Live evaluation | Matured snapshots are evaluated against actual prices using the original finish, with MAE, directional accuracy, zero-change and momentum baselines, and news-overlay lift. |
+
+### Storage and composite-index determination
+
+**Decision: retain the existing composite uniqueness index; do not rebuild the historical-price table now.**
+
+The latest read-only database audit showed approximately 734,000 external price observations. The table is about 96.5 MB, its indexes about 110.6 MB, and the large composite unique index about 82.4 MB. That index enforces the natural identity of a price observation (printing, vendor, finish, price type, currency, and observed date); it is not a redundant lookup index.
+
+The PostgreSQL volume is 500 MB with approximately 393 MB used and 107 MB free. An in-place table/index rebuild would temporarily need the old and replacement structures plus migration/WAL headroom, so it is not safe to attempt on the current volume. Removing the index would weaken duplicate prevention and upsert correctness.
+
+The importer has been changed to batch existing-row lookups per printing rather than querying once per historical observation. This reduces the pressure that made the index look like an obvious space-saving target. We still need post-import telemetry to quantify the production reduction. A normalized-dimension redesign may be reconsidered later, but only after a measured storage/latency comparison in an isolated environment and a safe migration plan.
+
+### Verification and remaining work
+
+- The API deployments containing the scheduler, read-only research, canonical series, Cardbase, migration, snapshot, and evaluation changes have been health-checked on Railway.
+- The snapshot collection route is deployed and registered. The first actual daily snapshot write is pending the next scheduled workflow run; the evaluator correctly reports a warming-up state until the 30-day horizon matures.
+- The live snapshot evaluator is intentionally limited to the top-50 shortlist. Its metrics are not an unbiased estimate of accuracy across every tracked printing; the walk-forward backtest remains the broader evaluation.
+- Cardbase worker ownership still needs a database-backed lease/heartbeat before running multiple API replicas.
+- Post-batching Cardbase query statistics should be measured after the next legitimate import. No bulk import was triggered for this audit.
+- No index was dropped, no historical price rows were deleted or rewritten, no paid resources or object-storage buckets were provisioned, and the optional archive remains disabled.
