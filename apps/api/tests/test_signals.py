@@ -108,6 +108,21 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIn("history-calibrated", calibrated["news_catalysts"][0]["label"])
         self.assertEqual(calibrated["news_catalysts"][0]["historical_prior"]["samples"], 12)
 
+    def test_walk_forward_price_tiers_use_as_of_price_not_future_price(self):
+        start = date(2026, 1, 1)
+        points = [
+            {"date": start + timedelta(days=i), "price": 0.50 + i * 0.01}
+            for i in range(75)
+        ]
+        result = backtest_price_series("Low Price Card", points, horizon_days=30)
+        self.assertTrue(result["price_tier_evaluations"])
+        low_tier = next(item for item in result["price_tier_evaluations"] if item["tier"] == "under_1")
+        self.assertGreater(low_tier["evaluated_forecasts"], 0)
+        self.assertTrue(all(
+            sample["as_of_price"] < 1.0
+            for sample in result["recent_samples"]
+        ))
+
     def test_walk_forward_requires_bounded_future_horizon(self):
         start = date(2026, 1, 1)
         points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.1} for i in range(7)]
