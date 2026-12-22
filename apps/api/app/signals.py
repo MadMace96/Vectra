@@ -157,7 +157,10 @@ def apply_news_catalysts(signal: dict[str, Any], articles: list[dict[str, Any]],
                         "label": label, "match_type": article.get("match_type"), "impact_points": round(contribution, 2)})
     adjustment = max(-3.5, min(3.5, score))
     latest = float(signal["latest_price"])
-    adjusted_change = max(-25.0, min(25.0, float(signal.get("projected_change_pct") or 0) + adjustment))
+    price_only_change = float(signal.get("projected_change_pct") or 0)
+    adjusted_change = max(-25.0, min(25.0, price_only_change + adjustment))
+    signal["price_only_projected_change_pct"] = round(price_only_change, 1)
+    signal["news_adjusted_projected_change_pct"] = round(adjusted_change, 1)
     signal["projected_change_pct"] = round(adjusted_change, 1)
     signal["projected_price"] = round(latest * (1 + adjusted_change / 100.0), 2)
     signal["signal"] = "upside_watch" if adjusted_change >= 4 else "downside_watch" if adjusted_change <= -4 else "neutral"
