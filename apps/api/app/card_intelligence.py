@@ -256,6 +256,8 @@ def ingest_cultural_signal(payload: CulturalSignalInput, db: Session = Depends(g
         CardCulturalSignal.target_key == target_key,
     ))
     values = payload.model_dump(exclude={"source_url"})
+    if payload.scryfall_id and not values.get("oracle_id"):
+        values["oracle_id"] = db.get(CardPrintingProfile, payload.scryfall_id).oracle_id
     values["target_key"] = target_key
     values["source_url"] = source_url
     values["theme_tags"] = [tag[:80] for tag in payload.theme_tags]
