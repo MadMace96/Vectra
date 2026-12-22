@@ -5,7 +5,7 @@ MERX stores two linked levels of Scryfall data:
 - **Oracle profile**: card identity, mana cost/value, type line, Oracle text, colors/color identity, keywords, produced mana, format legalities, and reserved-list flag. Multiple printings share one Oracle profile.
 - **Printing profile**: exact Scryfall printing ID, set, collector number, rarity, release date, finishes, reprint/promo/digital flags, language, and frame effects.
 
-The existing bounded Scryfall market-universe refresh now upserts this metadata from the same card objects it already retrieves. This avoids an additional per-card API request and keeps gameplay metadata separate from price history. Price signals continue to use the dedicated market-price pipeline, not Scryfall bulk prices.
+The bounded Scryfall market-universe refresh and daily tracked-printing collection sync upsert this metadata from the same card objects they already retrieve. This covers both market candidates and user-tracked printings without an additional per-card API request, and keeps gameplay metadata separate from price history. Price signals continue to use the dedicated market-price pipeline, not Scryfall bulk prices.
 
 ## Mechanical role hints
 
