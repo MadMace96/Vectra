@@ -5,10 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.market import _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, build_canonical_market_series, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 
 
@@ -42,6 +43,20 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         )
         self.assertEqual([row.market_usd for row in grouped["printing-a"]], [Decimal("10.0000"), Decimal("11.0000")])
         self.assertEqual(len(grouped["printing-b"]), 1)
+
+    def test_failed_sync_transaction_can_still_mark_run_failed(self):
+        run = IngestionRun(started_at=datetime(2026, 12, 22, 8, 9, tzinfo=timezone.utc), status="running")
+        self.session.add(run)
+        self.session.commit()
+        run_id = run.id
+        self.session.add(IngestionRun(id=run_id, started_at=run.started_at, status="running"))
+        with self.assertRaises(IntegrityError):
+            self.session.commit()
+
+        _record_market_ingestion_failure(self.session, run_id, RuntimeError("numeric overflow"))
+        failed = self.session.get(IngestionRun, run_id)
+        self.assertEqual(failed.status, "failed")
+        self.assertEqual(failed.error_message, "numeric overflow")
 
     def test_stale_ingestion_runs_are_marked_interrupted_before_a_new_run(self):
         old_started = datetime(2026, 12, 22, 8, 9, tzinfo=timezone.utc)
