@@ -1856,27 +1856,6 @@ def get_forecast_snapshot_evaluation(
                         classification_group["90_day_continued_decline"] += 1
                     else:
                         classification_group["90_day_flat"] += 1
-        actual_change = (actual_price / float(snapshot.latest_price) - 1.0) * 100.0
-        final_forecast = float(snapshot.projected_change_pct)
-        price_only_forecast = (
-            float(snapshot.price_only_projected_change_pct)
-            if snapshot.price_only_projected_change_pct is not None
-            else final_forecast
-        )
-        final_error = abs(final_forecast - actual_change)
-        price_only_error = abs(price_only_forecast - actual_change)
-        zero_error = abs(actual_change)
-        raw_change_7d = (snapshot.feature_snapshot or {}).get("change_7d_pct")
-        if raw_change_7d is not None:
-            try:
-                momentum_forecast = float(raw_change_7d) * (run.horizon_days / 7.0)
-                if math.isfinite(momentum_forecast):
-                    group["momentum_errors"].append(abs(momentum_forecast - actual_change))
-                    group["momentum_final_errors"].append(final_error)
-            except (TypeError, ValueError, OverflowError):
-                pass
-        predicted_direction = 1 if final_forecast > 0 else -1 if final_forecast < 0 else 0
-        actual_direction = 1 if actual_change > 0 else -1 if actual_change < 0 else 0
 
     results = []
     evaluated_total = 0
