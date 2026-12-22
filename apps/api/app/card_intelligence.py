@@ -29,7 +29,7 @@ def infer_mechanical_roles(type_line: str | None, oracle_text: str | None, keywo
     roles: set[str] = set()
 
     patterns = {
-        "mana_ramp": r"\badd\s+(?:\{[wubrgc]\}|one|two|three|four|five|x)\b",
+        "mana_ramp": r"\badd\s+(?:\{[wubrgc]\}|one\b|two\b|three\b|four\b|five\b|x\b)",
         "card_draw": r"\bdraw\s+(?:a|one|two|three|four|five|x|that many)\s+cards?\b",
         "tutor": r"\bsearch your library for\b",
         "targeted_removal": r"\b(?:destroy|exile) target\b|\bdeals?\s+\d+\s+damage to target\b",
