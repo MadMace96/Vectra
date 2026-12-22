@@ -313,15 +313,24 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
     change30 = _pct_change(p30, latest) if p30 is not None else None
     change90 = _pct_change(p90, latest) if p90 is not None else None
 
-    # A full 90-day range is separate from a 90-day trend anchor. Do not
-    # present a partial history as a complete trading range.
-    has_full_90d_range = (latest_date - start_date).days >= 89
-    range_points_90d = [
+    # A full 90-day range is separate from a 90-day trend anchor. Require
+    # both a full time span and at least 30 distinct observation dates so a
+    # few isolated points do not masquerade as a reliable trading range.
+    range_candidates_90d = [
         point for point in clean
         if point["date"] >= latest_date.fromordinal(latest_date.toordinal() - 89)
-    ] if has_full_90d_range else []
+    ]
+    range_observations_90d = len(range_candidates_90d)
+    range_span_complete = (latest_date - start_date).days >= 89
+    has_full_90d_range = range_span_complete and range_observations_90d >= 30
+    range_points_90d = range_candidates_90d if has_full_90d_range else []
     high_90d = max((point["price"] for point in range_points_90d), default=None)
     low_90d = min((point["price"] for point in range_points_90d), default=None)
+    range_status_90d = (
+        "complete" if has_full_90d_range
+        else "sparse" if range_span_complete
+        else "partial"
+    )
     drawdown_90d = _pct_change(high_90d, latest) if high_90d is not None else None
     range_position_90d = (
         (latest - low_90d) / (high_90d - low_90d) * 100.0
@@ -375,6 +384,8 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         "price_low_90d": round(low_90d, 2) if low_90d is not None else None,
         "drawdown_from_90d_high_pct": round(drawdown_90d, 1) if drawdown_90d is not None else None,
         "range_position_90d_pct": round(range_position_90d, 1) if range_position_90d is not None else None,
+        "range_observations_90d": range_observations_90d,
+        "price_range_90d_status": range_status_90d,
         "volatility_pct": round(volatility, 1),
         "confidence_pct": confidence,
         "observations": len(clean),
