@@ -1,5 +1,6 @@
 import asyncio
 import html
+import hashlib
 import os
 import re
 import secrets
@@ -17,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import IngestionRun, PriceObservation, TrackedPrinting, utc_now
+from app.models import IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -303,9 +304,13 @@ async def get_market_research(
     limit: int = Query(default=10, ge=1, le=30),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    tracked_names = list(db.scalars(
-        select(TrackedPrinting.name).where(TrackedPrinting.active.is_(True)).distinct().limit(500)
+    tracked_rows = list(db.scalars(
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.name.asc()).limit(500)
     ).all())
+    tracked_names = list(dict.fromkeys(row.name for row in tracked_rows))
+    printings_by_name: dict[str, list[dict[str, str]]] = {}
+    for row in tracked_rows:
+        printings_by_name.setdefault(row.name.casefold().strip(), []).append({"scryfall_id": row.scryfall_id, "name": row.name, "set_code": row.set_code or ""})
     articles: list[dict[str, Any]] = []
     errors: list[str] = []
     headers = {"User-Agent": "MERX-MTG-Research/0.3", "Accept": "application/rss+xml, application/xml, text/xml"}
@@ -347,6 +352,7 @@ async def get_market_research(
                         elif re.search(pattern, searchable):
                             body_matches.append(normalized)
                     cards = list(dict.fromkeys(title_matches + body_matches))[:12]
+                    matched_printings = [printing for card_name in cards for printing in printings_by_name.get(card_name.casefold().strip(), [])]
                     articles.append({
                         "title": title,
                         "url": link.strip(),
@@ -355,6 +361,7 @@ async def get_market_research(
                         "summary": description[:520] if description else "Open the source article for the full research and market context.",
                         "category": _research_category(title + " " + description),
                         "matched_cards": cards,
+                        "matched_printings": matched_printings,
                         "match_type": "title_mention" if title_matches else "body_mention" if body_matches else "no_collection_match",
                         "catalyst_label": "Potential catalyst" if cards else "Market research",
                     })
@@ -372,9 +379,48 @@ async def get_market_research(
                 return 0.0
 
     articles.sort(key=lambda item: published_timestamp(item.get("published_at")), reverse=True)
+
+    # Archive each feed item idempotently. first_seen_at is MERX observation time,
+    # never backdated to publication time, so prospective outcomes remain honest.
+    archived = 0
+    for article in articles:
+        url = str(article["url"]).strip()
+        url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        existing = db.get(NewsEvent, url_hash)
+        published_at = None
+        raw_published = article.get("published_at")
+        if raw_published:
+            try:
+                published_at = parsedate_to_datetime(raw_published)
+            except (TypeError, ValueError, OverflowError):
+                try:
+                    published_at = datetime.fromisoformat(str(raw_published).replace("Z", "+00:00"))
+                except (TypeError, ValueError, OverflowError):
+                    published_at = None
+            if published_at and published_at.tzinfo is None:
+                published_at = published_at.replace(tzinfo=timezone.utc)
+        if existing is None:
+            db.add(NewsEvent(
+                url_hash=url_hash, url=url, source=article["source"], title=article["title"][:700],
+                summary=article.get("summary", ""), category=article["category"], published_at=published_at,
+                first_seen_at=utc_now(), matched_printings=article.get("matched_printings", []),
+                match_type=article.get("match_type", "no_collection_match"),
+            ))
+            archived += 1
+        else:
+            # Refresh matching against the current collection without changing first-seen time.
+            existing.matched_printings = article.get("matched_printings", [])
+            existing.match_type = article.get("match_type", "no_collection_match")
+            existing.category = article["category"]
+    if articles:
+        db.commit()
+    archived_total = int(db.scalar(select(func.count()).select_from(NewsEvent)) or 0)
     return {
         "sources": [source for source, _ in RESEARCH_FEEDS],
         "tracked_names_checked": len(tracked_names),
+        "new_events_archived": archived,
+        "total_archived_events": archived_total,
+        "archive_note": "first_seen_at records when MERX first observed an item; older publication dates are not treated as historical market observations.",
         "articles": articles[:limit],
         "feed_errors": errors,
         "note": "Article mentions are research leads, not proof of causation. A card is matched only when its exact tracked name appears in the article title or summary.",
