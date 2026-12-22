@@ -17,7 +17,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -395,11 +395,17 @@ def _market_price_history_coverage(db: Session, total: int, today: date | None =
 
 
 def _interrupt_stale_market_ingestions(db: Session, now: datetime, stale_minutes: int = 30) -> int:
-    cutoff = now - timedelta(minutes=stale_minutes)
+    # Universe discovery should finish quickly; a populated full price refresh
+    # is allowed substantially longer before it can be considered abandoned.
+    empty_run_cutoff = now - timedelta(minutes=stale_minutes)
+    long_run_cutoff = now - timedelta(hours=6)
     stale_runs = list(db.scalars(
         select(IngestionRun).where(
             IngestionRun.status == "running",
-            IngestionRun.started_at < cutoff,
+            or_(
+                and_(IngestionRun.tracked_count == 0, IngestionRun.started_at < empty_run_cutoff),
+                IngestionRun.started_at < long_run_cutoff,
+            ),
         )
     ).all())
     for stale in stale_runs:
@@ -440,7 +446,7 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "started_at": latest_run.started_at.isoformat(),
             "finished_at": latest_run.finished_at.isoformat() if latest_run.finished_at else None,
             "age_seconds": ingestion_age_seconds,
-            "stale": bool(latest_run.status == "running" and ingestion_age_seconds is not None and ingestion_age_seconds > 1800),
+            "stale": bool(latest_run.status == "running" and ingestion_age_seconds is not None and ((latest_run.tracked_count == 0 and ingestion_age_seconds > 1800) or ingestion_age_seconds > 21600)),
             "tracked": latest_run.tracked_count,
             "updated": latest_run.updated_count,
             "missing_prices": latest_run.missing_price_count,
