@@ -757,10 +757,10 @@ def evaluate_market_model(
     directional_total = sum(item["directional_samples"] for item in evaluations)
     correct = sum(item["directional_correct"] for item in evaluations)
     up_samples = sum(item.get("up_directional_samples", 0) for item in evaluations)
-    up_correct = sum(round((item.get("up_directional_accuracy_pct") or 0) * item.get("up_directional_samples", 0) / 100) for item in evaluations)
+    up_correct = sum(item.get("up_directional_correct", 0) for item in evaluations)
     down_samples = sum(item.get("down_directional_samples", 0) for item in evaluations)
-    down_correct = sum(round((item.get("down_directional_accuracy_pct") or 0) * item.get("down_directional_samples", 0) / 100) for item in evaluations)
-    all_errors = [sample["absolute_error_pct"] for item in evaluations for sample in item.get("recent_samples", [])]
+    down_correct = sum(item.get("down_directional_correct", 0) for item in evaluations)
+    error_p80s = [item["forecast_error_p80_pct"] for item in evaluations if item.get("forecast_error_p80_pct") is not None]
     weighted_errors = sum((item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
     weighted_zero_baseline_errors = sum((item["zero_change_baseline_mae_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
     momentum_baseline_total = sum(item["momentum_baseline_samples"] for item in evaluations)
@@ -780,7 +780,7 @@ def evaluate_market_model(
         "up_directional_accuracy_pct": round(up_correct / up_samples * 100, 1) if up_samples else None,
         "down_directional_samples": down_samples,
         "down_directional_accuracy_pct": round(down_correct / down_samples * 100, 1) if down_samples else None,
-        "forecast_error_p80_pct": round(sorted(all_errors)[max(0, int(len(all_errors) * 0.8) - 1)], 1) if all_errors else None,
+        "forecast_error_p80_pct": round(median(error_p80s), 1) if error_p80s else None,
         "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
         "zero_change_baseline_mae_pct": round(zero_baseline_mae, 2) if zero_baseline_mae is not None else None,
         "momentum_baseline_samples": momentum_baseline_total,
