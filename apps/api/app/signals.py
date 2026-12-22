@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from email.utils import parsedate_to_datetime
+import math
 from statistics import pstdev
 from typing import Any
 
@@ -192,6 +193,8 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
     zero_change_errors: list[float] = []
     momentum_errors: list[float] = []
     directional: list[bool] = []
+    up_directional: list[bool] = []
+    down_directional: list[bool] = []
     momentum_directional: list[bool] = []
     samples: list[dict[str, Any]] = []
     for index in range(6, len(clean)):
@@ -212,7 +215,9 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         if momentum_baseline is not None:
             momentum_errors.append(abs(momentum_baseline - actual))
         if abs(actual) >= 0.5 and abs(predicted) >= 0.5:
-            directional.append((actual > 0) == (predicted > 0))
+            correct_direction = (actual > 0) == (predicted > 0)
+            directional.append(correct_direction)
+            (up_directional if predicted > 0 else down_directional).append(correct_direction)
         if momentum_baseline is not None and abs(actual) >= 0.5 and abs(momentum_baseline) >= 0.5:
             momentum_directional.append((actual > 0) == (momentum_baseline > 0))
         samples.append({
@@ -229,6 +234,11 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
         "directional_samples": len(directional),
         "directional_correct": sum(directional),
         "directional_accuracy_pct": round(sum(directional) / len(directional) * 100, 1) if directional else None,
+        "up_directional_samples": len(up_directional),
+        "up_directional_accuracy_pct": round(sum(up_directional) / len(up_directional) * 100, 1) if up_directional else None,
+        "down_directional_samples": len(down_directional),
+        "down_directional_accuracy_pct": round(sum(down_directional) / len(down_directional) * 100, 1) if down_directional else None,
+        "forecast_error_p80_pct": round(sorted(errors)[max(0, math.ceil(len(errors) * 0.8) - 1)], 2) if errors else None,
         "mean_absolute_error_pct": round(sum(errors) / len(errors), 2) if errors else None,
         "zero_change_baseline_mae_pct": round(sum(zero_change_errors) / len(zero_change_errors), 2) if zero_change_errors else None,
         "momentum_baseline_samples": len(momentum_errors),
