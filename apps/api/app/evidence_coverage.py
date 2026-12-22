@@ -50,7 +50,10 @@ def get_evidence_coverage(oracle_id: str, db: Session = Depends(get_db)) -> dict
 
     driver_rows = list(db.scalars(
         select(CardMarketDriverObservation)
-        .where(CardMarketDriverObservation.oracle_id == oracle_id)
+        .where(or_(
+            CardMarketDriverObservation.oracle_id == oracle_id,
+            CardMarketDriverObservation.scryfall_id.in_(printing_ids) if printing_ids else False,
+        ))
         .order_by(CardMarketDriverObservation.observed_at.desc())
         .limit(1000)
     ).all())
