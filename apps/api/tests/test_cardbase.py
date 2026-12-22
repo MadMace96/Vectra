@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -7,7 +8,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.cardbase import _as_date, _as_decimal, _has_recent_worker_activity, _upsert_series
+from app.cardbase import _RequestPacer, _as_date, _as_decimal, _has_recent_worker_activity, _upsert_series
 from app.models import ExternalPriceObservation, TrackedPrinting
 
 
@@ -100,6 +101,24 @@ class CardbaseHistoryTests(unittest.TestCase):
         recent_state = SimpleNamespace(attempted_at=now - timedelta(seconds=5))
         self.assertFalse(_has_recent_worker_activity(stale_job, stale_state, now=now))
         self.assertFalse(_has_recent_worker_activity(completed_job, recent_state, now=now))
+
+    def test_concurrent_request_pacer_preserves_minimum_start_interval(self):
+        async def collect_start_times():
+            pacer = _RequestPacer(0.01)
+            loop = asyncio.get_running_loop()
+            starts = []
+
+            async def acquire_turn():
+                await pacer.wait_turn()
+                starts.append(loop.time())
+
+            await asyncio.gather(*(acquire_turn() for _ in range(4)))
+            return starts
+
+        starts = asyncio.run(collect_start_times())
+        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        self.assertEqual(len(starts), 4)
+        self.assertTrue(all(gap >= 0.008 for gap in gaps), gaps)
 
     def test_safe_parsers_reject_invalid_values(self):
         self.assertEqual(_as_date("2026-07-28T00:00:00Z"), date(2026, 7, 28))
