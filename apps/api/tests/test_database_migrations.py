@@ -84,6 +84,8 @@ class DatabaseMigrationTests(unittest.TestCase):
             self.assertNotIn("future_revision_table", migrated_tables)
             self.assertIn("forecast_snapshot_runs", migrated_tables)
             self.assertIn("forecast_snapshots", migrated_tables)
+            self.assertIn("forecast_snapshot_runs", migrated_tables)
+            self.assertIn("forecast_snapshots", migrated_tables)
         finally:
             Base.metadata.remove(future_table)
             engine.dispose()
