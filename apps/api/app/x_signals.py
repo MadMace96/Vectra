@@ -20,14 +20,14 @@ X_SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
 def _contains_exact_phrase(text: str, phrase: str) -> bool:
     if not phrase.strip():
         return False
-    return re.search(r"(?<![\\w-])" + re.escape(phrase.strip()) + r"(?![\\w-])", text, re.IGNORECASE) is not None
+    return re.search(r"(?<![\w-])" + re.escape(phrase.strip()) + r"(?![\w-])", text, re.IGNORECASE) is not None
 
 
 def is_relevant_post(card_name: str, text: str) -> bool:
     """Require an exact card-name mention plus explicit MTG context."""
     if not _contains_exact_phrase(text or "", card_name):
         return False
-    return re.search(r"\\b(?:mtg|magic:? the gathering|commander|standard|modern|legacy|pioneer|pauper|edh)\\b", text or "", re.IGNORECASE) is not None
+    return re.search(r"\b(?:mtg|magic:? the gathering|commander|standard|modern|legacy|pioneer|pauper|edh)\b", text or "", re.IGNORECASE) is not None
 
 
 def _published_at(value: str | None) -> datetime | None:
