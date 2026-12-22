@@ -229,7 +229,7 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "user_tracked_printings": user_tracked,
         "market_universe_printings": market_universe,
         "printings_with_history": with_history,
-        "price_observations": observations,
+        "price_observations": observations,\n        "cardbase_historical_price_points": cardbase_observations,\n        "cardbase_printings_with_history": cardbase_printings,
         "latest_ingestion": {
             "status": latest_run.status,
             "started_at": latest_run.started_at.isoformat(),
@@ -848,8 +848,8 @@ async def get_market_signals(
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
     return {
-        "provider": "Scryfall",
-        "price_source": "TCGplayer-reported market prices",
+        "provider": "Cardbase historical + Scryfall current snapshots",
+        "price_source": "TCGplayer retail USD (Cardbase archive backfill, Scryfall daily snapshots)",
         "currency": "USD",
         "horizon_days": 30,
         "tracked": len(tracked),
