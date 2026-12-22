@@ -96,6 +96,20 @@ class CanonicalMarketSeriesTests(unittest.TestCase):
         # selected normal-market series.
         self.assertEqual(result["input_watermark"], "2026-12-03T18:00:00+00:00")
 
+    def test_selected_finish_watermark_uses_actual_cardbase_capture_time(self):
+        history = [
+            SimpleNamespace(
+                observed_on=date(2026, 12, 1),
+                market_usd=Decimal("10"),
+                foil_usd=None,
+                etched_usd=None,
+                captured_at=datetime(2026, 12, 1, 0, tzinfo=timezone.utc),
+                _market_usd_captured_at=datetime(2026, 12, 2, 15, tzinfo=timezone.utc),
+            ),
+        ]
+        result = build_canonical_market_series(history)
+        self.assertEqual(result["input_watermark"], "2026-12-02T15:00:00+00:00")
+
     def test_zero_or_non_finite_regular_values_do_not_block_foil_fallback(self):
         history = [
             SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=Decimal("0"), foil_usd=Decimal("20"), etched_usd=None),
