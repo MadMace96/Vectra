@@ -1,6 +1,12 @@
+import time
 import unittest
 
-from app.competitive import parse_deck_cards, _event_payload
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.competitive import import_topdeck_event, parse_deck_cards, _event_payload
+from app.competitive_models import Base, CompetitiveDeck, CompetitiveDeckCard, CompetitiveEvent
 
 
 class CompetitiveParsingTests(unittest.TestCase):
@@ -24,13 +30,53 @@ class CompetitiveParsingTests(unittest.TestCase):
     def test_event_parser_uses_provider_event_time_and_never_requires_player_names(self):
         event, standings = _event_payload({
             "TID": "event-1", "tournamentName": "Modern Challenge", "game": "Magic: The Gathering",
-            "format": "Modern", "startDate": 1797800000,
+            "format": "Modern", "startDate": time.time() - 86400,
             "standings": [{"id": "player-private", "name": "Private Player", "decklist": "4 Lightning Bolt"}],
         })
         self.assertEqual(event["provider_event_id"], "event-1")
         self.assertEqual(event["format"], "Modern")
         self.assertEqual(len(standings), 1)
         self.assertNotIn("name", event)
+
+    def test_future_event_is_rejected_to_protect_historical_evaluation(self):
+        with self.assertRaisesRegex(ValueError, "future"):
+            _event_payload({
+                "TID": "future-event", "format": "Modern",
+                "startDate": time.time() + 3600, "standings": [],
+            })
+
+    def test_reimport_is_idempotent_and_player_identity_is_not_stored(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(bind=engine)
+        payload = {
+            "TID": "stable-event",
+            "tournamentName": "Modern Challenge",
+            "game": "Magic: The Gathering",
+            "format": "Modern",
+            "startDate": time.time() - 86400,
+            "topCut": 8,
+            "standings": [
+                {"id": "opaque-player-1", "name": "Private Name One", "standing": 1, "decklist": "4 Lightning Bolt\n4 Island"},
+                {"id": "opaque-player-2", "name": "Private Name Two", "standing": 2, "decklist": "4 Lightning Bolt\n4 Island"},
+            ],
+        }
+        with factory() as db:
+            first = import_topdeck_event(db, payload)
+            second = import_topdeck_event(db, payload)
+            self.assertEqual(first["decks"], 2)
+            self.assertEqual(second["decks"], 2)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveEvent)), 1)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveDeck)), 2)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveDeckCard)), 4)
+            event = db.scalar(select(CompetitiveEvent))
+            self.assertNotIn("Private Name", repr(event.__dict__))
+            self.assertNotIn("opaque-player", repr(db.scalars(select(CompetitiveDeck)).all()))
+        engine.dispose()
 
 
 if __name__ == "__main__":
