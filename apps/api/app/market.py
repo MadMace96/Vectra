@@ -1455,7 +1455,8 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
                     "news_catalyst_score", "news_adjusted_projected_change_pct",
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
                     "impact_score", "oracle_id", "edhrec_rank", "printings_count",
-                    "recent_printings_365d", "supply_checked_at", "supply_data_fresh",
+                    "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
+                    "recent_printings_share_pct", "supply_demand_profile",
                 )
             }
             db.add(ForecastSnapshot(
