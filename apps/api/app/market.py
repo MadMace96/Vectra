@@ -410,7 +410,7 @@ def evaluate_market_model(
             evaluations.append(result)
     total = sum(item["evaluated_forecasts"] for item in evaluations)
     directional_total = sum(item["directional_samples"] for item in evaluations)
-    correct = sum(round((item["directional_accuracy_pct"] or 0) * item["directional_samples"] / 100) for item in evaluations)
+    correct = sum(item["directional_correct"] for item in evaluations)
     weighted_errors = sum((item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
     return {
         "horizon_days": 30,
@@ -420,7 +420,7 @@ def evaluate_market_model(
         "directional_samples": directional_total,
         "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
         "mean_absolute_error_pct": round(weighted_errors / total, 2) if total else None,
-        "method": "Walk-forward retrospective evaluation: each forecast uses only earlier observations, then compares its 30-day projection with the first available observation on or after day 30. This is historical fit, not a guarantee of future performance.",
+        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier price observations, then compares its 30-day projection with the first available observation on or after day 30. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
         "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
         "status": "ready" if total else "collecting_history",
     }
