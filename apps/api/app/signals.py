@@ -255,6 +255,7 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
 
         samples.append({
             "as_of": as_of.isoformat(),
+            "as_of_price": round(clean[index]["price"], 4),
             "target_date": future["date"].isoformat(),
             "actual_horizon_days": (future["date"] - as_of).days,
             "predicted_change_pct": round(predicted, 1),
@@ -284,9 +285,65 @@ def backtest_price_series(name: str, points: list[dict[str, Any]], horizon_days:
     else:
         reliability_status = "baseline_not_beaten"
 
+    price_tiers = [
+        ("under_1", 0.0, 1.0),
+        ("1_to_5", 1.0, 5.0),
+        ("5_to_20", 5.0, 20.0),
+        ("20_to_100", 20.0, 100.0),
+        ("100_plus", 100.0, float("inf")),
+    ]
+    tier_evaluations = []
+    for tier_name, lower, upper in price_tiers:
+        tier_samples = [
+            sample for sample in samples
+            if sample["as_of_price"] >= lower and sample["as_of_price"] < upper
+        ]
+        tier_model_errors = [sample["absolute_error_pct"] for sample in tier_samples]
+        tier_zero_errors = [abs(sample["actual_change_pct"]) for sample in tier_samples]
+        paired = [sample for sample in tier_samples if sample["momentum_baseline_error_pct"] is not None]
+        tier_momentum_errors = [sample["momentum_baseline_error_pct"] for sample in paired]
+        tier_paired_model_errors = [sample["absolute_error_pct"] for sample in paired]
+        directional_samples = [
+            sample for sample in tier_samples
+            if abs(sample["actual_change_pct"]) >= 0.5 and abs(sample["predicted_change_pct"]) >= 0.5
+        ]
+        tier_model_mae = sum(tier_model_errors) / len(tier_model_errors) if tier_model_errors else None
+        tier_zero_mae = sum(tier_zero_errors) / len(tier_zero_errors) if tier_zero_errors else None
+        tier_momentum_mae = sum(tier_momentum_errors) / len(tier_momentum_errors) if tier_momentum_errors else None
+        tier_paired_model_mae = sum(tier_paired_model_errors) / len(tier_paired_model_errors) if tier_paired_model_errors else None
+        tier_beats_zero = tier_model_mae < tier_zero_mae if tier_model_mae is not None and tier_zero_mae is not None else None
+        tier_beats_momentum = tier_paired_model_mae < tier_momentum_mae if tier_paired_model_mae is not None and tier_momentum_mae is not None else None
+        tier_reliability = (
+            "insufficient_sample" if len(tier_samples) < minimum_forecasts
+            else "insufficient_directional_sample" if len(directional_samples) < minimum_directional_samples
+            else "insufficient_baseline_sample" if len(paired) < minimum_forecasts
+            else "candidate_for_monitoring" if tier_beats_zero and tier_beats_momentum
+            else "baseline_not_beaten"
+        )
+        tier_evaluations.append({
+            "tier": tier_name,
+            "price_floor_usd": lower,
+            "price_ceiling_usd": None if upper == float("inf") else upper,
+            "evaluated_forecasts": len(tier_samples),
+            "directional_samples": len(directional_samples),
+            "directional_correct": sum(
+                (sample["actual_change_pct"] > 0) == (sample["predicted_change_pct"] > 0)
+                for sample in directional_samples
+            ),
+            "momentum_baseline_samples": len(paired),
+            "mean_absolute_error_pct": round(tier_model_mae, 2) if tier_model_mae is not None else None,
+            "zero_change_baseline_mae_pct": round(tier_zero_mae, 2) if tier_zero_mae is not None else None,
+            "momentum_baseline_mae_pct": round(tier_momentum_mae, 2) if tier_momentum_mae is not None else None,
+            "paired_model_mae_vs_momentum_pct": round(tier_paired_model_mae, 2) if tier_paired_model_mae is not None else None,
+            "model_beats_zero_change_baseline": tier_beats_zero,
+            "model_beats_momentum_baseline": tier_beats_momentum,
+            "reliability_status": tier_reliability,
+        })
+
     return {
         "name": name,
         "horizon_days": horizon_days,
+        "price_tier_evaluations": tier_evaluations,
         "evaluated_forecasts": len(errors),
         "skipped_no_horizon_data": skipped_no_horizon_data,
         "horizon_tolerance_days": horizon_tolerance_days,
