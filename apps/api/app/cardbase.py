@@ -470,8 +470,34 @@ def _select_mtgjson_refresh_scope(
         (latest_prices.c.foil_usd > 0, latest_prices.c.foil_usd),
         else_=latest_prices.c.etched_usd,
     )
-    rows = db.execute(
-        select(TrackedPrinting, current_price.label("current_price"))
+    # Round-robin across four price bands within each scope. This prevents
+    # expensive staples from consuming the entire bounded history-import
+    # cohort while low-cost breakout candidates wait indefinitely.
+    price_tier = case(
+        (current_price < Decimal("1"), 0),
+        (current_price < Decimal("5"), 1),
+        (current_price < Decimal("20"), 2),
+        else_=3,
+    )
+    tier_rank = func.row_number().over(
+        partition_by=(TrackedPrinting.scope, price_tier),
+        order_by=(
+            current_price.desc(),
+            TrackedPrinting.last_seen_at.desc(),
+            TrackedPrinting.scryfall_id.asc(),
+        ),
+    ).label("tier_rank")
+    eligible = (
+        select(
+            TrackedPrinting.scryfall_id.label("scryfall_id"),
+            TrackedPrinting.name.label("name"),
+            TrackedPrinting.set_code.label("set_code"),
+            TrackedPrinting.collector_number.label("collector_number"),
+            TrackedPrinting.scope.label("scope"),
+            current_price.label("current_price"),
+            price_tier.label("price_tier"),
+            tier_rank,
+        )
         .join(latest_prices, latest_prices.c.scryfall_id == TrackedPrinting.scryfall_id)
         .where(
             TrackedPrinting.active.is_(True),
@@ -482,23 +508,29 @@ def _select_mtgjson_refresh_scope(
             ),
             ~TrackedPrinting.scryfall_id.in_(recent_mtgjson),
         )
+        .subquery()
+    )
+    rows = db.execute(
+        select(eligible)
         .order_by(
-            case((TrackedPrinting.scope == "market", 0), else_=1),
-            current_price.desc(),
-            TrackedPrinting.last_seen_at.desc(),
+            case((eligible.c.scope == "market", 0), else_=1),
+            eligible.c.tier_rank.asc(),
+            eligible.c.price_tier.asc(),
+            eligible.c.current_price.desc(),
+            eligible.c.scryfall_id.asc(),
         )
         .limit(limit)
     ).all()
     return [
         {
-            "scryfall_id": printing.scryfall_id,
-            "name": printing.name,
-            "set_code": printing.set_code,
-            "collector_number": printing.collector_number,
-            "current_price": float(price) if price is not None else None,
-            "scope": printing.scope,
+            "scryfall_id": row.scryfall_id,
+            "name": row.name,
+            "set_code": row.set_code,
+            "collector_number": row.collector_number,
+            "current_price": float(row.current_price) if row.current_price is not None else None,
+            "scope": row.scope,
         }
-        for printing, price in rows
+        for row in rows
     ]
 
 

@@ -156,6 +156,32 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(scope[0]["scope"], "market")
         self.assertEqual(scope[1]["scope"], "user")
 
+    def test_mtgjson_scope_round_robins_market_price_tiers(self):
+        today = date.today()
+        now = datetime.now(timezone.utc)
+        candidates = [
+            ("00000000-0000-0000-0000-000000000011", "Market Penny", Decimal("0.50")),
+            ("00000000-0000-0000-0000-000000000012", "Market Budget", Decimal("2.50")),
+            ("00000000-0000-0000-0000-000000000013", "Market Mid", Decimal("10.00")),
+            ("00000000-0000-0000-0000-000000000014", "Market Premium", Decimal("100.00")),
+            ("00000000-0000-0000-0000-000000000015", "Market Premium Two", Decimal("90.00")),
+        ]
+        for printing_id, name, price in candidates:
+            self.db.add(TrackedPrinting(
+                scryfall_id=printing_id, name=name, active=True, scope="market",
+            ))
+            self.db.add(PriceObservation(
+                scryfall_id=printing_id, observed_on=today, captured_at=now,
+                market_usd=price,
+            ))
+        self.db.commit()
+
+        scope = _select_mtgjson_refresh_scope(self.db, limit=4, today=today)
+        self.assertEqual(
+            [item["scryfall_id"] for item in scope],
+            [candidates[0][0], candidates[1][0], candidates[2][0], candidates[3][0]],
+        )
+
     def test_provider_values_are_preserved_without_guessing_scale(self):
         series = [{
             "vendor": "cardkingdom",
