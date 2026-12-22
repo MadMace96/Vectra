@@ -89,6 +89,27 @@ class MarketEvaluationAggregationTests(unittest.TestCase):
         self.assertEqual(result["printings_candidate_for_monitoring"], 1)
         self.assertEqual(result["directional_coverage_pct"], 58.3)
 
+    def test_price_tier_metrics_are_aggregated_with_independent_sample_gates(self):
+        tier = {
+            "tier": "5_to_20", "evaluated_forecasts": 40, "directional_samples": 25,
+            "directional_correct": 15, "momentum_baseline_samples": 39,
+            "mean_absolute_error_pct": 5.0, "zero_change_baseline_mae_pct": 8.0,
+            "momentum_baseline_mae_pct": 6.0, "paired_model_mae_vs_momentum_pct": 5.5,
+            "model_beats_zero_change_baseline": True, "model_beats_momentum_baseline": True,
+            "reliability_status": "candidate_for_monitoring",
+        }
+        result = summarize_market_evaluations([{
+            "evaluated_forecasts": 40, "directional_samples": 25, "directional_correct": 15,
+            "mean_absolute_error_pct": 5.0, "zero_change_baseline_mae_pct": 8.0,
+            "momentum_baseline_samples": 39, "momentum_baseline_mae_pct": 6.0,
+            "paired_model_mae_vs_momentum_pct": 5.5, "price_tier_evaluations": [tier],
+        }], tracked_printings_checked=1)
+        five_to_twenty = next(item for item in result["price_tier_evaluations"] if item["tier"] == "5_to_20")
+        self.assertEqual(five_to_twenty["evaluated_forecasts"], 40)
+        self.assertEqual(five_to_twenty["reliability_status"], "candidate_for_monitoring")
+        under_one = next(item for item in result["price_tier_evaluations"] if item["tier"] == "under_1")
+        self.assertEqual(under_one["reliability_status"], "insufficient_sample")
+
     def test_empty_evaluation_is_not_reliable(self):
         result = summarize_market_evaluations([], tracked_printings_checked=12)
         self.assertEqual(result["reliability_status"], "insufficient_sample")
