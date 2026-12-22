@@ -371,3 +371,6 @@
 .collection-summary-sticky{position:static;left:auto;bottom:auto;transform:none;width:100%;margin:12px 0 18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:none;backdrop-filter:none}
 .shell:has(.collection-summary-sticky){padding-bottom:0}
 @media(max-width:620px){.collection-summary-sticky{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px}.shell:has(.collection-summary-sticky){padding-bottom:0}}
+
+/* The result-count line must scroll with the collection, not pin over cards. */
+.results-line{position:static;top:auto;z-index:auto;backdrop-filter:none;background:transparent}
