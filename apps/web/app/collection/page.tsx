@@ -107,7 +107,7 @@ export default function CollectionPage() {
           }
           if (cancelled) return;
           // Persist each completed batch immediately. If the browser suspends or
-          // the user leaves the page, reopening MERX resumes only unfinished rows.
+          // the user leaves the page, reopening Vectra Optima resumes only unfinished rows.
           try {
             const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]") as Card[];
             const batchNames = new Set(batch);
@@ -285,7 +285,7 @@ export default function CollectionPage() {
         // Keep failed lookups retryable. Marking these rows as loaded would
         // permanently skip metadata enrichment and therefore market tracking.
         setCards(imported.map((card) => ({ ...card, metadataLoaded: false })));
-        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names, but card matching is still pending: " + (metadataError instanceof Error ? metadataError.message : "Scryfall lookup unavailable.") + " MERX will retry in smaller batches; use Refresh market prices if needed.");
+        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names, but card matching is still pending: " + (metadataError instanceof Error ? metadataError.message : "Scryfall lookup unavailable.") + " Vectra Optima will retry in smaller batches; use Refresh market prices if needed.");
       }
     } catch (error) { setStatus(error instanceof Error ? error.message : "Collection import failed."); }
     finally { setLoading(false); }
@@ -348,7 +348,7 @@ export default function CollectionPage() {
   return (
     <main className="shell">
       <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/merx-mark.svg" alt="" /><span>MERX</span></a>
+        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
         <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">My decks</a></nav>
         <span className="status">Collection</span>
       </header>
