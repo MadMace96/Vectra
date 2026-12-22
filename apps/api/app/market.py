@@ -758,7 +758,8 @@ def evaluate_market_model(
     correct = sum(item["directional_correct"] for item in evaluations)
     weighted_errors = sum((item["mean_absolute_error_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
     weighted_zero_baseline_errors = sum((item["zero_change_baseline_mae_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
-    weighted_momentum_errors = sum((item["momentum_baseline_mae_pct"] or 0) * item["evaluated_forecasts"] for item in evaluations)
+    momentum_baseline_total = sum(item["momentum_baseline_samples"] for item in evaluations)
+    weighted_momentum_errors = sum((item["momentum_baseline_mae_pct"] or 0) * item["momentum_baseline_samples"] for item in evaluations)
     momentum_directional_total = sum(item["momentum_baseline_directional_samples"] for item in evaluations)
     momentum_directional_correct = sum(item["momentum_baseline_directional_correct"] for item in evaluations)
     model_mae = weighted_errors / total if total else None
@@ -772,7 +773,8 @@ def evaluate_market_model(
         "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
         "mean_absolute_error_pct": round(model_mae, 2) if model_mae is not None else None,
         "zero_change_baseline_mae_pct": round(zero_baseline_mae, 2) if zero_baseline_mae is not None else None,
-        "momentum_baseline_mae_pct": round(weighted_momentum_errors / total, 2) if total else None,
+        "momentum_baseline_samples": momentum_baseline_total,
+        "momentum_baseline_mae_pct": round(weighted_momentum_errors / momentum_baseline_total, 2) if momentum_baseline_total else None,
         "momentum_baseline_directional_samples": momentum_directional_total,
         "momentum_baseline_directional_accuracy_pct": round(momentum_directional_correct / momentum_directional_total * 100, 1) if momentum_directional_total else None,
         "model_beats_zero_change_baseline": model_mae < zero_baseline_mae if model_mae is not None and zero_baseline_mae is not None else None,
