@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -36,6 +36,12 @@ class DriverObservationIn(BaseModel):
     confidence: float | None = Field(default=None, ge=0, le=1)
     source_url: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def require_card_identity(self):
+        if not self.oracle_id and not self.scryfall_id:
+            raise ValueError("Provide oracle_id or scryfall_id to identify the card.")
+        return self
 
 
 @router.post("/observations", dependencies=[Depends(require_competitive_token)])
