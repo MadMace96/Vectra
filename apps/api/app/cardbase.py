@@ -133,6 +133,84 @@ def _upsert_series(
     return inserted, updated
 
 
+def _history_coverage(db: Session, total: int, today: date | None = None) -> dict[str, Any]:
+    """Measure usable TCGplayer USD retail history for active tracked printings."""
+    current_day = today or datetime.now(timezone.utc).date()
+    eligible = (
+        ExternalPriceObservation.vendor == "tcgplayer",
+        ExternalPriceObservation.price_type == "retail",
+        ExternalPriceObservation.currency == "USD",
+        ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
+    )
+    windows: dict[str, Any] = {}
+    for days in (30, 90, 180):
+        cutoff = current_day - timedelta(days=days - 1)
+        row = db.execute(
+            select(
+                func.count(ExternalPriceObservation.id),
+                func.count(func.distinct(ExternalPriceObservation.scryfall_id)),
+                func.count(func.distinct(ExternalPriceObservation.observed_on)),
+                func.min(ExternalPriceObservation.observed_on),
+                func.max(ExternalPriceObservation.observed_on),
+            )
+            .select_from(ExternalPriceObservation)
+            .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
+            .where(TrackedPrinting.active.is_(True), ExternalPriceObservation.observed_on >= cutoff, *eligible)
+        ).one()
+        points, printings, observed_dates, first_day, last_day = row
+        windows[f"{days}d"] = {
+            "eligible_price_points": int(points or 0),
+            "printings_with_history": int(printings or 0),
+            "printings_without_history": max(0, total - int(printings or 0)),
+            "coverage_percent": round((int(printings or 0) / total) * 100, 1) if total else 100.0,
+            "distinct_observation_dates": int(observed_dates or 0),
+            "first_observation": first_day.isoformat() if first_day else None,
+            "last_observation": last_day.isoformat() if last_day else None,
+        }
+
+    breakdown_rows = db.execute(
+        select(
+            ExternalPriceObservation.vendor,
+            ExternalPriceObservation.finish,
+            ExternalPriceObservation.price_type,
+            ExternalPriceObservation.currency,
+            func.count(ExternalPriceObservation.id),
+            func.count(func.distinct(ExternalPriceObservation.scryfall_id)),
+        )
+        .select_from(ExternalPriceObservation)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == ExternalPriceObservation.scryfall_id)
+        .where(TrackedPrinting.active.is_(True))
+        .group_by(
+            ExternalPriceObservation.vendor,
+            ExternalPriceObservation.finish,
+            ExternalPriceObservation.price_type,
+            ExternalPriceObservation.currency,
+        )
+        .order_by(ExternalPriceObservation.vendor, ExternalPriceObservation.finish)
+    ).all()
+    return {
+        "eligible_series_policy": {
+            "vendor": "tcgplayer",
+            "price_type": "retail",
+            "currency": "USD",
+            "finishes": ["normal", "nonfoil", "non-foil", "foil", "etched"],
+            "note": "Coverage counts only series currently eligible for the USD price-history loader; raw non-USD, buylist, and other vendor series remain archived but excluded.",
+        },
+        "windows": windows,
+        "active_printing_series_breakdown": [
+            {
+                "vendor": vendor,
+                "finish": finish,
+                "price_type": price_type,
+                "currency": currency,
+                "price_points": int(points),
+                "printings": int(printings),
+            }
+            for vendor, finish, price_type, currency, points, printings in breakdown_rows
+        ],
+    }
+
+
 def _progress_summary(total: int, state_counts: dict[str, int]) -> dict[str, int | float]:
     """Build progress from per-printing checkpoints, scoped by active tracking."""
     completed = max(0, int(state_counts.get("completed", 0)))
@@ -212,7 +290,8 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         } if latest_job else None,
         "worker_running": _worker_scheduled or _import_lock.locked() or _has_recent_worker_activity(latest_job, latest),
         "last_worker_activity_at": (latest.attempted_at.isoformat() if latest else latest_job.started_at.isoformat() if latest_job else None),
-        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
+        "history_coverage": _history_coverage(db, total),
+        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. Coverage includes only TCGplayer retail USD series currently admitted to the USD price-history loader.",
     }
 
 
