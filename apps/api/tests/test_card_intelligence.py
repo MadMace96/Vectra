@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.card_intelligence import infer_mechanical_roles, upsert_scryfall_metadata
-from app.card_intelligence_models import Base, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile
+from app.card_intelligence_models import Base, CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile
 from app.models import TrackedPrinting
 
 
@@ -53,6 +53,11 @@ class CardIntelligenceTests(unittest.TestCase):
             "promo": False,
             "digital": False,
             "lang": "en",
+            "artist": "Test Artist",
+            "illustration_id": "illustration-123",
+            "full_art": True,
+            "promo_types": ["surgefoil"],
+            "flavor_text": "A test line.",
         }
         with factory() as db:
             db.add(TrackedPrinting(scryfall_id="print-123", name="Test Artifact", active=True, scope="market"))
@@ -66,6 +71,10 @@ class CardIntelligenceTests(unittest.TestCase):
             db.commit()
             self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleProfile)), 1)
             self.assertEqual(db.scalar(select(func.count()).select_from(CardPrintingProfile)), 2)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CardCollectibleProfile)), 2)
+            collectible = db.get(CardCollectibleProfile, "print-123")
+            self.assertEqual(collectible.artist, "Test Artist")
+            self.assertTrue(collectible.full_art)
             self.assertEqual(db.scalar(select(func.count()).select_from(CardOracleSnapshot)), 1)
             changed = {**card, "legalities": {"modern": "not_legal", "commander": "legal"}, "oracle_text": "Draw two cards."}
             upsert_scryfall_metadata(db, changed)
