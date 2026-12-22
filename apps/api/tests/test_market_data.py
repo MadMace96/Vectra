@@ -20,8 +20,8 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.session = Session(self.engine)
         now = datetime(2026, 12, 21, tzinfo=timezone.utc)
         self.session.add_all([
-            TrackedPrinting(scryfall_id="printing-a", name="Alpha", active=True, created_at=now, last_seen_at=now),
-            TrackedPrinting(scryfall_id="printing-b", name="Beta", active=True, created_at=now, last_seen_at=now),
+            TrackedPrinting(scryfall_id="printing-a", name="Alpha", active=True, scope="user", created_at=now, last_seen_at=now),
+            TrackedPrinting(scryfall_id="printing-b", name="Beta", active=True, scope="market", created_at=now, last_seen_at=now),
         ])
         self.session.flush()
         self.session.add_all([
@@ -40,6 +40,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
         def fake_history(db, printing_ids, cutoff):
             captured["cutoff"] = cutoff
+            captured["printing_ids"] = printing_ids
             return {}
 
         with patch("app.market.load_price_history_by_printing", side_effect=fake_history), patch(
@@ -49,6 +50,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
         today = datetime.now(timezone.utc).date()
         self.assertEqual((today - captured["cutoff"]).days, 97)
+        self.assertEqual(captured["printing_ids"], ["printing-b", "printing-a"])
         self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0})
 
     def test_groups_ordered_history_for_multiple_printings(self):
