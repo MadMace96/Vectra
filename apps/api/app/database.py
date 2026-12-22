@@ -53,8 +53,8 @@ def initialize_database() -> None:
             ))
     if engine.dialect.name == "postgresql":
         oracle_columns = {column["name"]: column for column in inspect(engine).get_columns("card_oracle_profiles")}
-        mana_value_type = str(oracle_columns.get("mana_value", {}).get("type", "")).lower()
-        if "numeric(8, 3)" in mana_value_type or "numeric(8,3)" in mana_value_type:
+        mana_value_type = oracle_columns.get("mana_value", {}).get("type")
+        if getattr(mana_value_type, "precision", None) == 8 and getattr(mana_value_type, "scale", None) == 3:
             with engine.begin() as connection:
                 connection.execute(text(
                     "ALTER TABLE card_oracle_profiles ALTER COLUMN mana_value TYPE NUMERIC(12, 3)"
