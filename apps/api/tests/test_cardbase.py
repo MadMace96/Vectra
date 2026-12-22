@@ -261,6 +261,25 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(coverage["windows"]["180d"]["distinct_observation_dates"], 2)
         self.assertEqual(len(coverage["active_printing_series_breakdown"]), 4)
 
+    def test_history_coverage_computes_all_windows_with_one_window_scan(self):
+        from app.cardbase import _history_coverage
+
+        statements = []
+
+        def capture_select(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", capture_select)
+        try:
+            result = _history_coverage(self.db, total=1, today=date(2026, 12, 22))
+        finally:
+            event.remove(self.engine, "before_cursor_execute", capture_select)
+
+        # One aggregate scan for the three windows, plus one series breakdown.
+        self.assertEqual(len(statements), 2)
+        self.assertEqual(set(result["windows"]), {"30d", "90d", "180d"})
+
     def test_history_coverage_handles_no_tracked_printings(self):
         from app.cardbase import _history_coverage
 
