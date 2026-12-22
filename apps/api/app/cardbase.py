@@ -69,6 +69,7 @@ def _acquire_cardbase_worker_lease(
             heartbeat_at=current,
             updated_at=current,
         )
+        .execution_options(synchronize_session=False)
     )
     return result.rowcount == 1
 
@@ -93,6 +94,7 @@ def _heartbeat_cardbase_worker_lease(
             heartbeat_at=current,
             updated_at=current,
         )
+        .execution_options(synchronize_session=False)
     )
     return result.rowcount == 1
 
@@ -118,6 +120,7 @@ def _release_cardbase_worker_lease(
             heartbeat_at=current,
             updated_at=current,
         )
+        .execution_options(synchronize_session=False)
     )
     return result.rowcount == 1
 
