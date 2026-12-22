@@ -15,7 +15,7 @@ from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceO
 
 class MarketUniverseCoverageTests(unittest.TestCase):
     def test_discovery_includes_commander_and_major_competitive_formats(self):
-        queries = {item["q"] for item in MARKET_UNIVERSE_QUERIES}
+        queries = [item["q"] for item in MARKET_UNIVERSE_QUERIES]
         for fmt in ("standard", "pioneer", "modern", "legacy", "pauper"):
             self.assertTrue(any(f"legal:{fmt}" in query for query in queries), fmt)
         self.assertTrue(any(item["order"] == "edhrec" for item in MARKET_UNIVERSE_QUERIES))
