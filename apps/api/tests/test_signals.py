@@ -123,6 +123,17 @@ class PriceSignalTests(unittest.TestCase):
             for sample in result["recent_samples"]
         ))
 
+    def test_walk_forward_volatility_regime_uses_only_as_of_history(self):
+        start = date(2026, 1, 1)
+        points = [
+            {"date": start + timedelta(days=i), "price": 0.50 * (1.01 ** i)}
+            for i in range(75)
+        ]
+        result = backtest_price_series("Steady Low-Vol Card", points, horizon_days=30)
+        low_regime = next(item for item in result["volatility_regime_evaluations"] if item["regime"] == "low")
+        self.assertGreater(low_regime["evaluated_forecasts"], 0)
+        self.assertTrue(all(sample["as_of_volatility_pct"] < 2.0 for sample in result["recent_samples"]))
+
     def test_walk_forward_requires_bounded_future_horizon(self):
         start = date(2026, 1, 1)
         points = [{"date": start + timedelta(days=i), "price": 10 + i * 0.1} for i in range(7)]

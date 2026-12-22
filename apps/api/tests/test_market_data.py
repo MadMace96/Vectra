@@ -110,6 +110,28 @@ class MarketEvaluationAggregationTests(unittest.TestCase):
         under_one = next(item for item in result["price_tier_evaluations"] if item["tier"] == "under_1")
         self.assertEqual(under_one["reliability_status"], "insufficient_sample")
 
+    def test_volatility_regimes_aggregate_with_independent_sample_gates(self):
+        regime = {
+            "regime": "moderate", "evaluated_forecasts": 40, "directional_samples": 25,
+            "directional_correct": 15, "momentum_baseline_samples": 39,
+            "mean_absolute_error_pct": 5.0, "zero_change_baseline_mae_pct": 8.0,
+            "momentum_baseline_mae_pct": 6.0, "paired_model_mae_vs_momentum_pct": 5.5,
+            "model_beats_zero_change_baseline": True, "model_beats_momentum_baseline": True,
+            "reliability_status": "candidate_for_monitoring",
+        }
+        result = summarize_market_evaluations([{
+            "evaluated_forecasts": 40, "directional_samples": 25, "directional_correct": 15,
+            "mean_absolute_error_pct": 5.0, "zero_change_baseline_mae_pct": 8.0,
+            "momentum_baseline_samples": 39, "momentum_baseline_mae_pct": 6.0,
+            "paired_model_mae_vs_momentum_pct": 5.5,
+            "volatility_regime_evaluations": [regime],
+        }], tracked_printings_checked=1)
+        moderate = next(item for item in result["volatility_regime_evaluations"] if item["regime"] == "moderate")
+        self.assertEqual(moderate["evaluated_forecasts"], 40)
+        self.assertEqual(moderate["reliability_status"], "candidate_for_monitoring")
+        high = next(item for item in result["volatility_regime_evaluations"] if item["regime"] == "high")
+        self.assertEqual(high["reliability_status"], "insufficient_sample")
+
     def test_empty_evaluation_is_not_reliable(self):
         result = summarize_market_evaluations([], tracked_printings_checked=12)
         self.assertEqual(result["reliability_status"], "insufficient_sample")
