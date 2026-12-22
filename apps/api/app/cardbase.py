@@ -553,7 +553,7 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "worker_running": _worker_scheduled or _import_lock.locked() or _has_recent_worker_activity(latest_job, latest),
         "last_worker_activity_at": (latest.attempted_at.isoformat() if latest else latest_job.started_at.isoformat() if latest_job else None),
         "history_coverage": _history_coverage(db, total),
-        "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. Coverage includes only TCGplayer retail USD series currently admitted to the USD price-history loader.",
+        "price_unit_policy": "MTGJSON TCGplayer retail USD history is dollar-denominated. Cardbase raw values remain unscaled and are excluded from forecasts for a printing when MTGJSON history exists.",
     }
 
 
