@@ -123,7 +123,7 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.assertEqual(result["printings"][0]["set_code"], "tst")
         self.assertEqual(result["printings"][0]["collector_number"], "2")
 
-    def test_mtgjson_scope_prefers_unimported_user_printings_with_current_prices(self):
+    def test_mtgjson_scope_prefers_market_universe_before_user_collection(self):
         today = date.today()
         now = datetime.now(timezone.utc)
         user_id = "00000000-0000-0000-0000-000000000002"
@@ -152,9 +152,9 @@ class CardbaseHistoryTests(unittest.TestCase):
         self.db.commit()
 
         scope = _select_mtgjson_refresh_scope(self.db, limit=2, today=today)
-        self.assertEqual([item["scryfall_id"] for item in scope], [user_id, market_id])
-        self.assertEqual(scope[0]["scope"], "user")
-        self.assertEqual(scope[1]["scope"], "market")
+        self.assertEqual([item["scryfall_id"] for item in scope], [market_id, user_id])
+        self.assertEqual(scope[0]["scope"], "market")
+        self.assertEqual(scope[1]["scope"], "user")
 
     def test_provider_values_are_preserved_without_guessing_scale(self):
         series = [{
