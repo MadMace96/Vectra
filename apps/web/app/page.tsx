@@ -71,27 +71,15 @@ export default function Home() {
         setSignalsStatus(rows.length
           ? rows.filter((item) => item.status === "forecast").length + " forecast-ready · " + (result.insufficient_data || 0) + " need more history"
           : "Import a collection to begin tracking printings.");
+        const articles = Array.isArray(result.research_articles) ? result.research_articles as ResearchArticle[] : [];
+        setResearch(articles);
+        setResearchStatus(result.research_status || (articles.length ? articles.length + " recent articles · exact-name collection matching" : "No recent research articles were returned."));
       })
       .catch((error) => {
         if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable.");
       });
     fetch("/api/market/evaluation?days=365&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Model evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => { if (!cancelled) setEvaluation({ status: "collecting_history", evaluated_forecasts: 0, directional_accuracy_pct: null, mean_absolute_error_pct: null, printings_with_backtest: 0 }); });
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error(result.error || "Catalyst evaluation is unavailable."); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => { if (!cancelled) setCatalystEvaluation({ status: "collecting_outcomes", events_checked: 0, events_with_matches: 0, summary: {} }); });
-    fetch("/api/market/research?limit=8", { cache: "no-store" })
-      .then(async (response) => {
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || result.error || "Market research is unavailable.");
-        return result;
-      })
-      .then((result) => {
-        if (cancelled) return;
-        const articles = Array.isArray(result.articles) ? result.articles as ResearchArticle[] : [];
-        setResearch(articles);
-        setResearchStatus(articles.length ? articles.length + " recent articles · exact-name collection matching" : (result.feed_errors || []).join(" · ") || "No recent research articles were returned.");
-      })
-      .catch((error) => {
-        if (!cancelled) setResearchStatus(error instanceof Error ? error.message : "Research feed unavailable.");
-      });
     return () => { cancelled = true; };
   }, []);
 
