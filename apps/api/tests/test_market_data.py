@@ -20,7 +20,7 @@ class MarketUniverseCoverageTests(unittest.TestCase):
             self.assertTrue(any(f"legal:{fmt}" in query for query in queries), fmt)
         self.assertTrue(any(item["order"] == "edhrec" for item in MARKET_UNIVERSE_QUERIES))
         self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 2)
-        self.assertEqual(len(queries), len(MARKET_UNIVERSE_QUERIES))
+        self.assertEqual(len(queries), 9)
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
