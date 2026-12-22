@@ -83,8 +83,8 @@ def _upsert_series(
     series_items: list[dict[str, Any]],
     cutoff: date,
 ) -> tuple[int, int]:
-    inserted = 0
-    updated = 0
+    parsed_points: list[tuple[str, str, str, str, date, Decimal]] = []
+    observed_dates: set[date] = set()
     for series in series_items:
         if not isinstance(series, dict):
             continue
@@ -102,34 +102,51 @@ def _upsert_series(
             raw_price = _as_decimal(point[1])
             if observed_on is None or observed_on < cutoff or raw_price is None:
                 continue
-            existing = db.scalar(
-                select(ExternalPriceObservation).where(
-                    ExternalPriceObservation.scryfall_id == scryfall_id,
-                    ExternalPriceObservation.vendor == vendor,
-                    ExternalPriceObservation.finish == finish,
-                    ExternalPriceObservation.price_type == price_type,
-                    ExternalPriceObservation.currency == currency,
-                    ExternalPriceObservation.observed_on == observed_on,
-                )
+            parsed_points.append((vendor, finish, price_type, currency, observed_on, raw_price))
+            observed_dates.add(observed_on)
+
+    if not parsed_points:
+        return 0, 0
+
+    # One bounded read per printing instead of one SELECT per historical
+    # point. Cardbase typically returns hundreds of daily values per printing.
+    existing_rows = db.scalars(
+        select(ExternalPriceObservation).where(
+            ExternalPriceObservation.scryfall_id == scryfall_id,
+            ExternalPriceObservation.observed_on.in_(observed_dates),
+        )
+    ).all()
+    existing_by_key = {
+        (row.vendor, row.finish, row.price_type, row.currency, row.observed_on): row
+        for row in existing_rows
+    }
+
+    inserted = 0
+    updated = 0
+    captured_at = utc_now()
+    for vendor, finish, price_type, currency, observed_on, raw_price in parsed_points:
+        key = (vendor, finish, price_type, currency, observed_on)
+        existing = existing_by_key.get(key)
+        if existing is None:
+            existing = ExternalPriceObservation(
+                scryfall_id=scryfall_id,
+                vendor=vendor,
+                finish=finish,
+                price_type=price_type,
+                currency=currency,
+                observed_on=observed_on,
             )
-            if existing is None:
-                existing = ExternalPriceObservation(
-                    scryfall_id=scryfall_id,
-                    vendor=vendor,
-                    finish=finish,
-                    price_type=price_type,
-                    currency=currency,
-                    observed_on=observed_on,
-                )
-                db.add(existing)
-                inserted += 1
-            else:
-                updated += 1
-            # Preserve the provider's exact numeric value. Cardbase examples
-            # demonstrate mixed-looking scales; never assume cents vs dollars.
-            existing.raw_price = raw_price
-            existing.provider = "cardbase"
-            existing.captured_at = utc_now()
+            db.add(existing)
+            existing_by_key[key] = existing
+            inserted += 1
+        else:
+            updated += 1
+
+        # Preserve the provider's exact numeric value. Cardbase examples
+        # demonstrate mixed-looking scales; never assume cents vs dollars.
+        existing.raw_price = raw_price
+        existing.provider = "cardbase"
+        existing.captured_at = captured_at
     return inserted, updated
 
 
