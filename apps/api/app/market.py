@@ -489,10 +489,15 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         universe_sync = await sync_global_market_universe(db)
     except Exception as exc:
-        run.status = "failed"
-        run.finished_at = utc_now()
-        run.error_message = str(exc)[:1000]
-        db.commit()
+        # A failed flush/commit leaves SQLAlchemy's transaction unusable until
+        # rollback. Reload the durable run row before recording the failure.
+        db.rollback()
+        failed_run = db.get(IngestionRun, run.id)
+        if failed_run is not None:
+            failed_run.status = "failed"
+            failed_run.finished_at = utc_now()
+            failed_run.error_message = str(exc)[:1000]
+            db.commit()
         raise
     tracked = list(db.scalars(select(TrackedPrinting).where(TrackedPrinting.active.is_(True))).all())
     run.tracked_count = len(tracked)
