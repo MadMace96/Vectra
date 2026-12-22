@@ -82,9 +82,9 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 class CanonicalMarketSeriesTests(unittest.TestCase):
     def test_regular_market_series_does_not_fall_back_to_foil_on_gaps(self):
         history = [
-            SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=Decimal("10"), foil_usd=Decimal("20"), etched_usd=None),
-            SimpleNamespace(observed_on=date(2026, 12, 2), market_usd=None, foil_usd=Decimal("35"), etched_usd=None),
-            SimpleNamespace(observed_on=date(2026, 12, 3), market_usd=Decimal("12"), foil_usd=None, etched_usd=None),
+            SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=Decimal("10"), foil_usd=Decimal("20"), etched_usd=None, captured_at=datetime(2026, 12, 1, 12, tzinfo=timezone.utc)),
+            SimpleNamespace(observed_on=date(2026, 12, 2), market_usd=None, foil_usd=Decimal("35"), etched_usd=None, captured_at=datetime(2026, 12, 4, 18, tzinfo=timezone.utc)),
+            SimpleNamespace(observed_on=date(2026, 12, 3), market_usd=Decimal("12"), foil_usd=None, etched_usd=None, captured_at=datetime(2026, 12, 3, 18, tzinfo=timezone.utc)),
         ]
         result = build_canonical_market_series(history)
         self.assertEqual(result["finish"], "normal")
@@ -92,6 +92,9 @@ class CanonicalMarketSeriesTests(unittest.TestCase):
             {"date": date(2026, 12, 1), "price": 10.0},
             {"date": date(2026, 12, 3), "price": 12.0},
         ])
+        # The later foil-only capture must not become the watermark for the
+        # selected normal-market series.
+        self.assertEqual(result["input_watermark"], "2026-12-03T18:00:00+00:00")
 
     def test_zero_or_non_finite_regular_values_do_not_block_foil_fallback(self):
         history = [
@@ -118,7 +121,7 @@ class CanonicalMarketSeriesTests(unittest.TestCase):
         result = build_canonical_market_series(history)
         self.assertEqual(result["finish"], "etched")
         self.assertEqual(result["points"][0]["price"], 30.0)
-        self.assertEqual(build_canonical_market_series([]), {"finish": None, "points": []})
+        self.assertEqual(build_canonical_market_series([]), {"finish": None, "points": [], "input_watermark": None})
 
 
 class CatalystPriorFinishConsistencyTests(unittest.TestCase):
