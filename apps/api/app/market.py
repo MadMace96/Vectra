@@ -1335,8 +1335,11 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
 def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -> dict[str, Any]:
     """Compute a compact, side-balanced shortlist without persisting side effects."""
     limit = max(1, min(int(limit), 15))
-    cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     as_of_date = datetime.now(timezone.utc).date()
+    # The 90-day classifier needs the anchor observation 90 days before the
+    # latest usable price. Keep an extra week so a briefly stale feed does not
+    # silently disable that comparison.
+    cutoff = as_of_date - timedelta(days=max(int(days), 90) + 7)
     tracked = list(db.scalars(
         select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
         .order_by(TrackedPrinting.last_seen_at.desc()).limit(2000)
@@ -1415,7 +1418,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
-        "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history, incorporating Scryfall daily snapshots where available. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. Cardbase TCGplayer retail USD history is used, incorporating Scryfall daily snapshots where available; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
