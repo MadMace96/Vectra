@@ -63,6 +63,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_forecast_snapshots_printing_date", table_name="forecast_snapshots")
-    op.drop_table("forecast_snapshots")
-    op.drop_table("forecast_snapshot_runs")
+    raise RuntimeError(
+        "Forecast snapshots are historical evaluation evidence; use a forward migration instead of deleting them."
+    )
