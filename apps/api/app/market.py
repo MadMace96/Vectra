@@ -56,6 +56,27 @@ def decimal_price(value: Any) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
 
+def load_price_history_by_printing(
+    db: Session,
+    printing_ids: list[str],
+    cutoff: date,
+) -> dict[str, list[PriceObservation]]:
+    """Load a set of printing histories in one ordered query, avoiding N+1 reads."""
+    if not printing_ids:
+        return {}
+    rows = db.scalars(
+        select(PriceObservation)
+        .where(
+            PriceObservation.scryfall_id.in_(printing_ids),
+            PriceObservation.observed_on >= cutoff,
+        )
+        .order_by(PriceObservation.scryfall_id.asc(), PriceObservation.observed_on.asc())
+    ).all()
+    grouped: dict[str, list[PriceObservation]] = {}
+    for row in rows:
+        grouped.setdefault(row.scryfall_id, []).append(row)
+    return grouped
+
 
 @router.get("/status", dependencies=[Depends(require_ingestion_token)])
 def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -575,12 +596,9 @@ def evaluate_market_model(
         .order_by(TrackedPrinting.last_seen_at.desc()).limit(limit)
     ).all())
     evaluations = []
+    histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
-        rows = list(db.scalars(
-            select(PriceObservation)
-            .where(PriceObservation.scryfall_id == printing.scryfall_id, PriceObservation.observed_on >= cutoff)
-            .order_by(PriceObservation.observed_on.asc())
-        ).all())
+        rows = histories.get(printing.scryfall_id, [])
         points = [{"date": row.observed_on, "price": float(row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd) if row.market_usd is not None or row.foil_usd is not None or row.etched_usd is not None else None} for row in rows]
         result = backtest_price_series(printing.name, points, horizon_days=30)
         if result["evaluated_forecasts"]:
@@ -616,12 +634,9 @@ async def get_market_signals(
         select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.last_seen_at.desc()).limit(500)
     ).all())
     signals = []
+    histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
-        observations = list(db.scalars(
-            select(PriceObservation)
-            .where(PriceObservation.scryfall_id == printing.scryfall_id, PriceObservation.observed_on >= cutoff)
-            .order_by(PriceObservation.observed_on.asc())
-        ).all())
+        observations = histories.get(printing.scryfall_id, [])
         points = [{"date": row.observed_on, "price": float(row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd) if row.market_usd is not None or row.foil_usd is not None or row.etched_usd is not None else None} for row in observations]
         signal = evaluate_price_series(printing.name, points, datetime.now(timezone.utc).date())
         signal["printing_id"] = printing.scryfall_id
