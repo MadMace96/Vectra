@@ -44,6 +44,24 @@ def _as_decimal(value: Any) -> Decimal | None:
         return None
 
 
+def _as_utc_datetime(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _has_recent_worker_activity(
+    latest_job: CardbaseImportJob | None,
+    latest_state: CardbaseImportState | None,
+    now: datetime | None = None,
+    stale_after_seconds: int = 120,
+) -> bool:
+    """Use database checkpoints as a cross-replica worker lease."""
+    if latest_job is None or latest_job.status != "running":
+        return False
+    activity = latest_state.attempted_at if latest_state is not None else latest_job.started_at
+    current = _as_utc_datetime(now or utc_now())
+    return (current - _as_utc_datetime(activity)).total_seconds() < stale_after_seconds
+
+
 def _cardbase_headers() -> dict[str, str]:
     key = os.getenv("CARDBASE_API_KEY")
     if not key:
@@ -151,7 +169,7 @@ def cardbase_import_status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "imported_points": latest_job.imported_points,
             "error": latest_job.error_message,
         } if latest_job else None,
-        "worker_running": _worker_scheduled or _import_lock.locked(),
+        "worker_running": _worker_scheduled or _import_lock.locked() or _has_recent_worker_activity(latest_job, latest),\n        "last_worker_activity_at": (latest.attempted_at.isoformat() if latest else latest_job.started_at.isoformat() if latest_job else None),
         "price_unit_policy": "Raw provider values are retained without currency conversion or cents/dollars assumptions. They are excluded from USD predictors until each vendor/series unit is validated.",
     }
 
@@ -335,10 +353,10 @@ def start_full_cardbase_import(
 ) -> dict[str, Any]:
     """Start a durable, checkpointed background import of every active printing."""
     global _worker_scheduled
-    if _worker_scheduled or _import_lock.locked():
-        latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
-        return {"status": "already_running", "job_id": latest.id if latest else None}
     latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    if _worker_scheduled or _import_lock.locked() or _has_recent_worker_activity(latest, latest_state):
+        return {"status": "already_running", "job_id": latest.id if latest else None}
     if latest and latest.status == "running":
         latest.status = "interrupted"
         latest.finished_at = utc_now()
