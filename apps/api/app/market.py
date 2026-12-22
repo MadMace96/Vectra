@@ -467,6 +467,9 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     latest_external_captured_at = db.scalar(
         select(func.max(ExternalPriceObservation.captured_at)).where(*eligible_external)
     )
+    schema_revision = None
+    if inspect(db.get_bind()).has_table("alembic_version"):
+        schema_revision = db.scalar(text("SELECT version_num FROM alembic_version"))
     history_coverage = _market_price_history_coverage(db, tracked)
     now = utc_now()
     ingestion_age_seconds = max(0, int((now - latest_run.started_at).total_seconds())) if latest_run else None
@@ -500,6 +503,7 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
             "error": latest_run.error_message,
         } if latest_run else None,
         "pipeline": {
+            "database_schema_revision": schema_revision,
             "cardbase": {
                 "latest_job": {
                     "id": latest_cardbase_job.id,
