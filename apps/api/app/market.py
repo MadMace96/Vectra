@@ -754,13 +754,36 @@ def evaluate_news_catalysts(
         normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
         return normalized.timestamp()
 
-    def usable_price(row: PriceObservation) -> float | None:
-        value = row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd
-        return float(value) if value is not None else None
+    finish_fields = {"normal": "market_usd", "foil": "foil_usd", "etched": "etched_usd"}
+    finish_by_printing = {
+        printing_id: build_canonical_market_series(history)["finish"]
+        for printing_id, history in observations_by_printing.items()
+    }
+    price_field_by_printing = {
+        printing_id: finish_fields.get(finish)
+        for printing_id, finish in finish_by_printing.items()
+    }
 
+    def usable_price(row: PriceObservation, field: str | None) -> float | None:
+        if field is None:
+            return None
+        value = getattr(row, field, None)
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return parsed if math.isfinite(parsed) and parsed > 0 else None
+
+    usable_rows_by_printing = {
+        printing_id: [
+            row for row in rows
+            if usable_price(row, price_field_by_printing.get(printing_id)) is not None
+        ]
+        for printing_id, rows in observations_by_printing.items()
+    }
     timestamp_cache = {
         printing_id: [utc_timestamp(row.captured_at) for row in rows]
-        for printing_id, rows in observations_by_printing.items()
+        for printing_id, rows in usable_rows_by_printing.items()
     }
     outcomes: dict[int, list[dict[str, Any]]] = {h: [] for h in horizons}
     category_outcomes: dict[str, dict[int, list[float]]] = {}
@@ -774,13 +797,16 @@ def evaluate_news_catalysts(
             printing_id = printing_ref.get("scryfall_id")
             if not printing_id:
                 continue
-            rows = observations_by_printing.get(str(printing_id), [])
-            timestamps = timestamp_cache.get(str(printing_id), [])
+            printing_key = str(printing_id)
+            rows = usable_rows_by_printing.get(printing_key, [])
+            field = price_field_by_printing.get(printing_key)
+            finish = finish_by_printing.get(printing_key)
+            timestamps = timestamp_cache.get(printing_key, [])
             baseline_index = bisect_left(timestamps, event_timestamp)
             if baseline_index >= len(rows):
                 continue
             baseline = rows[baseline_index]
-            baseline_price = usable_price(baseline)
+            baseline_price = usable_price(baseline, field)
             if baseline_price is None or baseline_price <= 0:
                 continue
 
@@ -790,7 +816,7 @@ def evaluate_news_catalysts(
                 if outcome_index >= len(rows):
                     continue
                 outcome = rows[outcome_index]
-                outcome_price = usable_price(outcome)
+                outcome_price = usable_price(outcome, field)
                 if outcome_price is None:
                     continue
                 change_pct = round((outcome_price / baseline_price - 1) * 100, 2)
@@ -802,6 +828,7 @@ def evaluate_news_catalysts(
                     "first_seen_at": event.first_seen_at.isoformat(),
                     "printing_id": str(printing_id),
                     "card_name": printing_ref.get("name", ""),
+                    "price_finish": finish,
                     "baseline_date": baseline.observed_on.isoformat(),
                     "outcome_date": outcome.observed_on.isoformat(),
                     "baseline_price": baseline_price,
@@ -1093,22 +1120,49 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
     def stamp(value: datetime) -> float:
         normalized = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
         return normalized.timestamp()
-    def price(row: PriceObservation) -> float | None:
-        value = row.market_usd if row.market_usd is not None else row.foil_usd if row.foil_usd is not None else row.etched_usd
-        return float(value) if value is not None else None
+    finish_fields = {
+        "normal": "market_usd",
+        "foil": "foil_usd",
+        "etched": "etched_usd",
+    }
+    price_field_by_printing = {
+        printing_id: finish_fields.get(build_canonical_market_series(history)["finish"])
+        for printing_id, history in by_printing.items()
+    }
+
+    def price(row: PriceObservation, field: str | None) -> float | None:
+        if field is None:
+            return None
+        value = getattr(row, field, None)
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return parsed if math.isfinite(parsed) and parsed > 0 else None
+
+    usable_history_by_printing = {
+        printing_id: [
+            row for row in history
+            if price(row, price_field_by_printing.get(printing_id)) is not None
+        ]
+        for printing_id, history in by_printing.items()
+    }
+
     samples: dict[str, list[float]] = {}
     for event in events:
         event_time = stamp(event.first_seen_at)
         for ref in (event.matched_printings if isinstance(event.matched_printings, list) else []):
             if not isinstance(ref, dict) or not ref.get("scryfall_id"):
                 continue
-            history = by_printing.get(str(ref["scryfall_id"]), [])
+            printing_id = str(ref["scryfall_id"])
+            history = usable_history_by_printing.get(printing_id, [])
+            field = price_field_by_printing.get(printing_id)
             times = [stamp(row.captured_at) for row in history]
             baseline_i = bisect_left(times, event_time)
             outcome_i = bisect_left(times, event_time + 7 * 86400)
             if baseline_i >= len(history) or outcome_i >= len(history):
                 continue
-            baseline, outcome = price(history[baseline_i]), price(history[outcome_i])
+            baseline, outcome = price(history[baseline_i], field), price(history[outcome_i], field)
             if baseline is None or outcome is None or baseline <= 0:
                 continue
             samples.setdefault(event.category, []).append((outcome / baseline - 1) * 100)
