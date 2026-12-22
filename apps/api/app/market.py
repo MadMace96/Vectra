@@ -20,7 +20,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
+from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -152,7 +152,7 @@ def load_price_history_by_printing(
     printing_ids: list[str],
     cutoff: date,
 ) -> dict[str, list[PriceObservation]]:
-    """Load a set of printing histories in one ordered query, avoiding N+1 reads."""
+    """Load Scryfall snapshots plus Cardbase TCGplayer USD retail history in two batched queries."""
     if not printing_ids:
         return {}
     rows = db.scalars(
@@ -164,8 +164,55 @@ def load_price_history_by_printing(
         .order_by(PriceObservation.scryfall_id.asc(), PriceObservation.observed_on.asc())
     ).all()
     grouped: dict[str, list[PriceObservation]] = {}
+    by_date: dict[str, dict[date, PriceObservation]] = {}
     for row in rows:
         grouped.setdefault(row.scryfall_id, []).append(row)
+        by_date.setdefault(row.scryfall_id, {})[row.observed_on] = row
+
+    # Only use TCGplayer retail series denominated in USD. Cardmarket EUR and
+    # dealer buylist series remain available in the raw archive but are not
+    # mixed into the USD market-price forecast.
+    external_rows = db.scalars(
+        select(ExternalPriceObservation)
+        .where(
+            ExternalPriceObservation.scryfall_id.in_(printing_ids),
+            ExternalPriceObservation.observed_on >= cutoff,
+            ExternalPriceObservation.vendor == "tcgplayer",
+            ExternalPriceObservation.price_type == "retail",
+            ExternalPriceObservation.currency == "USD",
+        )
+        .order_by(ExternalPriceObservation.scryfall_id.asc(), ExternalPriceObservation.observed_on.asc())
+    ).all()
+    finish_fields = {
+        "normal": "market_usd",
+        "nonfoil": "market_usd",
+        "non-foil": "market_usd",
+        "foil": "foil_usd",
+        "etched": "etched_usd",
+    }
+    for external in external_rows:
+        field = finish_fields.get(external.finish.strip().lower())
+        if field is None:
+            continue
+        printing_dates = by_date.setdefault(external.scryfall_id, {})
+        point = printing_dates.get(external.observed_on)
+        if point is None:
+            point = PriceObservation(
+                scryfall_id=external.scryfall_id,
+                observed_on=external.observed_on,
+                captured_at=datetime.combine(external.observed_on, datetime.min.time(), tzinfo=timezone.utc),
+                provider="cardbase",
+                price_source="tcgplayer_retail_historical",
+            )
+            printing_dates[external.observed_on] = point
+            grouped.setdefault(external.scryfall_id, []).append(point)
+        # Keep a same-day Scryfall snapshot authoritative; Cardbase fills dates
+        # and finishes that the current snapshot table does not already cover.
+        if getattr(point, field) is None:
+            setattr(point, field, external.raw_price)
+
+    for printing_id, history in grouped.items():
+        history.sort(key=lambda point: point.observed_on)
     return grouped
 
 
@@ -368,11 +415,7 @@ def get_price_history(
     if printing is None:
         raise HTTPException(status_code=404, detail="Printing is not being tracked.")
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
-    points = list(db.scalars(
-        select(PriceObservation)
-        .where(PriceObservation.scryfall_id == key, PriceObservation.observed_on >= cutoff)
-        .order_by(PriceObservation.observed_on.asc())
-    ).all())
+    points = load_price_history_by_printing(db, [key], cutoff).get(key, [])
     return {
         "printing": {"id": key, "name": printing.name, "set_code": printing.set_code, "collector_number": printing.collector_number},
         "provider": points[-1].provider if points else "Scryfall",
@@ -714,7 +757,7 @@ def evaluate_market_model(
         "directional_samples": directional_total,
         "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
         "mean_absolute_error_pct": round(weighted_errors / total, 2) if total else None,
-        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier price observations, then compares its 30-day projection with the first available observation on or after day 30. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
+        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier dated TCGplayer retail USD observations (Cardbase historical archive plus Scryfall daily snapshots), then compares its 30-day projection with the first available observation on or after day 30. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
         "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
         "status": "ready" if total else "collecting_history",
     }
@@ -814,7 +857,7 @@ async def get_market_signals(
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
         "insufficient_data": len(signals) - len(forecasts),
-        "methodology": "Momentum and trend agreement adjusted for realized volatility, with a conservative recency-weighted news context overlay. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history with Scryfall daily snapshots as the current-price backfill. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
