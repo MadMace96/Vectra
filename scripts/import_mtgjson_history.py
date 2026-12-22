@@ -195,7 +195,8 @@ def main() -> None:
     scope = api_get(session, api_url, token, f"/mtgjson/scope?limit={scope_limit}")
     printings = scope.get("printings") or []
     if not printings:
-        raise RuntimeError("No active, recently priced printings remain in the MTGJSON history scope.")
+        print(json.dumps({"status": "no_new_printings", "scope_limit": scope_limit}, sort_keys=True))
+        return
     print(f"Using independent MTGJSON cohort: {len(printings)} printings (limit {scope_limit}).")
 
     set_codes = load_scryfall_set_codes(session, printings)
