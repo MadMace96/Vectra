@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.card_intelligence_models import CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
+from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
 
 router = APIRouter(prefix="/api/v1/intelligence", tags=["card intelligence"])
 ROLE_VERSION = "oracle-text-rules-v1"
@@ -170,6 +170,35 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
     else:
         for key, value in printing_values.items():
             setattr(printing, key, value)
+
+    collectible_values = {
+        "artist": str(card.get("artist") or "")[:180] or None,
+        "illustration_id": str(card.get("illustration_id") or "")[:36] or None,
+        "flavor_name": str(card.get("flavor_name") or "")[:300] or None,
+        "border_color": str(card.get("border_color") or "")[:30] or None,
+        "frame": str(card.get("frame") or "")[:30] or None,
+        "promo_types": card.get("promo_types") if isinstance(card.get("promo_types"), list) else [],
+        "full_art": bool(card.get("full_art", False)),
+        "textless": bool(card.get("textless", False)),
+        "story_spotlight": bool(card.get("story_spotlight", False)),
+        "variation": bool(card.get("variation", False)),
+        "security_stamp": str(card.get("security_stamp") or "")[:30] or None,
+        "watermark": str(card.get("watermark") or "")[:80] or None,
+        "flavor_text": _card_text(card, "flavor_text"),
+        "updated_at": now,
+    }
+    collectible = db.get(CardCollectibleProfile, scryfall_id)
+    collectible_cache = db.info.setdefault("_card_collectible_profiles", {})
+    if collectible is None:
+        collectible = collectible_cache.get(scryfall_id)
+    if collectible is None:
+        collectible = CardCollectibleProfile(scryfall_id=scryfall_id, **collectible_values)
+        db.add(collectible)
+        collectible_cache[scryfall_id] = collectible
+    else:
+        for key, value in collectible_values.items():
+            setattr(collectible, key, value)
+        collectible_cache[scryfall_id] = collectible
     return True
 
 
