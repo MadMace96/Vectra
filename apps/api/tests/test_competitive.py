@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.competitive import competitive_card_adoption, import_topdeck_event, parse_deck_cards, _event_payload
+from app.competitive import competitive_card_adoption, competitive_card_partners, import_topdeck_event, parse_deck_cards, _event_payload
 from app.competitive_models import Base, CompetitiveDeck, CompetitiveDeckCard, CompetitiveEvent
 
 
@@ -82,6 +82,49 @@ class CompetitiveParsingTests(unittest.TestCase):
             self.assertNotIn("Private Name", repr(event.__dict__))
             self.assertNotIn("opaque-player", repr(db.scalars(select(CompetitiveDeck)).all()))
         engine.dispose()
+
+
+    def test_partner_lift_measures_real_decklist_cooccurrence(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(bind=engine)
+        payload = {
+            "TID": "synergy-event",
+            "tournamentName": "Modern Challenge",
+            "game": "Magic: The Gathering",
+            "format": "Modern",
+            "startDate": time.time() - 86400,
+            "topCut": 8,
+            "standings": [
+                {"id": "player-a", "standing": 1, "decklist": "4 Lightning Bolt\\n4 Monastery Swiftspear"},
+                {"id": "player-b", "standing": 2, "decklist": "4 Lightning Bolt\\n4 Monastery Swiftspear"},
+                {"id": "player-c", "standing": 3, "decklist": "4 Opt"},
+            ],
+        }
+        with factory() as db:
+            import_topdeck_event(db, payload)
+            result = competitive_card_partners(
+                card_name="Lightning Bolt",
+                format="Modern",
+                days=30,
+                limit=20,
+                min_pair_decks=2,
+                db=db,
+            )
+            partner = next(row for row in result["partners"] if row["name"] == "Monastery Swiftspear")
+            self.assertEqual(result["decks_with_card"], 2)
+            self.assertEqual(result["decks_with_decklists"], 3)
+            self.assertEqual(partner["shared_decks"], 2)
+            self.assertEqual(partner["support_pct"], 66.67)
+            self.assertEqual(partner["confidence_pct"], 100.0)
+            self.assertEqual(partner["lift"], 1.5)
+            self.assertEqual(partner["top_cut_share_pct"], 100.0)
+        engine.dispose()
+
 
 
 if __name__ == "__main__":
