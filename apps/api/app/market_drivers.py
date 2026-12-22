@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.competitive import require_competitive_token
@@ -77,9 +77,8 @@ def card_market_drivers(
     """Inspect recent independent demand and supply evidence for an Oracle card."""
     if not 1 <= days <= 730 or not 1 <= limit <= 500:
         raise HTTPException(status_code=422, detail="days must be 1–730 and limit must be 1–500.")
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None)
     from datetime import timedelta
-    cutoff = cutoff - timedelta(days=days)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     rows = db.scalars(
         select(CardMarketDriverObservation)
         .where(
