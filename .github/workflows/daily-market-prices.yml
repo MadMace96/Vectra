@@ -43,49 +43,12 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research/collect?limit=30" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
-      - name: Refresh Cardbase history for an independent stale cohort
-        env:
-          API_URL: https://merx-api-production.up.railway.app
-          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
-        run: |
-          response=$(curl --fail-with-body --silent --show-error \
-            -X POST "${API_URL%/}/api/v1/market/cardbase/refresh-stale?limit=25&days=180" \
-            -H "X-Vectra-Token: $API_TOKEN" \
-            -H "Accept: application/json")
-          echo "$response"
-          job_id=$(printf '%s' "$response" | jq -r '.job_id // empty')
-          if [ -n "$job_id" ]; then
-            terminal=false
-            for attempt in $(seq 1 90); do
-              status_response=$(curl --fail-with-body --silent --show-error \
-                "${API_URL%/}/api/v1/market/cardbase/status" \
-                -H "X-Vectra-Token: $API_TOKEN" \
-                -H "Accept: application/json")
-              job_status=$(printf '%s' "$status_response" | jq -r '.latest_job.status // empty')
-              if [ "$job_status" = "completed" ] || [ "$job_status" = "completed_with_errors" ]; then
-                echo "$status_response"
-                terminal=true
-                break
-              fi
-              if [ "$job_status" = "failed" ]; then
-                echo "$status_response"
-                echo "Cardbase candidate refresh failed; refusing to snapshot while the refresh is incomplete."
-                exit 1
-              fi
-              sleep 2
-            done
-            if [ "$terminal" != true ]; then
-              echo "Cardbase candidate refresh did not reach a terminal state within 180 seconds."
-              exit 1
-            fi
-          fi
       - name: Refresh printing supply and Commander-interest evidence
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          # Run after the bounded Cardbase refresh so supply evidence is
-          # collected for the same post-refresh shortlist that gets snapshotted.
+          # Refresh supply evidence after daily price and research ingestion.
           curl --fail-with-body --silent --show-error \
             --retry 2 --retry-delay 10 \
             -X POST "${API_URL%/}/api/v1/market/supply/collect" \
