@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db, get_session_factory
-from app.market import require_ingestion_token
+from app.market import build_market_signals_payload, require_ingestion_token
 from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting, utc_now
 
 router = APIRouter(
@@ -466,18 +466,31 @@ async def _import_batch(
     headers = _cardbase_headers()
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
 
-    attempted = select(CardbaseImportState.scryfall_id)
-    if not retry_failed:
-        attempted = attempted.where(CardbaseImportState.status.in_(("completed", "failed")))
+    if printing_ids is not None:
+        candidate_query = select(TrackedPrinting).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scryfall_id.in_(list(dict.fromkeys(printing_ids))),
+        )
+        if retry_failed:
+            candidate_query = candidate_query.join(
+                CardbaseImportState,
+                CardbaseImportState.scryfall_id == TrackedPrinting.scryfall_id,
+            ).where(CardbaseImportState.status == "failed")
+        candidates = list(db.scalars(
+            candidate_query.order_by(TrackedPrinting.scryfall_id.asc()).limit(limit)
+        ).all())
     else:
-        attempted = attempted.where(CardbaseImportState.status == "completed")
-
-    candidates = list(db.scalars(
-        select(TrackedPrinting)
-        .where(TrackedPrinting.active.is_(True), ~TrackedPrinting.scryfall_id.in_(attempted))
-        .order_by(TrackedPrinting.scryfall_id.asc())
-        .limit(limit)
-    ).all())
+        attempted = select(CardbaseImportState.scryfall_id)
+        if not retry_failed:
+            attempted = attempted.where(CardbaseImportState.status.in_(("completed", "failed")))
+        else:
+            attempted = attempted.where(CardbaseImportState.status == "completed")
+        candidates = list(db.scalars(
+            select(TrackedPrinting)
+            .where(TrackedPrinting.active.is_(True), ~TrackedPrinting.scryfall_id.in_(attempted))
+            .order_by(TrackedPrinting.scryfall_id.asc())
+            .limit(limit)
+        ).all())
 
     if not candidates:
         return {
