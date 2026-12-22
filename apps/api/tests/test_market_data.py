@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import load_price_history_by_printing, summarize_market_evaluations
+from app.market import build_canonical_market_series, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, PriceObservation, TrackedPrinting
 
 
@@ -78,6 +78,39 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
     def test_empty_printing_list_returns_empty_without_query(self):
         self.assertEqual(load_price_history_by_printing(self.session, [], date(2026, 12, 19)), {})
+
+class CanonicalMarketSeriesTests(unittest.TestCase):
+    def test_regular_market_series_does_not_fall_back_to_foil_on_gaps(self):
+        history = [
+            SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=Decimal("10"), foil_usd=Decimal("20"), etched_usd=None),
+            SimpleNamespace(observed_on=date(2026, 12, 2), market_usd=None, foil_usd=Decimal("35"), etched_usd=None),
+            SimpleNamespace(observed_on=date(2026, 12, 3), market_usd=Decimal("12"), foil_usd=None, etched_usd=None),
+        ]
+        result = build_canonical_market_series(history)
+        self.assertEqual(result["finish"], "normal")
+        self.assertEqual(result["points"], [
+            {"date": date(2026, 12, 1), "price": 10.0},
+            {"date": date(2026, 12, 3), "price": 12.0},
+        ])
+
+    def test_foil_is_used_only_when_regular_market_series_is_absent(self):
+        history = [
+            SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=None, foil_usd=Decimal("20"), etched_usd=None),
+            SimpleNamespace(observed_on=date(2026, 12, 2), market_usd=None, foil_usd=Decimal("21"), etched_usd=Decimal("30")),
+        ]
+        result = build_canonical_market_series(history)
+        self.assertEqual(result["finish"], "foil")
+        self.assertEqual([point["price"] for point in result["points"]], [20.0, 21.0])
+
+    def test_etched_is_last_resort_and_empty_history_is_explicit(self):
+        history = [
+            SimpleNamespace(observed_on=date(2026, 12, 1), market_usd=None, foil_usd=None, etched_usd=Decimal("30")),
+        ]
+        result = build_canonical_market_series(history)
+        self.assertEqual(result["finish"], "etched")
+        self.assertEqual(result["points"][0]["price"], 30.0)
+        self.assertEqual(build_canonical_market_series([]), {"finish": None, "points": []})
+
 
 class MarketEvaluationAggregationTests(unittest.TestCase):
     def test_model_and_momentum_are_aggregated_on_paired_samples(self):
