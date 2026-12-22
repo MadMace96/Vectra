@@ -29,6 +29,48 @@ class CatalystEvaluationTests(unittest.TestCase):
             market_usd=price,
         ))
 
+    def test_seven_day_outcome_does_not_switch_from_normal_to_foil(self):
+        printing_id = "00000000-0000-0000-0000-000000000003"
+        self.db.add(TrackedPrinting(
+            scryfall_id=printing_id,
+            name="Finish Test Card",
+            active=True,
+            created_at=self.first_seen,
+            last_seen_at=self.first_seen,
+        ))
+        self.db.add(NewsEvent(
+            url_hash="c" * 64,
+            url="https://example.com/finish-news",
+            source="test",
+            title="Finish Test Card mentioned",
+            summary="",
+            category="market_commentary",
+            first_seen_at=self.first_seen,
+            matched_printings=[{"scryfall_id": printing_id, "name": "Finish Test Card"}],
+            match_type="title_mention",
+        ))
+        self.db.add_all([
+            PriceObservation(
+                scryfall_id=printing_id,
+                observed_on=date(2026, 1, 2),
+                captured_at=self.first_seen + timedelta(days=1, hours=1),
+                market_usd=10.0,
+                foil_usd=20.0,
+            ),
+            PriceObservation(
+                scryfall_id=printing_id,
+                observed_on=date(2026, 1, 9),
+                captured_at=self.first_seen + timedelta(days=8, hours=1),
+                market_usd=None,
+                foil_usd=30.0,
+            ),
+        ])
+        self.db.commit()
+
+        result = evaluate_news_catalysts(limit=500, db=self.db)
+        self.assertEqual(result["summary"]["7"]["samples"], 0)
+        self.assertEqual(result["recent_samples"]["7"], [])
+
     def test_uses_first_usable_baseline_and_horizon_prices(self):
         printing_ids = [
             "00000000-0000-0000-0000-000000000001",
