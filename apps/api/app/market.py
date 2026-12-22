@@ -277,7 +277,7 @@ def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, 
             break
 
     if selected_field is None:
-        return {"finish": None, "points": []}
+        return {"finish": None, "points": [], "input_watermark": None}
 
     points = []
     watermarks = []
