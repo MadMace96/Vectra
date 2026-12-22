@@ -217,6 +217,7 @@ class OpportunityClassificationTests(unittest.TestCase):
         })
         self.assertEqual(recovery["dip_type"], "high_demand_pullback_watch")
         self.assertEqual(recovery["printing_count_tier"], "very_high")
+        self.assertEqual(recovery["supply_demand_profile"], "high_interest_premium_many_printings")
         self.assertEqual(recovery["recent_printings_share_pct"], 2.5)
         self.assertIn("not a buy signal", recovery["dip_explanation"])
 
@@ -260,6 +261,15 @@ class OpportunityClassificationTests(unittest.TestCase):
         ])
         self.assertEqual(len(cross_direction["upside"]), 0)
         self.assertEqual(len(cross_direction["downside"]), 1)
+
+    def test_high_interest_and_high_print_count_can_still_be_low_value(self):
+        elvish_like = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -5, "confidence_pct": 50,
+            "latest_price": 1.25, "edhrec_rank": 400,
+            "printings_count": 60, "recent_printings_365d": 0,
+            "supply_data_fresh": True,
+        })
+        self.assertEqual(elvish_like["supply_demand_profile"], "high_interest_low_price_many_printings")
 
     def test_neutral_forecast_is_not_promoted_to_candidate(self):
         result = classify_market_opportunity({
