@@ -235,7 +235,22 @@ def load_price_history_by_printing(
             grouped.setdefault(external.scryfall_id, []).append(point)
         # Keep a same-day Scryfall snapshot authoritative; Cardbase fills dates
         # and finishes that the current snapshot table does not already cover.
-        if getattr(point, field) is None:
+        existing_value = getattr(point, field, None)
+        try:
+            existing_price = float(existing_value)
+            existing_usable = math.isfinite(existing_price) and existing_price > 0
+        except (TypeError, ValueError, OverflowError):
+            existing_usable = False
+        try:
+            cardbase_price = float(external.raw_price)
+            cardbase_usable = math.isfinite(cardbase_price) and cardbase_price > 0
+        except (TypeError, ValueError, OverflowError):
+            cardbase_usable = False
+
+        # A zero or non-finite Scryfall value is not a usable market price.
+        # Let a positive Cardbase observation fill that hole just as it fills
+        # a NULL finish, while preserving any valid Scryfall price.
+        if not existing_usable and cardbase_usable:
             setattr(point, field, external.raw_price)
             # Track the capture time for the selected finish separately from
             # other finishes on the same calendar date.

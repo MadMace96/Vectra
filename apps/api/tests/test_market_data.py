@@ -26,7 +26,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.session.add_all([
             PriceObservation(scryfall_id="printing-a", observed_on=date(2026, 12, 19), captured_at=now, market_usd=Decimal("10.00")),
             PriceObservation(scryfall_id="printing-a", observed_on=date(2026, 12, 20), captured_at=now, market_usd=Decimal("11.00")),
-            PriceObservation(scryfall_id="printing-b", observed_on=date(2026, 12, 20), captured_at=now, foil_usd=Decimal("4.50")),
+            PriceObservation(scryfall_id="printing-b", observed_on=date(2026, 12, 20), captured_at=now, market_usd=Decimal("0"), foil_usd=Decimal("4.50")),
         ])
         self.session.commit()
 
@@ -52,6 +52,32 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(len(grouped["printing-a"]), 1)
         self.assertEqual(grouped["printing-a"][0].observed_on, date(2026, 12, 20))
 
+
+    def test_cardbase_replaces_zero_scryfall_price_for_same_finish(self):
+        observed_on = date(2026, 12, 20)
+        captured_at = datetime(2026, 12, 21, 18, tzinfo=timezone.utc)
+        self.session.add(ExternalPriceObservation(
+            scryfall_id="printing-b",
+            vendor="tcgplayer",
+            finish="normal",
+            price_type="retail",
+            currency="USD",
+            observed_on=observed_on,
+            raw_price=Decimal("6.50"),
+            provider="cardbase",
+            captured_at=captured_at,
+        ))
+        # The existing Scryfall row has a zero normal price and a valid foil
+        # price. Cardbase should fill normal rather than forcing foil fallback.
+        self.session.commit()
+
+        grouped = load_price_history_by_printing(
+            self.session, ["printing-b"], observed_on
+        )
+        series = build_canonical_market_series(grouped["printing-b"])
+        self.assertEqual(series["finish"], "normal")
+        self.assertEqual(series["points"][0]["price"], 6.5)
+        self.assertEqual(series["input_watermark"], captured_at.replace(tzinfo=None).isoformat())
 
     def test_archived_usd_retail_history_fills_missing_price_dates(self):
         archived = [
