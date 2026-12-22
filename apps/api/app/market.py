@@ -428,7 +428,7 @@ def get_price_history(
         "provider": points[-1].provider if points else "Scryfall",
         "price_source": points[-1].price_source if points else "TCGplayer-reported market prices",
         "currency": "USD",
-        "history_note": "Cardbase TCGplayer retail USD fills historical dates and missing finishes; same-day Scryfall snapshots remain authoritative.",
+        "history_note": "Cardbase TCGplayer retail USD fills historical dates and missing finishes; any same-day Scryfall snapshots remain authoritative.",
         "points": [{
             "date": point.observed_on.isoformat(),
             "captured_at": point.captured_at.isoformat(),
@@ -737,7 +737,7 @@ def evaluate_market_model(
     limit: int = Query(default=200, ge=1, le=500),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Retrospective walk-forward accuracy using only observations captured by MERX."""
+    """Retrospective walk-forward evaluation using only earlier dated price observations."""
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     tracked = list(db.scalars(
         select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
@@ -765,7 +765,7 @@ def evaluate_market_model(
         "directional_samples": directional_total,
         "directional_accuracy_pct": round(correct / directional_total * 100, 1) if directional_total else None,
         "mean_absolute_error_pct": round(weighted_errors / total, 2) if total else None,
-        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier dated TCGplayer retail USD observations (Cardbase historical archive plus Scryfall daily snapshots), then compares its 30-day projection with the first available observation on or after day 30. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
+        "method": "Price-only walk-forward retrospective evaluation: each forecast uses only earlier dated TCGplayer retail USD observations (Cardbase historical archive plus Scryfall daily snapshots where available), then compares its 30-day projection with the first available observation on or after day 30. News is not replayed because historical catalyst snapshots are not yet archived. This is historical fit, not a guarantee of future performance.",
         "per_printing": sorted(evaluations, key=lambda item: item["evaluated_forecasts"], reverse=True)[:50],
         "status": "ready" if total else "collecting_history",
     }
@@ -856,8 +856,8 @@ async def get_market_signals(
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
     return {
-        "provider": "Cardbase historical + Scryfall current snapshots",
-        "price_source": "TCGplayer retail USD (Cardbase archive backfill, Scryfall daily snapshots)",
+        "provider": "Cardbase historical + Scryfall snapshots where available",
+        "price_source": "TCGplayer retail USD (Cardbase archive; Scryfall daily snapshots where available)",
         "currency": "USD",
         "horizon_days": 30,
         "tracked": len(tracked),
@@ -865,7 +865,7 @@ async def get_market_signals(
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
         "insufficient_data": len(signals) - len(forecasts),
-        "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history with Scryfall daily snapshots as the current-price backfill. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "Momentum and trend agreement adjusted for realized volatility, using Cardbase TCGplayer retail USD history, incorporating Scryfall daily snapshots where available. A conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
