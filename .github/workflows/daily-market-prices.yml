@@ -39,3 +39,13 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research/collect?limit=30" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+      - name: Snapshot daily forecast shortlist
+        env:
+          API_URL: ${{ secrets.VECTRA_API_URL }}
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"

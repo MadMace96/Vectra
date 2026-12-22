@@ -19,9 +19,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
+from app.models import ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.signals import apply_news_catalysts, backtest_price_series, evaluate_price_series
 from app.card_intelligence import upsert_scryfall_metadata
 
@@ -40,6 +41,7 @@ MARKET_UNIVERSE_QUERIES = (
     {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
 )
 MARKET_UNIVERSE_PAGES_PER_QUERY = 3
+MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v1"
 
 
 class TrackPrinting(BaseModel):
@@ -235,6 +237,9 @@ def load_price_history_by_printing(
         # and finishes that the current snapshot table does not already cover.
         if getattr(point, field) is None:
             setattr(point, field, external.raw_price)
+            # Track the capture time for the selected finish separately from
+            # other finishes on the same calendar date.
+            setattr(point, f"_{field}_captured_at", external.captured_at)
             if point.provider != "cardbase":
                 point.provider = "scryfall+cardbase"
                 point.price_source = "tcgplayer_reported+cardbase_retail"
@@ -272,19 +277,29 @@ def build_canonical_market_series(history: list[PriceObservation]) -> dict[str, 
             break
 
     if selected_field is None:
-        return {"finish": None, "points": []}
+        return {"finish": None, "points": [], "input_watermark": None}
 
     points = []
+    watermarks = []
     for row in sorted(history, key=lambda item: item.observed_on):
         value = getattr(row, selected_field, None)
-        if value is None:
-            continue
         if not usable(value):
             continue
         price = float(value)
         points.append({"date": row.observed_on, "price": price})
+        captured_at = (
+            getattr(row, f"_{selected_field}_captured_at", None)
+            or getattr(row, "captured_at", None)
+        )
+        if captured_at is not None:
+            watermarks.append(captured_at)
 
-    return {"finish": selected_finish, "points": points}
+    watermark = max(watermarks) if watermarks else None
+    return {
+        "finish": selected_finish,
+        "points": points,
+        "input_watermark": watermark.isoformat() if watermark is not None else None,
+    }
 
 
 @router.get("/status", dependencies=[Depends(require_ingestion_token)])
@@ -1177,23 +1192,22 @@ def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str
     return priors
 
 
-@router.get("/signals")
-async def get_market_signals(
-    limit: int = Query(default=50, ge=1, le=200),
-    days: int = Query(default=90, ge=7, le=365),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
+def build_market_signals_payload(db: Session, limit: int = 50, days: int = 90) -> dict[str, Any]:
+    """Compute the current forecast shortlist without persisting side effects."""
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
+    as_of_date = datetime.now(timezone.utc).date()
     tracked = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.last_seen_at.desc()).limit(2000)
+        select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
+        .order_by(TrackedPrinting.last_seen_at.desc()).limit(2000)
     ).all())
     signals = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
         observations = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(observations)
-        signal = evaluate_price_series(printing.name, series["points"], datetime.now(timezone.utc).date())
+        signal = evaluate_price_series(printing.name, series["points"], as_of_date)
         signal["price_finish"] = series["finish"]
+        signal["input_watermark"] = series["input_watermark"]
         signal["printing_id"] = printing.scryfall_id
         signal["set_code"] = printing.set_code
         signals.append(signal)
@@ -1201,13 +1215,14 @@ async def get_market_signals(
     articles = research.get("articles", [])
     catalyst_priors = load_catalyst_category_priors(db)
     for item in signals:
-        apply_news_catalysts(item, articles, item["name"], datetime.now(timezone.utc).date(), catalyst_priors)
+        apply_news_catalysts(item, articles, item["name"], as_of_date, catalyst_priors)
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     forecasts.sort(key=lambda item: abs(item.get("projected_change_pct", 0)), reverse=True)
     return {
         "provider": "Cardbase historical + Scryfall snapshots where available",
         "price_source": "TCGplayer retail USD (Cardbase archive; Scryfall daily snapshots where available)",
         "currency": "USD",
+        "model_version": MARKET_FORECAST_MODEL_VERSION,
         "horizon_days": 30,
         "tracked": len(tracked),
         "user_tracked": sum(1 for item in tracked if item.scope == "user"),
@@ -1221,4 +1236,152 @@ async def get_market_signals(
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
         "signals": forecasts[:limit] + [item for item in signals if item.get("status") != "forecast"][:limit],
+    }
+
+
+@router.get("/signals")
+def get_market_signals(
+    limit: int = Query(default=50, ge=1, le=200),
+    days: int = Query(default=90, ge=7, le=365),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return build_market_signals_payload(db, limit=limit, days=days)
+
+
+@router.post("/forecasts/snapshot", dependencies=[Depends(require_ingestion_token)])
+def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Persist one immutable daily snapshot of the visible top-50 forecast shortlist."""
+    generated_at = utc_now()
+    snapshot_date = generated_at.date()
+    existing = db.scalar(
+        select(ForecastSnapshotRun).where(
+            ForecastSnapshotRun.snapshot_date == snapshot_date,
+            ForecastSnapshotRun.model_version == MARKET_FORECAST_MODEL_VERSION,
+            ForecastSnapshotRun.horizon_days == 30,
+        )
+    )
+    if existing is not None:
+        return {
+            "status": "already_exists",
+            "run_id": existing.id,
+            "snapshot_date": existing.snapshot_date.isoformat(),
+            "model_version": existing.model_version,
+            "snapshots_saved": existing.snapshot_count,
+            "tracked": existing.tracked_count,
+            "forecast_ready": existing.forecast_ready_count,
+        }
+
+    payload = build_market_signals_payload(db, limit=50, days=90)
+    forecasts = [item for item in payload["signals"] if item.get("status") == "forecast"]
+    watermarks = []
+    for item in forecasts:
+        raw = item.get("input_watermark")
+        if raw:
+            try:
+                parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                watermarks.append(
+                    parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+                )
+            except (TypeError, ValueError, OverflowError):
+                continue
+    source_watermark = max(watermarks) if watermarks else None
+
+    run = ForecastSnapshotRun(
+        snapshot_date=snapshot_date,
+        model_version=MARKET_FORECAST_MODEL_VERSION,
+        horizon_days=30,
+        started_at=generated_at,
+        finished_at=generated_at,
+        status="completed",
+        tracked_count=int(payload["tracked"]),
+        forecast_ready_count=int(payload["forecast_ready"]),
+        snapshot_count=len(forecasts),
+        selection_policy="top_50_absolute_projected_change",
+        source_watermark=source_watermark,
+    )
+    db.add(run)
+    try:
+        db.flush()
+        for item in forecasts:
+            raw_watermark = item.get("input_watermark")
+            input_watermark = None
+            if raw_watermark:
+                try:
+                    input_watermark = datetime.fromisoformat(str(raw_watermark).replace("Z", "+00:00"))
+                    if input_watermark.tzinfo is None:
+                        input_watermark = input_watermark.replace(tzinfo=timezone.utc)
+                    else:
+                        input_watermark = input_watermark.astimezone(timezone.utc)
+                except (TypeError, ValueError, OverflowError):
+                    input_watermark = None
+
+            feature_snapshot = {
+                key: item.get(key)
+                for key in (
+                    "as_of", "price_finish", "input_watermark", "latest_price",
+                    "change_7d_pct", "change_30d_pct", "volatility_pct",
+                    "observations", "history_days", "price_only_projected_change_pct",
+                    "news_catalyst_score", "news_adjusted_projected_change_pct",
+                    "confidence_pct", "signal",
+                )
+            }
+            db.add(ForecastSnapshot(
+                run_id=run.id,
+                scryfall_id=str(item["printing_id"]),
+                snapshot_at=generated_at,
+                as_of=date.fromisoformat(str(item["as_of"])),
+                price_finish=item.get("price_finish"),
+                latest_price=Decimal(str(item["latest_price"])),
+                projected_price=Decimal(str(item["projected_price"])),
+                projected_change_pct=Decimal(str(item["projected_change_pct"])),
+                price_only_projected_change_pct=(
+                    Decimal(str(item["price_only_projected_change_pct"]))
+                    if item.get("price_only_projected_change_pct") is not None else None
+                ),
+                news_catalyst_score=(
+                    Decimal(str(item["news_catalyst_score"]))
+                    if item.get("news_catalyst_score") is not None else None
+                ),
+                confidence_pct=int(item["confidence_pct"]),
+                signal=str(item.get("signal") or "neutral"),
+                input_watermark=input_watermark,
+                feature_snapshot=feature_snapshot,
+                forecast_payload=item,
+            ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(
+            select(ForecastSnapshotRun).where(
+                ForecastSnapshotRun.snapshot_date == snapshot_date,
+                ForecastSnapshotRun.model_version == MARKET_FORECAST_MODEL_VERSION,
+                ForecastSnapshotRun.horizon_days == 30,
+            )
+        )
+        if existing is not None:
+            return {
+                "status": "already_exists",
+                "run_id": existing.id,
+                "snapshot_date": existing.snapshot_date.isoformat(),
+                "model_version": existing.model_version,
+                "snapshots_saved": existing.snapshot_count,
+                "tracked": existing.tracked_count,
+                "forecast_ready": existing.forecast_ready_count,
+            }
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "status": "created",
+        "run_id": run.id,
+        "snapshot_date": snapshot_date.isoformat(),
+        "model_version": MARKET_FORECAST_MODEL_VERSION,
+        "horizon_days": 30,
+        "tracked": int(payload["tracked"]),
+        "forecast_ready": int(payload["forecast_ready"]),
+        "snapshots_saved": len(forecasts),
+        "selection_policy": run.selection_policy,
+        "source_watermark": source_watermark.isoformat() if source_watermark else None,
     }
