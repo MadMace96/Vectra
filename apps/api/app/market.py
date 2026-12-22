@@ -202,7 +202,10 @@ def load_price_history_by_printing(
         archived_rows = archive.read_observations(printing_ids, cutoff, date.today())
         external_rows.extend(
             row for row in archived_rows
-            if (row.scryfall_id, row.vendor, row.finish, row.price_type, row.currency, row.observed_on) not in db_keys
+            if row.vendor.strip().lower() == "tcgplayer"
+            and row.price_type.strip().lower() == "retail"
+            and row.currency.strip().upper() == "USD"
+            and (row.scryfall_id, row.vendor, row.finish, row.price_type, row.currency, row.observed_on) not in db_keys
         )
     finish_fields = {
         "normal": "market_usd",
