@@ -908,3 +908,95 @@ def start_full_cardbase_import(
         "days": days,
         "message": "Background import started under a database-backed lease. Progress is durable per printing and can resume after interruption.",
     }
+
+@router.post("/refresh-candidates", dependencies=[Depends(require_ingestion_token)])
+def start_candidate_cardbase_refresh(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Refresh a small, balanced cohort of high-impact market candidates."""
+    global _worker_scheduled
+    latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
+    latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
+    if (
+        _worker_scheduled or _import_lock.locked()
+        or (latest is not None and latest.status == "running")
+        or _has_recent_worker_activity(latest, latest_state)
+    ):
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+
+    payload = build_market_signals_payload(db, limit=15, days=90)
+    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    if not signals:
+        return {"status": "no_candidates", "candidate_count": 0, "refresh_limit": 10}
+
+    candidate_ids = list(dict.fromkeys(
+        str(item.get("printing_id")) for item in signals if item.get("printing_id")
+    ))
+    refresh_cutoff = utc_now() - timedelta(days=7)
+    recently_refreshed = set(db.scalars(
+        select(CardbaseImportState.scryfall_id).where(
+            CardbaseImportState.scryfall_id.in_(candidate_ids),
+            CardbaseImportState.status == "completed",
+            CardbaseImportState.imported_at >= refresh_cutoff,
+        )
+    ).all()) if candidate_ids else set()
+
+    due_signals = [
+        item for item in signals
+        if item.get("printing_id") and str(item["printing_id"]) not in recently_refreshed
+    ]
+    if not due_signals:
+        return {
+            "status": "no_due_candidates",
+            "candidate_count": len(signals),
+            "refresh_limit": 10,
+            "refresh_interval_days": 7,
+        }
+
+    upside = [item for item in due_signals if item.get("opportunity_direction") == "upside"]
+    downside = [item for item in due_signals if item.get("opportunity_direction") == "downside"]
+    selected = upside[:5] + downside[:5]
+    selected_ids = {str(item["printing_id"]) for item in selected}
+    remaining = sorted(
+        (item for item in due_signals if str(item["printing_id"]) not in selected_ids),
+        key=lambda item: (
+            float(item.get("impact_score") or 0),
+            float(item.get("confidence_pct") or 0),
+        ),
+        reverse=True,
+    )
+    selected.extend(remaining[:max(0, 10 - len(selected))])
+    selected_ids_list = list(dict.fromkeys(str(item["printing_id"]) for item in selected))[:10]
+    if not selected_ids_list:
+        return {"status": "no_due_candidates", "candidate_count": len(signals), "refresh_limit": 10}
+
+    owner_token = secrets.token_urlsafe(32)
+    job = CardbaseImportJob(
+        status="running",
+        days=180,
+        started_at=utc_now(),
+        scope_ids=selected_ids_list,
+    )
+    db.add(job)
+    db.flush()
+    if not _acquire_cardbase_worker_lease(db, owner_token, job.id):
+        db.rollback()
+        return {"status": "already_running", "job_id": latest.id if latest else None}
+    db.commit()
+    db.refresh(job)
+    _worker_scheduled = True
+    background_tasks.add_task(
+        _run_candidate_refresh, job.id, job.days, selected_ids_list, owner_token
+    )
+    return {
+        "status": "started",
+        "job_id": job.id,
+        "days": job.days,
+        "refreshing_printings": len(selected_ids_list),
+        "upside_printings": sum(1 for item in selected if item.get("opportunity_direction") == "upside"),
+        "downside_printings": sum(1 for item in selected if item.get("opportunity_direction") == "downside"),
+        "refresh_interval_days": 7,
+        "message": "Refreshing up to ten balanced high-impact candidates with recent Cardbase history.",
+    }
+
