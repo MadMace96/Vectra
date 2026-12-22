@@ -1,17 +1,19 @@
 import asyncio
 import os
+import secrets
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db, get_session_factory
 from app.market import require_ingestion_token
-from app.models import CardbaseImportJob, CardbaseImportState, ExternalPriceObservation, TrackedPrinting, utc_now
+from app.models import CardbaseImportJob, CardbaseImportState, CardbaseWorkerLease, ExternalPriceObservation, TrackedPrinting, utc_now
 
 router = APIRouter(
     prefix="/api/v1/market/cardbase",
@@ -22,9 +24,105 @@ CARDBASE_PRICE_URL = "https://api.cardbase.dev/v1/printings/{scryfall_id}/prices
 MAX_BATCH_SIZE = 25
 REQUEST_INTERVAL_SECONDS = 1.1
 MAX_CONCURRENT_REQUESTS = 5
+WORKER_LEASE_NAME = "cardbase-import"
+WORKER_LEASE_SECONDS = 300
 _import_lock = asyncio.Lock()
 _worker_scheduled = False
 _watchdog_task: asyncio.Task | None = None
+
+
+def _acquire_cardbase_worker_lease(
+    db: Session,
+    owner_token: str,
+    job_id: int,
+    now: datetime | None = None,
+) -> bool:
+    current = now or utc_now()
+    expires = current + timedelta(seconds=WORKER_LEASE_SECONDS)
+    lease = db.get(CardbaseWorkerLease, WORKER_LEASE_NAME)
+    if lease is None:
+        db.add(CardbaseWorkerLease(
+            lease_name=WORKER_LEASE_NAME,
+            owner_token=owner_token,
+            job_id=job_id,
+            expires_at=expires,
+            heartbeat_at=current,
+            updated_at=current,
+        ))
+        try:
+            db.flush()
+            return True
+        except IntegrityError:
+            db.rollback()
+            return False
+
+    result = db.execute(
+        update(CardbaseWorkerLease)
+        .where(
+            CardbaseWorkerLease.lease_name == WORKER_LEASE_NAME,
+            CardbaseWorkerLease.expires_at <= current,
+        )
+        .values(
+            owner_token=owner_token,
+            job_id=job_id,
+            expires_at=expires,
+            heartbeat_at=current,
+            updated_at=current,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
+def _heartbeat_cardbase_worker_lease(
+    db: Session,
+    owner_token: str,
+    job_id: int,
+    now: datetime | None = None,
+) -> bool:
+    current = now or utc_now()
+    result = db.execute(
+        update(CardbaseWorkerLease)
+        .where(
+            CardbaseWorkerLease.lease_name == WORKER_LEASE_NAME,
+            CardbaseWorkerLease.owner_token == owner_token,
+            CardbaseWorkerLease.job_id == job_id,
+            CardbaseWorkerLease.expires_at > current,
+        )
+        .values(
+            expires_at=current + timedelta(seconds=WORKER_LEASE_SECONDS),
+            heartbeat_at=current,
+            updated_at=current,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
+def _release_cardbase_worker_lease(
+    db: Session,
+    owner_token: str,
+    job_id: int,
+    now: datetime | None = None,
+) -> bool:
+    current = now or utc_now()
+    result = db.execute(
+        update(CardbaseWorkerLease)
+        .where(
+            CardbaseWorkerLease.lease_name == WORKER_LEASE_NAME,
+            CardbaseWorkerLease.owner_token == owner_token,
+            CardbaseWorkerLease.job_id == job_id,
+        )
+        .values(
+            owner_token=None,
+            job_id=None,
+            expires_at=current,
+            heartbeat_at=current,
+            updated_at=current,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
 
 
 def _as_date(value: Any) -> date | None:
@@ -512,12 +610,14 @@ async def import_cardbase_history(
     return await _import_batch(db, limit, days, retry_failed)
 
 
-async def _run_full_import(job_id: int, days: int) -> None:
+async def _run_full_import(job_id: int, days: int, owner_token: str) -> None:
     global _worker_scheduled
+    factory = get_session_factory()
     try:
         async with _import_lock:
-            factory = get_session_factory()
             with factory() as db:
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
                 job = db.get(CardbaseImportJob, job_id)
                 if job is None:
                     raise RuntimeError("Cardbase import job checkpoint disappeared.")
@@ -527,6 +627,8 @@ async def _run_full_import(job_id: int, days: int) -> None:
                 failed_retry_pass_used = False
                 while True:
                     result = await _import_batch(db, MAX_BATCH_SIZE, days, False)
+                    if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                        return
                     job = db.get(CardbaseImportJob, job_id)
                     if job is None:
                         raise RuntimeError("Cardbase import job checkpoint disappeared.")
@@ -542,13 +644,12 @@ async def _run_full_import(job_id: int, days: int) -> None:
                         break
                     db.commit()
                     if int(result.get("attempted", 0)) == 0:
-                        # A normal pass excludes failed rows. Once every printing
-                        # is completed or failed, give failures one bounded retry
-                        # instead of silently ending the full import with errors.
                         if failed_retry_pass_used:
                             break
                         failed_retry_pass_used = True
                         retry_result = await _import_batch(db, MAX_BATCH_SIZE, days, True)
+                        if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                            return
                         job = db.get(CardbaseImportJob, job_id)
                         if job is None:
                             raise RuntimeError("Cardbase import job checkpoint disappeared.")
@@ -568,10 +669,10 @@ async def _run_full_import(job_id: int, days: int) -> None:
                         await asyncio.sleep(0.5)
                         continue
                     await asyncio.sleep(0.5)
+                if not _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                    return
                 job = db.get(CardbaseImportJob, job_id)
                 if job and not paused_for_rate_limit:
-                    # Report unresolved failures, not transient first-attempt
-                    # failures that succeeded during the bounded retry pass.
                     job.failed_printings = int(db.scalar(
                         select(func.count())
                         .select_from(CardbaseImportState)
@@ -585,20 +686,27 @@ async def _run_full_import(job_id: int, days: int) -> None:
                     job.finished_at = utc_now()
                     db.commit()
     except Exception as exc:
-        factory = get_session_factory()
         with factory() as db:
-            job = db.get(CardbaseImportJob, job_id)
-            if job:
-                job.status = "failed"
-                job.error_message = str(exc)[:1000]
-                job.finished_at = utc_now()
-                db.commit()
+            if _heartbeat_cardbase_worker_lease(db, owner_token, job_id):
+                job = db.get(CardbaseImportJob, job_id)
+                if job:
+                    job.status = "failed"
+                    job.error_message = str(exc)[:1000]
+                    job.finished_at = utc_now()
+                    db.commit()
     finally:
+        try:
+            with factory() as db:
+                _release_cardbase_worker_lease(db, owner_token, job_id)
+                db.commit()
+        except Exception:
+            # The lease expires automatically if the database is unavailable.
+            pass
         _worker_scheduled = False
 
 
 async def _cardbase_worker_watchdog() -> None:
-    """Resume a checkpointed import if a deployment kills its previous worker."""
+    """Resume a checkpointed import only after acquiring its database lease."""
     global _worker_scheduled
     while True:
         await asyncio.sleep(30)
@@ -608,17 +716,24 @@ async def _cardbase_worker_watchdog() -> None:
             factory = get_session_factory()
             job_id = None
             days = 183
+            owner_token = secrets.token_urlsafe(32)
             with factory() as db:
                 latest_job = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
                 latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
-                if latest_job and latest_job.status == "running" and not _has_recent_worker_activity(latest_job, latest_state):
+                if (
+                    latest_job and latest_job.status == "running"
+                    and not _has_recent_worker_activity(latest_job, latest_state)
+                    and _acquire_cardbase_worker_lease(db, owner_token, latest_job.id)
+                ):
+                    db.commit()
                     job_id = latest_job.id
                     days = latest_job.days
                     _worker_scheduled = True
+                else:
+                    db.rollback()
             if job_id is not None:
-                await _run_full_import(job_id, days)
+                await _run_full_import(job_id, days, owner_token)
         except Exception:
-            # A transient database failure must not permanently kill the watchdog.
             continue
 
 
@@ -635,26 +750,41 @@ def start_full_cardbase_import(
     days: int = Query(default=183, ge=30, le=365),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Start a durable, checkpointed background import of every active printing."""
+    """Start or resume a durable full import under a cross-process database lease."""
     global _worker_scheduled
     latest = db.scalar(select(CardbaseImportJob).order_by(CardbaseImportJob.id.desc()).limit(1))
     latest_state = db.scalar(select(CardbaseImportState).order_by(CardbaseImportState.attempted_at.desc()).limit(1))
     if _worker_scheduled or _import_lock.locked() or _has_recent_worker_activity(latest, latest_state):
         return {"status": "already_running", "job_id": latest.id if latest else None}
+
+    owner_token = secrets.token_urlsafe(32)
     if latest and latest.status == "running":
-        latest.status = "interrupted"
-        latest.finished_at = utc_now()
-        latest.error_message = "Previous worker stopped before completion; start again to resume."
+        if not _acquire_cardbase_worker_lease(db, owner_token, latest.id):
+            db.rollback()
+            return {"status": "already_running", "job_id": latest.id}
         db.commit()
+        _worker_scheduled = True
+        background_tasks.add_task(_run_full_import, latest.id, latest.days, owner_token)
+        return {
+            "status": "resumed",
+            "job_id": latest.id,
+            "days": latest.days,
+            "message": "The checkpointed import resumed after acquiring the database worker lease.",
+        }
+
     job = CardbaseImportJob(status="running", days=days, started_at=utc_now())
     db.add(job)
+    db.flush()
+    if not _acquire_cardbase_worker_lease(db, owner_token, job.id):
+        db.rollback()
+        return {"status": "already_running", "job_id": latest.id if latest else None}
     db.commit()
     db.refresh(job)
     _worker_scheduled = True
-    background_tasks.add_task(_run_full_import, job.id, days)
+    background_tasks.add_task(_run_full_import, job.id, days, owner_token)
     return {
         "status": "started",
         "job_id": job.id,
         "days": days,
-        "message": "Background import started. Progress is durable per printing and can resume after interruption.",
+        "message": "Background import started under a database-backed lease. Progress is durable per printing and can resume after interruption.",
     }
