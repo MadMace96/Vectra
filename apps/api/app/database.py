@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -39,30 +40,76 @@ def get_session_factory():
 
 
 def initialize_database() -> None:
+    # Import every model module before Alembic evaluates target_metadata.
     from app import models, competitive_models, card_intelligence_models, market_driver_models  # noqa: F401
+    from alembic import command
+    from alembic.config import Config
 
     engine = get_engine()
-    Base.metadata.create_all(bind=engine)
-    # Lightweight additive migration for existing installations. create_all()
-    # creates new tables but intentionally does not add columns to old tables.
-    columns = {column["name"] for column in inspect(engine).get_columns("tracked_printings")}
-    if "scope" not in columns:
-        with engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE tracked_printings ADD COLUMN scope VARCHAR(20) NOT NULL DEFAULT 'user'"
-            ))
-    if engine.dialect.name == "postgresql":
-        oracle_columns = {column["name"]: column for column in inspect(engine).get_columns("card_oracle_profiles")}
-        mana_value_type = oracle_columns.get("mana_value", {}).get("type")
-        if getattr(mana_value_type, "precision", None) == 8 and getattr(mana_value_type, "scale", None) == 3:
-            with engine.begin() as connection:
-                connection.execute(text(
-                    "ALTER TABLE card_oracle_profiles ALTER COLUMN mana_value TYPE NUMERIC(12, 3)"
-                ))
-    with engine.begin() as connection:
-        connection.execute(text(
-            "CREATE INDEX IF NOT EXISTS ix_tracked_printings_scope ON tracked_printings (scope)"
-        ))
+    api_dir = Path(__file__).resolve().parents[1]
+    config = Config(str(api_dir / "alembic.ini"))
+
+    # Multiple API replicas may start together. A session-level PostgreSQL
+    # advisory lock makes schema upgrades single-owner without another service.
+    with engine.connect() as connection:
+        is_postgres = engine.dialect.name == "postgresql"
+        if is_postgres:
+            connection.execute(text("SELECT pg_advisory_lock(72134721)"))
+            connection.commit()
+        try:
+            config.attributes["connection"] = connection
+            existing_tables = set(inspect(connection).get_table_names())
+            app_tables = set(Base.metadata.tables)
+            has_app_tables = bool(existing_tables & app_tables)
+            has_migration_ledger = "alembic_version" in existing_tables
+
+            if not has_app_tables and not has_migration_ledger:
+                # A genuinely fresh database can be bootstrapped directly from
+                # current metadata, then stamped at the current revision. This
+                # avoids replaying historical DDL against already-current tables.
+                Base.metadata.create_all(bind=connection)
+                if connection.in_transaction():
+                    connection.commit()
+                command.stamp(config, "head")
+            else:
+                if not has_migration_ledger:
+                    # Adopt existing installations using a pinned table list.
+                    # Future model tables are intentionally left to their own
+                    # incremental Alembic revisions.
+                    baseline_table_names = (
+                        "tracked_printings",
+                        "price_observations",
+                        "cardbase_import_jobs",
+                        "cardbase_import_states",
+                        "external_price_observations",
+                        "market_news_events",
+                        "market_ingestion_runs",
+                        "competitive_events",
+                        "competitive_decks",
+                        "competitive_deck_cards",
+                        "card_oracle_profiles",
+                        "card_printing_profiles",
+                        "card_oracle_snapshots",
+                        "card_collectible_profiles",
+                        "card_cultural_signals",
+                        "card_market_driver_observations",
+                    )
+                    baseline_tables = [Base.metadata.tables[name] for name in baseline_table_names]
+                    Base.metadata.create_all(bind=connection, tables=baseline_tables)
+                    if connection.in_transaction():
+                        connection.commit()
+                command.upgrade(config, "head")
+
+            if connection.in_transaction():
+                connection.commit()
+        except Exception:
+            if connection.in_transaction():
+                connection.rollback()
+            raise
+        finally:
+            if is_postgres:
+                connection.execute(text("SELECT pg_advisory_unlock(72134721)"))
+                connection.commit()
 
 
 def get_db():
