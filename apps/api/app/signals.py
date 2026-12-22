@@ -323,7 +323,13 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         if point["date"] >= latest_date.fromordinal(latest_date.toordinal() - 89)
     ]
     range_observations_90d = len(range_candidates_90d)
-    range_span_complete = (latest_date - start_date).days >= 89
+    # The observations inside the 90-day window itself must span the full
+    # window. Older history outside the window cannot hide a recent data gap.
+    range_span_days = (
+        (latest_date - range_candidates_90d[0]["date"]).days
+        if range_candidates_90d else 0
+    )
+    range_span_complete = range_span_days >= 89
     has_full_90d_range = range_span_complete and range_observations_90d >= 30
     range_points_90d = range_candidates_90d if has_full_90d_range else []
     high_90d = max((point["price"] for point in range_points_90d), default=None)
