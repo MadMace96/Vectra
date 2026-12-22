@@ -233,6 +233,7 @@ class CardbaseHistoryTests(unittest.TestCase):
 
     def test_independent_refresh_scope_prioritizes_user_printings_and_skips_recent_attempts(self):
         now = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        self.db.get(TrackedPrinting, "00000000-0000-0000-0000-000000000001").active = False
         user_old = "00000000-0000-0000-0000-000000000101"
         market_old = "00000000-0000-0000-0000-000000000102"
         user_recent = "00000000-0000-0000-0000-000000000103"
