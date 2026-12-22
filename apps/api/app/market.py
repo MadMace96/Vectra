@@ -1580,7 +1580,7 @@ def snapshot_market_forecasts(db: Session = Depends(get_db)) -> dict[str, Any]:
                 key: item.get(key)
                 for key in (
                     "as_of", "price_finish", "input_watermark", "latest_price",
-                    "change_7d_pct", "change_30d_pct", "volatility_pct",
+                    "change_7d_pct", "change_30d_pct", "change_90d_pct", "volatility_pct",
                     "observations", "history_days", "price_only_projected_change_pct",
                     "news_catalyst_score", "news_adjusted_projected_change_pct",
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
