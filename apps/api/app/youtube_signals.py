@@ -166,7 +166,7 @@ def select_youtube_market_candidates(payload: dict[str, Any], limit: int = 10) -
     limit = max(1, min(int(limit), 15))
     groups = payload.get("opportunity_groups") or {}
     ordinary = list(groups.get("breakout") or []) + list(groups.get("breakout_provisional") or [])
-    ordinary.sort(key=lambda item: float(item.get("breakout_potential_score") or 0), reverse=True)
+    ordinary.sort(key=lambda item: (bool(item.get("breakout_early_attention")), float(item.get("breakout_attention_score") or 0), float(item.get("breakout_potential_score") or 0)), reverse=True)
     downside = list(groups.get("downside") or [])
     premium = list(groups.get("premium_collector") or [])
     upside = list(groups.get("upside") or [])
