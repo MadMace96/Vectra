@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.portfolio_models import PortfolioLot, PortfolioTransaction, StoreCreditEntry
+from app.models import PriceObservation
 
 router = APIRouter(prefix="/api/v1/portfolio", tags=["speculation portfolio"])
 CENT = Decimal("0.01")
@@ -109,6 +110,33 @@ def portfolio_summary(db: Session = Depends(get_db)):
 @router.get("/lots", response_model=list[LotRead], dependencies=[Depends(require_portfolio_token)])
 def list_lots(db: Session = Depends(get_db)):
     return db.scalars(select(PortfolioLot).order_by(PortfolioLot.acquired_at.desc(), PortfolioLot.id.desc())).all()
+
+
+@router.get("/positions", dependencies=[Depends(require_portfolio_token)])
+def portfolio_positions(db: Session = Depends(get_db)):
+    lots = db.scalars(select(PortfolioLot).where(PortfolioLot.quantity_remaining > 0).order_by(PortfolioLot.card_name.asc())).all()
+    positions = []
+    for lot in lots:
+        latest = None
+        if lot.scryfall_id:
+            latest = db.scalar(select(PriceObservation).where(
+                PriceObservation.scryfall_id == lot.scryfall_id,
+                PriceObservation.market_usd.is_not(None),
+            ).order_by(PriceObservation.observed_on.desc(), PriceObservation.captured_at.desc()).limit(1))
+        price = latest.market_usd if latest else None
+        market_value = money(price * lot.quantity_remaining) if price is not None else None
+        total_basis = lot.cash_basis_remaining + lot.credit_basis_remaining
+        positions.append({
+            "lot_id": lot.id, "card_name": lot.card_name, "scryfall_id": lot.scryfall_id,
+            "set_code": lot.set_code, "finish": lot.finish, "quantity": lot.quantity_remaining,
+            "market_price": price, "market_value": market_value,
+            "cash_basis_remaining": lot.cash_basis_remaining,
+            "credit_basis_remaining": lot.credit_basis_remaining,
+            "unrealized_market_delta": money(market_value - total_basis) if market_value is not None else None,
+            "price_as_of": latest.observed_on if latest else None,
+            "price_status": "priced" if latest else "unpriced_or_unlinked",
+        })
+    return positions
 
 
 @router.post("/lots", response_model=LotRead, status_code=201, dependencies=[Depends(require_portfolio_token)])
