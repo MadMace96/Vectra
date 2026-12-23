@@ -25,7 +25,7 @@ from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import backtest_breakout_series, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import backtest_breakout_series, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -1498,6 +1498,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         observations = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(observations)
         signal = evaluate_price_series(printing.name, series["points"], as_of_date)
+        signal.update(measure_price_data_quality(series["points"], as_of_date))
         signal["price_finish"] = series["finish"]
         signal["input_watermark"] = series["input_watermark"]
         signal["printing_id"] = printing.scryfall_id
