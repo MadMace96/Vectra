@@ -37,6 +37,12 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(len(groups["provisional"]), 0)
         self.assertEqual(groups["premium"][0]["market_segment"], "premium_collector")
 
+    def test_available_foil_option_does_not_make_normal_market_price_premium(self):
+        normal = signal(printing_finishes=["nonfoil", "foil"], price_finish="normal")
+        foil = signal(printing_finishes=["nonfoil", "foil"], price_finish="foil")
+        self.assertEqual(classify_market_segment(normal), "ordinary")
+        self.assertEqual(classify_market_segment(foil), "premium_collector")
+
     def test_missing_sales_depth_is_provisional_not_verified(self):
         result = score_breakout_potential(signal(sales_count_30d=None))
         self.assertEqual(result["breakout_liquidity_status"], "unverified")
