@@ -243,7 +243,7 @@ async def collect_market_youtube_signals(
         "stored": sum(int(item.get("stored") or 0) for item in results),
         "updated": sum(int(item.get("updated") or 0) for item in results),
         "limit": limit,
-        "search_budget_note": "At most one YouTube search.list request per selected Oracle card; this daily job is capped at 15 cards and prioritizes ordinary breakouts while reserving slots for downside and premium segments.",
+        "search_budget_note": "At most one YouTube search.list request per selected Oracle card; this daily job is capped at 10 cards and 10 results per card, prioritizing ordinary breakouts while reserving slots for downside and premium segments.",
         "results": results,
         "errors": errors,
     }
