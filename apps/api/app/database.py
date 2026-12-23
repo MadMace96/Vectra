@@ -41,7 +41,7 @@ def get_session_factory():
 
 def initialize_database() -> None:
     # Import every model module before Alembic evaluates target_metadata.
-    from app import models, competitive_models, card_intelligence_models, market_driver_models  # noqa: F401
+    from app import models, competitive_models, card_intelligence_models, market_driver_models, portfolio_models  # noqa: F401
     from alembic import command
     from alembic.config import Config
 
