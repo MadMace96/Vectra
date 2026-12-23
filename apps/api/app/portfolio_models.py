@@ -12,7 +12,7 @@ def utc_now() -> datetime:
 
 
 class PortfolioLot(Base):
-    """An auditable acquisition lot; quantities and basis are never overwritten."""
+    """An auditable acquisition lot; original and remaining basis are both preserved."""
     __tablename__ = "portfolio_lots"
     __table_args__ = (Index("ix_portfolio_lots_card_status", "card_name", "status"),)
 
@@ -28,6 +28,8 @@ class PortfolioLot(Base):
     acquisition_type: Mapped[str] = mapped_column(String(24), nullable=False, default="cash")
     cash_basis: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     credit_basis: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    cash_basis_remaining: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    credit_basis_remaining: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -47,6 +49,8 @@ class PortfolioTransaction(Base):
     credit_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     market_value: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     fee_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    basis_cash: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    basis_credit: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
