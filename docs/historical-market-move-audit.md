@@ -23,13 +23,18 @@ Parameters are bounded by the API:
 - Detects positive spikes and negative dips separately.
 - Uses the first usable observation on/after the target horizon, with at most
   three days of grace.
+- The summary spike/dip counts describe the returned largest moves and are capped
+  by `max_events`; they are not a census of every price movement.
 - Suppresses overlapping windows for the same printing so a sustained move is
   not counted as many independent opportunities.
 - Segments moves by the starting price: under $1, $1–5, $5–20, $20–100, $100+.
 - Attaches matched archived news only as candidate evidence.
-- Calls an event knowable by Vectra only if its `first_seen_at` timestamp is
-  no later than the move's starting date. An older publication date discovered
-  after the move is marked retrospective-only.
+- Calls an event knowable by Vectra only if its `first_seen_at` timestamp and
+  publication timestamp predate the UTC start of the move's daily price date.
+  Same-day items are treated as retrospective because intraday ordering is unknown.
+- Reports earliest/latest observed dates and counts of printings whose imported
+  history spans at least 90, 180, or 365 days.
+- Streams price rows from the database to avoid materializing the full ORM result set.
 
 ## Important limitations
 
