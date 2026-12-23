@@ -160,7 +160,9 @@ def exit_lot(lot_id: int, payload: LotExit, db: Session = Depends(get_db)):
     credit_basis = money(lot.credit_basis_remaining * ratio)
     market_value = money(payload.market_price_per_card * payload.quantity)
     if payload.mode == "online_sale":
-        proceeds = max(Decimal("0"), market_value - payload.fee_amount)
+        if payload.fee_amount >= market_value:
+            raise HTTPException(status_code=422, detail="Online fees must be lower than gross sale proceeds.")
+        proceeds = market_value - payload.fee_amount
         credit_proceeds = Decimal("0")
         transaction_type = "online_sale"
     else:
@@ -192,6 +194,29 @@ def exit_lot(lot_id: int, payload: LotExit, db: Session = Depends(get_db)):
         "realized_cash_pnl": money(proceeds - cash_basis - credit_basis) if payload.mode == "online_sale" else None,
         "realized_credit_pnl": money(credit_proceeds - cash_basis - credit_basis) if payload.mode == "trade_in" else None,
     }
+
+
+@router.get("/transactions", dependencies=[Depends(require_portfolio_token)])
+def list_transactions(limit: int = 100, db: Session = Depends(get_db)):
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 500.")
+    rows = db.scalars(select(PortfolioTransaction).order_by(PortfolioTransaction.occurred_at.desc(), PortfolioTransaction.id.desc()).limit(limit)).all()
+    return [{
+        "id": row.id, "type": row.transaction_type, "occurred_at": row.occurred_at,
+        "card_name": row.card_name, "quantity": row.quantity, "lot_id": row.lot_id,
+        "cash_amount": row.cash_amount, "credit_amount": row.credit_amount,
+        "market_value": row.market_value, "fee_amount": row.fee_amount,
+        "basis_cash": row.basis_cash, "basis_credit": row.basis_credit, "notes": row.notes,
+    } for row in rows]
+
+
+@router.get("/store-credit/ledger", dependencies=[Depends(require_portfolio_token)])
+def store_credit_ledger(limit: int = 100, db: Session = Depends(get_db)):
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 500.")
+    rows = db.scalars(select(StoreCreditEntry).order_by(StoreCreditEntry.occurred_at.desc(), StoreCreditEntry.id.desc()).limit(limit)).all()
+    return [{"id": row.id, "occurred_at": row.occurred_at, "type": row.entry_type,
+             "amount": row.amount, "description": row.description, "transaction_id": row.transaction_id} for row in rows]
 
 
 @router.post("/exit-quote", dependencies=[Depends(require_portfolio_token)])
