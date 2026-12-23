@@ -298,7 +298,7 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
         "candidate_observations": candidate_observations,
         "horizons": horizon_results,
         "recent_samples": recent_samples[-10:],
-        "method": "Walk-forward price-only breakout heuristic. Each score uses only price observations available on or before its as-of date. Returns are realized 7/30/90-day outcomes, not predictions. Sales depth, catalysts and supply history are not reconstructed unless present in historical inputs.",
+        "method": "Walk-forward price-only breakout heuristic. Each score uses only price observations available on or before its as-of date. Returns are realized 7/30/90-day outcomes, not predictions. Sales depth, catalysts, cultural attention and historical supply are not included in this price-only baseline.",
     }
 
 
