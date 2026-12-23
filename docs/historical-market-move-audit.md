@@ -29,10 +29,13 @@ Parameters are bounded by the API:
 - Suppresses overlapping windows for the same printing so a sustained move is
   not counted as many independent opportunities.
 - Segments moves by the starting price: under $1, $1–5, $5–20, $20–100, $100+.
-- Attaches matched archived news only as candidate evidence.
-- Calls an event knowable by Vectra only if its `first_seen_at` timestamp and
-  publication timestamp predate the UTC start of the move's daily price date.
-  Same-day items are treated as retrospective because intraday ordering is unknown.
+- Attaches matched archived news and timestamped market-driver observations as
+  candidate evidence, including play, competitive, supply, and other dimensions
+  when they are directly linked to a printing.
+- Calls a news item knowable by Vectra only if its `first_seen_at` and publication
+  timestamps predate the UTC start of the move's daily price date. Driver evidence
+  must have both `observed_at` and `retrieved_at` before that boundary. Same-day
+  items and late retrievals are retrospective because intraday ordering is unknown.
 - Reports the total active market universe, sampled-universe percentage,
   earliest/latest observed dates, and counts of printings whose imported history
   spans at least 90, 180, or 365 days. Coverage uses distinct observation dates.
