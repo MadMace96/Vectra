@@ -28,6 +28,7 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
+from app.quality_audit import build_ingestion_quality_audit, build_selection_quality_audit
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -774,8 +775,10 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     if not tracked:
         run.status = "completed"
         run.finished_at = utc_now()
+        run.audit_summary = build_ingestion_quality_audit(tracked=0, updated=0, missing=0, universe_sync=universe_sync)
+        run.audit_status = run.audit_summary["status"]
         db.commit()
-        return {"status": "completed", "tracked": 0, "updated": 0, "missing_prices": 0, "market_universe": universe_sync}
+        return {"status": "completed", "tracked": 0, "updated": 0, "missing_prices": 0, "market_universe": universe_sync, "quality_audit": run.audit_summary}
 
     updated = 0
     missing = 0
@@ -887,8 +890,10 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
         run.updated_count = updated
         run.missing_price_count = missing
         run.finished_at = utc_now()
+        run.audit_summary = build_ingestion_quality_audit(tracked=len(tracked), updated=updated, missing=missing, universe_sync=universe_sync)
+        run.audit_status = run.audit_summary["status"]
         db.commit()
-        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "gameplay_profiles_updated": gameplay_profiles_updated, "market_universe": universe_sync}
+        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "gameplay_profiles_updated": gameplay_profiles_updated, "market_universe": universe_sync, "quality_audit": run.audit_summary}
     except Exception as exc:
         db.rollback()
         run = db.get(IngestionRun, run.id)
@@ -898,6 +903,8 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
             run.missing_price_count = missing
             run.error_message = str(exc)[:1000]
             run.finished_at = utc_now()
+            run.audit_status = "critical"
+            run.audit_summary = {"audit_version": "ingestion-quality-v1", "status": "critical", "score": 0, "findings": [{"code": "INGESTION_FAILED", "severity": "critical", "detail": str(exc)[:500]}]}
             db.commit()
         raise HTTPException(status_code=502, detail="Daily price ingestion failed: " + str(exc)[:300]) from exc
 
@@ -1978,6 +1985,7 @@ def snapshot_market_forecasts(
         if not appending_missing or str(item.get("printing_id")) not in existing_ids
     ]
     mover_snapshots = collect_market_mover_snapshot_entries(payload.get("market_movers") or {})
+    selection_audit = build_selection_quality_audit(payload, mover_snapshots)
     snapshot_items: list[dict[str, Any]] = []
     forecast_ids = {str(item.get("printing_id")) for item in forecasts}
     for item in forecasts:
@@ -2040,6 +2048,7 @@ def snapshot_market_forecasts(
         run.snapshot_count = existing_rows + len(snapshot_items)
         run.selection_policy = "forecast_shortlist_plus_7_30_90d_market_movers"
         run.source_watermark = source_watermark
+    run.selection_audit = selection_audit
     try:
         db.flush()
         for item in snapshot_items:
