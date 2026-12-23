@@ -1,0 +1,69 @@
+import unittest
+
+from app.breakout import classify_market_segment, score_breakout_potential, select_breakout_candidates
+
+
+def signal(**overrides):
+    value = {
+        "status": "forecast", "name": "Example Card", "printing_id": "printing-1",
+        "oracle_id": "oracle-1", "latest_price": 2.00, "change_7d_pct": 18.0,
+        "change_30d_pct": 35.0, "confidence_pct": 75, "supply_data_fresh": True,
+        "recent_printings_365d": 0, "sales_count_30d": 14,
+    }
+    value.update(overrides)
+    return value
+
+
+class BreakoutScoringTests(unittest.TestCase):
+    def test_low_to_mid_price_ordinary_card_can_rank_as_breakout(self):
+        result = score_breakout_potential(signal())
+        self.assertEqual(result["market_segment"], "ordinary")
+        self.assertTrue(result["breakout_eligible"])
+        self.assertGreaterEqual(result["breakout_potential_score"], 45)
+        self.assertEqual(result["breakout_liquidity_status"], "supported")
+        self.assertIn("not a percentage-return forecast", result["breakout_score_note"])
+
+    def test_high_price_ordinary_card_is_outside_primary_breakout_band(self):
+        result = score_breakout_potential(signal(latest_price=75.0))
+        self.assertFalse(result["breakout_eligible"])
+        self.assertEqual(result["breakout_tier"], "outside_price_band")
+
+    def test_premium_treatment_is_classified_separately(self):
+        premium = signal(printing_frame_effects=["showcase"], collectible_full_art=True)
+        self.assertEqual(classify_market_segment(premium), "premium_collector")
+        groups = select_breakout_candidates([signal(), premium])
+        self.assertEqual(len(groups["ordinary"]), 1)
+        self.assertEqual(len(groups["premium"]), 1)
+        self.assertEqual(groups["premium"][0]["market_segment"], "premium_collector")
+
+    def test_missing_sales_depth_is_provisional_not_verified(self):
+        result = score_breakout_potential(signal(sales_count_30d=None))
+        self.assertEqual(result["breakout_liquidity_status"], "unverified")
+        self.assertFalse(result["breakout_eligible"])
+        self.assertIn("unverified", result["breakout_reason"])
+
+    def test_thin_sales_depth_blocks_promotion(self):
+        result = score_breakout_potential(signal(sales_count_30d=2))
+        self.assertEqual(result["breakout_liquidity_status"], "thin")
+        self.assertFalse(result["breakout_eligible"])
+        self.assertIn("Fewer than three sales", result["breakout_reason"])
+
+    def test_one_off_spike_is_not_ranked(self):
+        result = score_breakout_potential(signal(price_spike_anomaly=True))
+        self.assertFalse(result["breakout_eligible"])
+        self.assertIn("anomaly", result["breakout_reason"])
+
+    def test_reprint_risk_reduces_score(self):
+        low_risk = score_breakout_potential(signal(reprint_risk_score=5))
+        high_risk = score_breakout_potential(signal(reprint_risk_score=90))
+        self.assertGreater(low_risk["breakout_potential_score"], high_risk["breakout_potential_score"])
+
+    def test_printing_level_identity_preserves_distinct_printings(self):
+        first = signal(printing_id="print-a", oracle_id="same-oracle")
+        second = signal(printing_id="print-b", oracle_id="same-oracle", latest_price=4.0)
+        groups = select_breakout_candidates([first, second])
+        self.assertEqual(len(groups["ordinary"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
