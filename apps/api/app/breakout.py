@@ -321,6 +321,7 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
             "confidence_pct": 50,
             "supply_data_fresh": False,
             "sales_count_30d": None,
+            **measure_price_data_quality(clean[:index + 1], as_of),
         })
         if scored.get("market_segment") != "ordinary" or scored.get("breakout_potential_score", 0) < 25:
             continue
