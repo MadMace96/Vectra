@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 type Summary = { open_lots: number; cards_remaining: number; cash_basis_remaining: number; credit_basis_remaining: number; store_credit_balance: number; realized_cash_pnl?: number; realized_credit_pnl?: number; accounting_note: string };
-type Lot = { id: number; card_name: string; set_code?: string | null; finish: string; quantity_acquired: number; quantity_remaining: number; acquired_at: string; acquisition_type: string; cash_basis: number; credit_basis: number; status: string };
+type Lot = { id: number; lot_id?: number; card_name: string; set_code?: string | null; finish: string; quantity_acquired?: number; quantity_remaining?: number; quantity: number; acquired_at?: string; acquisition_type?: string; cash_basis?: number; credit_basis?: number; cash_basis_remaining?: number; credit_basis_remaining?: number; market_price?: number | null; market_value?: number | null; unrealized_market_delta?: number | null; price_as_of?: string | null; price_status?: string; status?: string };
 type Quote = { gross_market_value: number; online_net_cash: number; lgs_store_credit: number; credit_buying_power: number; promo_applied: boolean; online_minus_credit_face: number; online_minus_credit_buying_power: number };
 const money = (v?: number | null) => v == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(v);
 
@@ -13,13 +13,13 @@ export default function PortfolioPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
-  const [form, setForm] = useState({ card_name: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
+  const [form, setForm] = useState({ card_name: "", scryfall_id: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
   const [exit, setExit] = useState({ market_price: "", quantity: "1", online_fee_pct: "15", shipping_cost: "1", lgs_trade_pct: "60", promo_discount_pct: "15", promo_eligible: false });
 
   const load = useCallback(async () => {
     setError("");
     try {
-      const [s, l] = await Promise.all([fetch("/api/portfolio/summary", { cache: "no-store" }), fetch("/api/portfolio/lots", { cache: "no-store" })]);
+      const [s, l] = await Promise.all([fetch("/api/portfolio/summary", { cache: "no-store" }), fetch("/api/portfolio/positions", { cache: "no-store" })]);
       const sj = await s.json(), lj = await l.json();
       if (!s.ok) throw new Error(sj.detail || sj.error || "Portfolio summary unavailable.");
       if (!l.ok) throw new Error(lj.detail || lj.error || "Portfolio lots unavailable.");
@@ -31,17 +31,17 @@ export default function PortfolioPage() {
   async function addLot(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const response = await fetch("/api/portfolio/lots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, quantity: Number(form.quantity), cash_basis: Number(form.cash_basis || 0), credit_basis: Number(form.credit_basis || 0), set_code: form.set_code || null }) });
+      const response = await fetch("/api/portfolio/lots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, scryfall_id: form.scryfall_id || null, quantity: Number(form.quantity), cash_basis: Number(form.cash_basis || 0), credit_basis: Number(form.credit_basis || 0), set_code: form.set_code || null }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Could not save acquisition.");
-      setForm({ card_name: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
+      setForm({ card_name: "", scryfall_id: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save acquisition."); }
     finally { setBusy(false); }
   }
 
   async function recordExit(lot: Lot, mode: "online_sale" | "trade_in") {
-    const quantityText = window.prompt(`Quantity to ${mode === "online_sale" ? "sell online" : "trade in"} (up to ${lot.quantity_remaining})`, String(lot.quantity_remaining));
+    const quantityText = window.prompt(`Quantity to ${mode === "online_sale" ? "sell online" : "trade in"} (up to ${lot.quantity})`, String(lot.quantity_remaining));
     if (quantityText == null) return;
     const quantity = Number(quantityText);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > lot.quantity_remaining) { setError("Enter a valid quantity within the remaining lot."); return; }
@@ -55,7 +55,7 @@ export default function PortfolioPage() {
     if (tradePct == null) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch(`/api/portfolio/lots/${lot.id}/exit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, quantity, market_price_per_card: marketPrice, fee_amount: Number(feeText), trade_in_pct: Number(tradePct), notes: "" }) });
+      const response = await fetch(`/api/portfolio/lots/${(lot.lot_id || lot.id)}/exit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, quantity, market_price_per_card: marketPrice, fee_amount: Number(feeText), trade_in_pct: Number(tradePct), notes: "" }) });
       const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Could not record exit.");
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not record exit."); }
@@ -85,10 +85,10 @@ export default function PortfolioPage() {
         <div className="collection-value-metric"><span>Credit basis remaining</span><strong>{money(summary?.credit_basis_remaining)}</strong></div><div className="collection-value-metric"><span>Realized cash P&amp;L</span><strong>{money(summary?.realized_cash_pnl)}</strong></div><div className="collection-value-metric"><span>Realized trade-credit P&amp;L</span><strong>{money(summary?.realized_credit_pnl)}</strong></div>
       </div>
       <div className="market-lanes-grid">
-        <section className="market-lane"><div className="market-lane-heading"><div><h3>Record an acquisition</h3><p>Each purchase or trade-in lot keeps its own quantity and assigned basis.</p></div></div>
+        <section className="market-lane"><div className="market-lane-heading"><div><h3>Record an acquisition</h3><p>Each purchase or trade-in lot keeps its own quantity, printing identity, and assigned basis.</p></div></div>
           <form className="portfolio-form" onSubmit={addLot}>
             <label>Card name<input required value={form.card_name} onChange={e=>setForm({...form,card_name:e.target.value})} placeholder="e.g. Biorhythm"/></label>
-            <label>Set code<input value={form.set_code} onChange={e=>setForm({...form,set_code:e.target.value})} placeholder="ONS"/></label>
+            <label>Scryfall printing ID<input value={form.scryfall_id} onChange={e=>setForm({...form,scryfall_id:e.target.value})} placeholder="Optional UUID"/></label>\n            <label>Set code<input value={form.set_code} onChange={e=>setForm({...form,set_code:e.target.value})} placeholder="ONS"/></label>
             <label>Quantity<input type="number" min="1" max="10000" required value={form.quantity} onChange={e=>setForm({...form,quantity:e.target.value})}/></label>
             <label>Acquired with<select value={form.acquisition_type} onChange={e=>setForm({...form,acquisition_type:e.target.value})}><option value="cash">Cash</option><option value="store_credit">Store credit</option><option value="trade">Card-for-card trade</option></select></label>
             <label>Cash basis ($)<input type="number" min="0" step="0.01" value={form.cash_basis} onChange={e=>setForm({...form,cash_basis:e.target.value})}/></label>
