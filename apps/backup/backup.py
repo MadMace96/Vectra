@@ -49,6 +49,8 @@ def database_connection() -> tuple[dict[str, str], str]:
         "dbname": unquote(parsed.path.lstrip("/")),
         "sslmode": query.get("sslmode", ["prefer"])[0],
     }
+    if any("\\n" in value or "\\r" in value or "\\x00" in value for value in values.values()):
+        raise RuntimeError("DATABASE_URL contains an unsupported control character.")
     return values, values["dbname"]
 
 
