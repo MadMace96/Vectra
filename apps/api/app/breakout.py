@@ -122,7 +122,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     raw_score = 0.45 * momentum_score + 0.15 * demand_score + 0.10 * attention_score + 0.15 * supply_score + 0.15 * confidence
     price_quality = _number(result.get("price_data_quality_score"))
     if price_quality is None:
-        price_quality = 70.0
+        price_quality = 90.0
         price_quality_status = "not_measured"
     else:
         price_quality = max(0.0, min(100.0, price_quality))
