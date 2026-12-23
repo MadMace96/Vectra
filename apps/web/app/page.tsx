@@ -16,6 +16,8 @@ type MarketSignal = {
   impact_score?: number; opportunity_direction?: "upside" | "downside" | "watch"; dip_type?: string | null; dip_explanation?: string | null;
   printings_count?: number | null; recent_printings_365d?: number | null; edhrec_rank?: number | null; supply_data_fresh?: boolean;
   supply_demand_profile?: string; printing_count_tier?: string; recent_printings_share_pct?: number | null;
+  breakout_potential_score?: number; breakout_tier?: string; breakout_liquidity_status?: string; breakout_reason?: string;
+  breakout_score_note?: string; market_segment?: string;
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null };
@@ -33,7 +35,7 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
   const up = actualUp || signal.opportunity_direction === "upside";
   const down = actualDown || signal.opportunity_direction === "downside";
   const movement = signal.projected_change_pct ?? 0;
-  const reason = signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
+  const reason = signal.breakout_reason || signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
   const predictedUp = signal.opportunity_direction === "upside";
   const predictedDown = signal.opportunity_direction === "downside";
   const evaluationReady = !!evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20;
@@ -51,6 +53,7 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
     <div className="opportunity-content">
       <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing").toUpperCase()} · {owned ? "Owned" : "Market-wide"}</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
       <div className="opportunity-prices"><span><small>Now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day estimate</small><b>{money(signal.projected_price)}</b></span></div>
+      {signal.breakout_potential_score != null ? <div className="opportunity-prices"><span><small>Breakout potential score</small><b>{signal.breakout_potential_score.toFixed(1)} / 100 · {(signal.breakout_tier || "research").replaceAll("_", " ")}</b></span><span><small>Liquidity evidence</small><b>{(signal.breakout_liquidity_status || "unverified").replaceAll("_", " ")}</b></span></div> : null}
       <div className="opportunity-prices forecast-range"><span><small>Historical error guide · 30 days</small><b>{rangeLowPrice == null || rangeHighPrice == null ? "Building history" : money(rangeLowPrice) + " – " + money(rangeHighPrice)}</b><small>{rangeLowChange == null || rangeHighChange == null ? "Not enough reliable backtest data" : (rangeLowChange > 0 ? "+" : "") + rangeLowChange.toFixed(1) + "% to " + (rangeHighChange > 0 ? "+" : "") + rangeHighChange.toFixed(1) + "% · not a probability interval"}</small></span><span><small>Directional predictability</small><b>{predictability == null || predictabilitySamples < 20 ? "Building" : predictability.toFixed(1) + "%"}</b><small>{predictabilitySamples} historical {predictedUp ? "rise" : predictedDown ? "drop" : "direction"} tests</small></span></div>
       {reason || signal.dip_explanation || signal.supply_data_fresh ? <details className="opportunity-details"><summary>Why this signal?</summary>{reason ? <p>{reason}</p> : null}{signal.news_catalysts?.[0] ? <a href={signal.news_catalysts[0].url} target="_blank" rel="noreferrer">{signal.news_catalysts[0].title} ↗</a> : null}{signal.dip_type ? <p><b>Dip type:</b> {signal.dip_type.replaceAll("_", " ")}</p> : null}{signal.dip_explanation ? <p>{signal.dip_explanation}</p> : null}{signal.change_90d_pct != null ? <p>90-day price trend: {signal.change_90d_pct > 0 ? "+" : ""}{signal.change_90d_pct.toFixed(1)}%</p> : null}{signal.price_high_90d != null && signal.price_low_90d != null ? <p>90-day range: {money(signal.price_low_90d)} – {money(signal.price_high_90d)}{signal.drawdown_from_90d_high_pct != null ? " · " + Math.abs(signal.drawdown_from_90d_high_pct).toFixed(1) + "% below high" : ""}{signal.range_position_90d_pct != null ? " · " + signal.range_position_90d_pct.toFixed(1) + "% through range" : ""}</p> : signal.price_range_90d_status === "sparse" || signal.price_range_90d_status === "partial" ? <p>90-day price range is incomplete ({signal.range_observations_90d ?? 0} observations); discount depth is not yet reliable.</p> : null}{signal.supply_data_fresh ? <p>Lifetime printings: {signal.printings_count ?? "—"} · New printings in 12 months: {signal.recent_printings_365d ?? "—"}{signal.edhrec_rank ? " · EDHREC rank: " + signal.edhrec_rank : ""}{signal.supply_demand_profile && signal.supply_demand_profile !== "insufficient_evidence" ? " · " + signal.supply_demand_profile.replaceAll("_", " ") : ""}</p> : <p>Printing supply data is being collected.</p>}</details> : null}
     </div>
@@ -60,6 +63,9 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
 export default function Home() {
   const [ownedNames, setOwnedNames] = useState<Set<string>>(new Set());
   const [signals, setSignals] = useState<MarketSignal[]>([]);
+  const [breakoutSignals, setBreakoutSignals] = useState<MarketSignal[]>([]);
+  const [provisionalBreakouts, setProvisionalBreakouts] = useState<MarketSignal[]>([]);
+  const [premiumCandidates, setPremiumCandidates] = useState<MarketSignal[]>([]);
   const [forecastWarmup, setForecastWarmup] = useState("");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
@@ -83,6 +89,10 @@ export default function Home() {
         if (cancelled) return;
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
+        const groups = result.opportunity_groups && typeof result.opportunity_groups === "object" ? result.opportunity_groups : {};
+        setBreakoutSignals(Array.isArray(groups.breakout) ? groups.breakout as MarketSignal[] : []);
+        setProvisionalBreakouts(Array.isArray(groups.breakout_provisional) ? groups.breakout_provisional as MarketSignal[] : []);
+        setPremiumCandidates(Array.isArray(groups.premium_collector) ? groups.premium_collector as MarketSignal[] : []);
         const analyzed = Number(result.tracked ?? 0);
         const ready = Number(result.forecast_ready ?? 0);
         const reasons = result.insufficient_data_reasons && typeof result.insufficient_data_reasons === "object"
@@ -138,6 +148,9 @@ export default function Home() {
       {filtered.length ? <>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Market-wide candidates</h3><span>{filtered.length} cards</span></div><div className="opportunity-grid">{filtered.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div>
       </> : <div className="dashboard-empty">{ranked.length === 0 ? <><h3>Building a reliable shortlist</h3><p>{forecastWarmup || "No cards currently meet the candidate requirements. Fresh price history is still being evaluated."}</p></> : <><h3>No candidates in this direction</h3><p>There are no current candidates in this category. The other direction may still have opportunities.</p></>}</div>}
+      {breakoutSignals.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Ordinary-card breakout watch</h3><span>{breakoutSignals.length} candidates · printing-level</span></div><p className="market-scope-note">Percentage-upside research among ordinary printings priced from $0.50 to $20. These scores rank evidence; they are not projected returns.</p><div className="opportunity-grid">{breakoutSignals.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
+      {provisionalBreakouts.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Early breakout watch · liquidity unverified</h3><span>{provisionalBreakouts.length} provisional</span></div><p className="market-scope-note">Price momentum is worth monitoring, but transaction depth is not available yet. These are not confirmed liquid opportunities.</p><div className="opportunity-grid">{provisionalBreakouts.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
+      {premiumCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Premium collector market</h3><span>{premiumCandidates.length} printings</span></div><p className="market-scope-note">Special treatments, promotional and premium printings are ranked separately so collector-market volatility does not crowd out ordinary-card breakouts.</p><div className="opportunity-grid">{premiumCandidates.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
     </section>
 
     <section className="dashboard-lower-grid market-lower-grid">
