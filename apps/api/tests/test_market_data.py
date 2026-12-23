@@ -96,7 +96,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(captured["printing_ids"], ["printing-b"])
         self.assertEqual(payload["market_universe"], 1)
         self.assertEqual(payload["user_tracked"], 1)
-        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0, "breakout": 0, "breakout_provisional": 0, "premium_collector": 0})
+        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0, "breakout": 0, "breakout_provisional": 0, "premium_collector": 0, "buy_the_dip": 0, "sell_on_spike": 0, "premium_spike_exit": 0})
         self.assertEqual(payload["opportunity_groups"]["breakout"], [])
         self.assertEqual(payload["opportunity_groups"]["breakout_provisional"], [])
 
