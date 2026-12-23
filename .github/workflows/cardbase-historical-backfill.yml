@@ -33,6 +33,29 @@ jobs:
         run: |
           test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
 
+      - name: Check existing Cardbase worker
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+          DAYS: ${{ inputs.days }}
+        run: |
+          set -euo pipefail
+          status_json="$(curl --fail-with-body --silent --show-error \
+            "${API_URL%/}/api/v1/market/cardbase/status" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json")"
+          worker_running="$(echo "$status_json" | jq -r '.worker_running // false')"
+          latest_status="$(echo "$status_json" | jq -r '.latest_job.status // empty')"
+          latest_days="$(echo "$status_json" | jq -r '.latest_job.days // empty')"
+          if [ "$worker_running" = "true" ]; then
+            echo "::error::A Cardbase worker is already active. Wait for it to finish before starting another import."
+            exit 1
+          fi
+          if [ "$latest_status" = "running" ] && [ "$latest_days" != "$DAYS" ]; then
+            echo "::error::A stale checkpoint exists for a different history window ($latest_days days). Resolve it before requesting $DAYS days."
+            exit 1
+          fi
+
       - name: Start controlled historical import
         id: start
         env:
@@ -47,14 +70,19 @@ jobs:
             -H "Accept: application/json")"
           echo "$response" | jq .
           status="$(echo "$response" | jq -r '.status // empty')"
-          if [ "$status" != "started" ]; then
-            echo "::error::Import did not start (status: ${status:-missing}). No existing job will be joined or interrupted."
+          if [ "$status" != "started" ] && [ "$status" != "resumed" ]; then
+            echo "::error::Import did not start or resume (status: ${status:-missing})."
+            exit 1
+          fi
+          actual_days="$(echo "$response" | jq -r '.days // empty')"
+          if [ "$actual_days" != "$DAYS" ]; then
+            echo "::error::API job window ($actual_days days) does not match requested window ($DAYS days)."
             exit 1
           fi
           job_id="$(echo "$response" | jq -r '.job_id // empty')"
           test -n "$job_id" || (echo "::error::API did not return a job ID" && exit 1)
           echo "job_id=$job_id" >> "$GITHUB_OUTPUT"
-          echo "Started $DAYS-day Cardbase import as job $job_id."
+          echo "Cardbase import $status for $DAYS days as job $job_id."
 
       - name: Monitor import until completion
         env:
