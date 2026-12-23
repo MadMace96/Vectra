@@ -20,7 +20,6 @@ def classify_market_segment(signal: dict[str, Any]) -> str:
     """Separate premium collector printings from ordinary market breakouts."""
     premium_finish_terms = {"foil", "etched", "surge", "textured", "gilded"}
     frame_terms = {"showcase", "extendedart", "borderless", "inverted", "etched", "textless"}
-    finishes = {str(value).lower() for value in (signal.get("printing_finishes") or [])}
     frames = {str(value).lower().replace("_", "").replace("-", "") for value in (signal.get("printing_frame_effects") or [])}
     promo_types = {str(value).lower() for value in (signal.get("collectible_promo_types") or [])}
     premium = (
@@ -29,8 +28,7 @@ def classify_market_segment(signal: dict[str, Any]) -> str:
         or bool(signal.get("printing_promo"))
         or bool(signal.get("collectible_full_art"))
         or bool(signal.get("collectible_variation"))
-        or bool(signal.get("collectible_security_stamp"))
-        or bool(finishes & premium_finish_terms)
+        or bool(signal.get("collectible_textless"))
         or bool(frames & frame_terms)
         or bool(promo_types)
         or str(signal.get("price_finish") or "").lower() in premium_finish_terms
