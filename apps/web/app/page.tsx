@@ -151,7 +151,7 @@ export default function Home() {
   return <main className="shell dashboard-shell">
     <header className="topbar">
       <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a>
-      <nav className="nav"><a href="/" aria-current="page">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a><a href="/portfolio">Speculation portfolio</a></nav>
+      <nav className="nav"><a href="/" aria-current="page">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a></nav>
       <span className="status">Speculation intelligence</span>
     </header>
 
