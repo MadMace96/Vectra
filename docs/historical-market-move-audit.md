@@ -1,7 +1,7 @@
 # Historical market move audit
 
 The read-only API endpoint `GET /api/v1/market/historical-audit` scans imported
-TCGplayer USD retail price history for large, dated price moves. It is intended
+TCGplayer USD retail price history (normal/nonfoil, foil, and etched finishes kept separate) for large, dated price moves. It is intended
 as a diagnostic layer before the forecast model is trusted.
 
 ## Default request
@@ -24,7 +24,7 @@ Parameters are bounded by the API:
 - Uses the first usable observation on/after the target horizon, with at most
   three days of grace.
 - The returned event sample is capped by `max_events` and balanced across price
-  segment/direction buckets; spike/dip counts describe that returned sample, not
+  segment/direction/finish buckets; spike/dip counts describe that returned sample, not
   a census of every price movement.
 - Suppresses overlapping windows for the same printing so a sustained move is
   not counted as many independent opportunities.
@@ -46,8 +46,7 @@ Parameters are bounded by the API:
 This is a historical move and catalyst audit, **not yet a historical forecast
 replay**. It does not establish that Vectra would have selected the card before
 the move. The first pass uses active tracked market printings with imported
-TCGplayer USD retail normal/nonfoil history. Normal/nonfoil, foil, and etched are analyzed as separate price series.
-It does not establish transaction volume, executable liquidity, inventory, or
+TCGplayer USD retail history. Normal/nonfoil, foil, and etched are analyzed as separate price series. It does not establish transaction volume, executable liquidity, inventory, or
 causation. Driver observations are matched by printing ID in this pass; oracle-only
 driver observations are not yet joined across printings. A missing archived news
 or driver match does not mean there was no catalyst or demand signal.
