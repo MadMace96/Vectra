@@ -274,7 +274,7 @@ class HistoricalAuditEndpointTests(unittest.TestCase):
         self.engine.dispose()
 
     def test_read_only_endpoint_returns_market_move_and_catalyst_timing(self):
-        result = get_historical_market_move_audit(db=self.db)
+        result = get_historical_market_move_audit(\n            days=365, limit=500, window_days=7, min_move_pct=30.0,\n            min_start_price=0.25, max_events=100, db=self.db,\n        )
         self.assertEqual(result["status"], "observations_available")
         self.assertEqual(result["printings_checked"], 1)
         self.assertEqual(result["price_points_loaded"], 2)
