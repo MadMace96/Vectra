@@ -110,11 +110,19 @@ def portfolio_summary(db: Session = Depends(get_db)):
     realized = db.scalars(select(PortfolioTransaction)).all()
     realized_cash = sum((realized_cash_return(tx.cash_amount, tx.basis_cash, tx.basis_credit) for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
     realized_credit = sum((tx.credit_amount - tx.basis_cash - tx.basis_credit for tx in realized if tx.transaction_type == "trade_in"), Decimal("0"))
+    original_cash_invested = sum((tx.cash_amount for tx in realized if tx.transaction_type == "acquisition"), Decimal("0"))
+    original_credit_deployed = sum((tx.credit_amount for tx in realized if tx.transaction_type == "acquisition"), Decimal("0"))
+    realized_cash_proceeds = sum((tx.cash_amount for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
+    realized_credit_received = sum((tx.credit_amount for tx in realized if tx.transaction_type == "trade_in"), Decimal("0"))
     return {
         "open_lots": len(lots),
         "cards_remaining": sum(lot.quantity_remaining for lot in lots),
         "cash_basis_remaining": money(cash_basis),
         "credit_basis_remaining": money(credit_basis),
+        "original_cash_invested": money(original_cash_invested),
+        "original_credit_deployed": money(original_credit_deployed),
+        "realized_cash_proceeds": money(realized_cash_proceeds),
+        "realized_credit_received": money(realized_credit_received),
         "store_credit_balance": money(credit),
         "realized_cash_pnl": money(realized_cash),
         "realized_credit_pnl": money(realized_credit),
