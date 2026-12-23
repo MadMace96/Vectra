@@ -14,7 +14,9 @@ function signature(expiresAt: string, secret: string): string {
 }
 
 export function portfolioAuthConfigured(): boolean {
-  const accessKey = process.env.VECTRA_PORTFOLIO_ACCESS_KEY || "";\n  const sessionSecret = process.env.VECTRA_PORTFOLIO_SESSION_SECRET || "";\n  return accessKey.length >= 20 && Buffer.byteLength(sessionSecret) >= 32;
+  const accessKey = process.env.VECTRA_PORTFOLIO_ACCESS_KEY || "";
+  const sessionSecret = process.env.VECTRA_PORTFOLIO_SESSION_SECRET || "";
+  return accessKey.length >= 20 && Buffer.byteLength(sessionSecret) >= 32;
 }
 
 export function verifyPortfolioAccessKey(candidate: string): boolean {
