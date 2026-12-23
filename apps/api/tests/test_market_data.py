@@ -1,5 +1,5 @@
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import Base
 from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, evaluate_market_model, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
+from app.card_intelligence_models import CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 
 
 class MarketUniverseCoverageTests(unittest.TestCase):
@@ -76,6 +77,84 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(payload["market_universe"], 1)
         self.assertEqual(payload["user_tracked"], 1)
         self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0, "breakout": 0, "breakout_provisional": 0, "premium_collector": 0})
+
+    def test_recent_cultural_evidence_flows_into_market_breakout_demand_score(self):
+        now = datetime.now(timezone.utc)
+        self.session.add(CardOracleProfile(
+            oracle_id="oracle-beta",
+            name="Beta",
+            edhrec_rank=500,
+            printings_count=2,
+            recent_printings_365d=0,
+            supply_checked_at=now,
+        ))
+        self.session.add(CardPrintingProfile(
+            scryfall_id="printing-b",
+            oracle_id="oracle-beta",
+            set_code="tst",
+            rarity="rare",
+            finishes=["nonfoil"],
+            frame_effects=[],
+            promo=False,
+        ))
+        self.session.add_all([
+            CardCulturalSignal(
+                oracle_id="oracle-beta",
+                source="youtube",
+                source_item_id="video-1",
+                target_key="oracle:oracle-beta",
+                source_url="https://example.com/video-1",
+                category="fandom",
+                headline="Beta card discussion",
+                published_at=now - timedelta(days=1),
+                observed_at=now,
+                engagement_count=150,
+                mention_count=12,
+                sentiment=Decimal("0.8"),
+                evidence_confidence=Decimal("0.9"),
+            ),
+            CardCulturalSignal(
+                oracle_id="oracle-beta",
+                source="reddit",
+                source_item_id="post-1",
+                target_key="oracle:oracle-beta",
+                source_url="https://example.com/post-1",
+                category="collector_interest",
+                headline="Collectors discuss Beta",
+                published_at=now - timedelta(days=2),
+                observed_at=now,
+                engagement_count=100,
+                mention_count=8,
+                sentiment=Decimal("0.7"),
+                evidence_confidence=Decimal("0.8"),
+            ),
+        ])
+        self.session.commit()
+
+        forecast = {
+            "status": "forecast",
+            "name": "Beta",
+            "latest_price": 2.0,
+            "change_7d_pct": 20.0,
+            "change_30d_pct": 40.0,
+            "confidence_pct": 70.0,
+            "projected_change_pct": 10.0,
+        }
+        with patch("app.market.load_price_history_by_printing", return_value={"printing-b": []}), patch(
+            "app.market.evaluate_price_series", return_value=forecast
+        ), patch("app.market.apply_news_catalysts"), patch("app.market.classify_market_opportunity"), patch(
+            "app.market.select_market_candidates", return_value={"upside": [], "downside": []}
+        ), patch("app.market.get_market_research", return_value={"articles": [], "feed_errors": []}), patch(
+            "app.market.load_catalyst_category_priors", return_value={}
+        ):
+            payload = build_market_signals_payload(self.session, days=90)
+
+        provisional = payload["opportunity_groups"]["breakout_provisional"]
+        self.assertEqual(len(provisional), 1)
+        self.assertEqual(provisional[0]["demand_evidence_status"], "verified")
+        self.assertEqual(provisional[0]["demand_evidence_count_30d"], 2)
+        self.assertGreater(provisional[0]["demand_acceleration_score"], 0)
+        self.assertEqual(provisional[0]["breakout_demand_status"], "verified")
 
     def test_groups_ordered_history_for_multiple_printings(self):
         grouped = load_price_history_by_printing(
