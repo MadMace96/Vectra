@@ -122,10 +122,11 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
                         has_market_price = any(prices.get(key) for key in ("usd", "usd_foil", "usd_etched"))
                         if not card_id or (not has_market_price and not recent_catalog_lane):
                             continue
+                        already_discovered = card_id in discovered
                         discovered[card_id] = card
                         if has_market_price:
                             catalog_only_ids.discard(card_id)
-                        elif card_id not in discovered:
+                        elif not already_discovered:
                             catalog_only_ids.add(card_id)
                     if not payload.get("has_more"):
                         break
@@ -157,6 +158,8 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             )
             db.add(row)
             added += 1
+            if card_id in catalog_only_ids:
+                catalog_only_added += 1
         else:
             # A printing returned by the global market search is a market candidate
             # even if the user also happens to own it. User ownership is a UI
@@ -170,8 +173,6 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             row.active = row.active or card_id not in catalog_only_ids
             row.last_seen_at = now
             refreshed += 1
-        if card_id in catalog_only_ids:
-            catalog_only_added += 1 if row.created_at == now else 0
 
     if discovered:
         db.flush()
@@ -192,7 +193,8 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
         "discovered_printings": len(discovered),
         "priced_discovered_printings": len(discovered) - len(catalog_only_ids),
         "recent_catalog_only_printings": len(catalog_only_ids),
-        "new_market_printings": added,
+        "new_market_printings": added - catalog_only_added,
+        "new_catalog_only_printings": catalog_only_added,
         "refreshed_printings": refreshed,
         "gameplay_profiles_updated": gameplay_profiles_updated,
         "errors": errors,
