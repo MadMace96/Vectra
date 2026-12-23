@@ -218,7 +218,14 @@ async def collect_market_youtube_signals(
     errors = []
     for candidate in candidates:
         try:
-            results.append(await collect_youtube_attention(db, candidate["oracle_id"], days=30))
+            collected = await collect_youtube_attention(db, candidate["oracle_id"], days=30)
+            results.append({
+                "oracle_id": candidate["oracle_id"],
+                "name": candidate.get("name"),
+                "matched_videos": int(collected.get("matched_videos") or 0),
+                "stored": int(collected.get("stored") or 0),
+                "updated": int(collected.get("updated") or 0),
+            })
         except HTTPException as exc:
             errors.append({"card": candidate.get("name"), "status_code": exc.status_code, "detail": exc.detail})
             if exc.status_code in {502, 503}:
