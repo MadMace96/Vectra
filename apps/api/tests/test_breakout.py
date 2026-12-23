@@ -196,11 +196,35 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertLessEqual(result["horizons"]["30"]["evaluated"], 6)
         self.assertLessEqual(result["horizons"]["90"]["evaluated"], 2)
 
-    def test_printing_level_identity_preserves_distinct_printings(self):
-        first = signal(printing_id="print-a", oracle_id="same-oracle")
-        second = signal(printing_id="print-b", oracle_id="same-oracle", latest_price=4.0)
-        groups = select_breakout_candidates([first, second])
+    def test_ordinary_breakouts_dedupe_alternate_printings_and_keep_best_scored(self):
+        lower_score = signal(printing_id="print-a", oracle_id="same-oracle", change_7d_pct=5.0, change_30d_pct=8.0)
+        higher_score = signal(printing_id="print-b", oracle_id="same-oracle", latest_price=4.0, change_7d_pct=22.0, change_30d_pct=40.0)
+        separate_card = signal(printing_id="print-c", oracle_id="different-oracle")
+        groups = select_breakout_candidates([lower_score, higher_score, separate_card])
         self.assertEqual(len(groups["ordinary"]), 2)
+        selected = next(item for item in groups["ordinary"] if item["oracle_id"] == "same-oracle")
+        self.assertEqual(selected["printing_id"], "print-b")
+
+    def test_ordinary_card_cannot_appear_in_both_verified_and_provisional_lanes(self):
+        verified = signal(printing_id="print-a", oracle_id="same-oracle")
+        provisional = signal(
+            printing_id="print-b", oracle_id="same-oracle", sales_count_30d=None,
+            change_7d_pct=0, change_30d_pct=0, cultural_attention_score=70,
+            cultural_evidence_status="verified", confidence_pct=60,
+        )
+        groups = select_breakout_candidates([provisional, verified])
+        appearances = [
+            item for lane in ("ordinary", "provisional") for item in groups[lane]
+            if item["oracle_id"] == "same-oracle"
+        ]
+        self.assertEqual(len(appearances), 1)
+        self.assertEqual(appearances[0]["printing_id"], "print-a")
+
+    def test_premium_collector_printings_remain_distinct(self):
+        first = signal(printing_id="premium-a", oracle_id="same-oracle", printing_frame_effects=["showcase"])
+        second = signal(printing_id="premium-b", oracle_id="same-oracle", printing_frame_effects=["showcase"], latest_price=4.0)
+        groups = select_breakout_candidates([first, second])
+        self.assertEqual(len(groups["premium"]), 2)
 
 
     def test_price_data_quality_rewards_fresh_dense_history(self):
