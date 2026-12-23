@@ -204,7 +204,7 @@ export default function PortfolioPage() {
             <label>Credit basis ($)<input type="number" min="0" step="0.01" value={form.credit_basis} onChange={e=>setForm({...form,credit_basis:e.target.value})}/></label>
             <label>Finish<select value={form.finish} onChange={e=>setForm({...form,finish:e.target.value})}>{(selectedPrinting?.finishes || ["nonfoil","foil","etched"]).map((finish:string)=><option key={finish} value={finish}>{finish === "nonfoil" ? "Nonfoil" : finish === "foil" ? "Foil" : "Etched"}</option>)}</select></label>
             <label>Notes<input value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/></label>
-            <button className="primary-button" disabled={busy}>Save acquisition lot</button>
+            <button className="primary-button" disabled={busy || !selectedPrinting}>Save acquisition lot</button>
           </form>
         </section>
         <section className="market-lane"><div className="market-lane-heading"><div><h3>Exit optimizer</h3><p>Compare estimated online proceeds with LGS credit and its future sale purchasing power.</p></div></div>
