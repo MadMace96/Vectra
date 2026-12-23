@@ -1528,6 +1528,12 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         apply_news_catalysts(item, articles, item["name"], as_of_date, catalyst_priors)
         classify_market_opportunity(item)
 
+    user_tracked_count = int(db.scalar(
+        select(func.count()).select_from(TrackedPrinting).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "user",
+        )
+    ) or 0)
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     insufficient_reasons: dict[str, int] = {}
     for item in signals:
@@ -1545,7 +1551,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "model_version": MARKET_FORECAST_MODEL_VERSION,
         "horizon_days": 30,
         "tracked": len(tracked),
-        "user_tracked": sum(1 for item in tracked if item.scope == "user"),
+        "user_tracked": user_tracked_count,
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
         "candidate_policy": "up to 15 upside and 15 downside candidates; at least 4% projected move; ranked by projected impact multiplied by model confidence",
