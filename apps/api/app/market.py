@@ -134,6 +134,53 @@ def summarize_market_coverage(total_market_printings: int, analyzed_signals: lis
     }
 
 
+def collect_market_mover_snapshot_entries(market_movers: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Index the daily mover shortlist by printing for immutable forward testing."""
+    by_printing: dict[str, dict[str, Any]] = {}
+    lane_map = (
+        ("gainers", "ordinary", "gainers"),
+        ("losers", "ordinary", "losers"),
+        ("premium_gainers", "premium", "gainers"),
+        ("premium_losers", "premium", "losers"),
+    )
+    for period, lanes in market_movers.items():
+        if not isinstance(lanes, dict):
+            continue
+        try:
+            period_days = int(str(period).removesuffix("d"))
+        except (TypeError, ValueError):
+            continue
+        if period_days not in (7, 30, 90):
+            continue
+        for lane_key, segment, direction in lane_map:
+            rows = lanes.get(lane_key) or []
+            for rank, item in enumerate(rows, start=1):
+                printing_id = str(item.get("printing_id") or "")
+                if not printing_id:
+                    continue
+                entry = {
+                    "period_days": period_days,
+                    "segment": segment,
+                    "direction": direction,
+                    "rank": rank,
+                    "change_pct": item.get("mover_change_pct"),
+                    "change_usd": item.get("mover_change_usd"),
+                    "start_price": item.get("mover_start_price"),
+                }
+                record = by_printing.setdefault(printing_id, {"item": item, "entries": []})
+                record["entries"].append(entry)
+    return by_printing
+
+
+def market_mover_follow_through(direction: str, actual_change_pct: float) -> bool:
+    """Whether a realized future return continued the mover's original direction."""
+    if direction == "gainers":
+        return actual_change_pct > 0
+    if direction == "losers":
+        return actual_change_pct < 0
+    return False
+
+
 async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     """
     Discover a bounded, market-wide candidate universe from Scryfall.
@@ -1897,8 +1944,31 @@ def snapshot_market_forecasts(
         item for item in candidate_forecasts
         if not appending_missing or str(item.get("printing_id")) not in existing_ids
     ]
-    watermarks = []
+    mover_snapshots = collect_market_mover_snapshot_entries(payload.get("market_movers") or {})
+    snapshot_items: list[dict[str, Any]] = []
+    forecast_ids = {str(item.get("printing_id")) for item in forecasts}
     for item in forecasts:
+        snapshot_item = dict(item)
+        snapshot_item["snapshot_kind"] = "forecast"
+        snapshot_item["market_mover_entries"] = mover_snapshots.get(str(item.get("printing_id")), {}).get("entries", [])
+        snapshot_items.append(snapshot_item)
+    for printing_id, mover_record in mover_snapshots.items():
+        if printing_id in forecast_ids or (appending_missing and printing_id in existing_ids):
+            continue
+        item = dict(mover_record["item"])
+        if item.get("latest_price") is None or item.get("as_of") is None:
+            continue
+        item["projected_price"] = item.get("latest_price")
+        item["projected_change_pct"] = 0.0
+        item["price_only_projected_change_pct"] = None
+        item["news_catalyst_score"] = None
+        item["confidence_pct"] = 0
+        item["signal"] = "market_mover"
+        item["snapshot_kind"] = "market_mover"
+        item["market_mover_entries"] = mover_record["entries"]
+        snapshot_items.append(item)
+    watermarks = []
+    for item in snapshot_items:
         raw = item.get("input_watermark")
         if raw:
             try:
@@ -1922,8 +1992,8 @@ def snapshot_market_forecasts(
             status="completed",
             tracked_count=int(payload["tracked"]),
             forecast_ready_count=int(payload["forecast_ready"]),
-            snapshot_count=len(forecasts),
-            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+            snapshot_count=len(snapshot_items),
+            selection_policy="forecast_shortlist_plus_7_30_90d_market_movers",
             source_watermark=source_watermark,
         )
         db.add(run)
@@ -1934,12 +2004,12 @@ def snapshot_market_forecasts(
         run.status = "completed"
         run.tracked_count = int(payload["tracked"])
         run.forecast_ready_count = int(payload["forecast_ready"])
-        run.snapshot_count = existing_rows + len(forecasts)
-        run.selection_policy = "top_15_upside_and_15_downside_impact_confidence"
+        run.snapshot_count = existing_rows + len(snapshot_items)
+        run.selection_policy = "forecast_shortlist_plus_7_30_90d_market_movers"
         run.source_watermark = source_watermark
     try:
         db.flush()
-        for item in forecasts:
+        for item in snapshot_items:
             raw_watermark = item.get("input_watermark")
             input_watermark = None
             if raw_watermark:
@@ -1968,6 +2038,8 @@ def snapshot_market_forecasts(
                     "recent_printings_share_pct", "supply_demand_profile",
                 )
             }
+            feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")
+            feature_snapshot["market_mover_entries"] = item.get("market_mover_entries", [])
             db.add(ForecastSnapshot(
                 run_id=run.id,
                 scryfall_id=str(item["printing_id"]),
@@ -1975,8 +2047,8 @@ def snapshot_market_forecasts(
                 as_of=date.fromisoformat(str(item["as_of"])),
                 price_finish=item.get("price_finish"),
                 latest_price=Decimal(str(item["latest_price"])),
-                projected_price=Decimal(str(item["projected_price"])),
-                projected_change_pct=Decimal(str(item["projected_change_pct"])),
+                projected_price=Decimal(str(item.get("projected_price") if item.get("projected_price") is not None else item["latest_price"])),
+                projected_change_pct=Decimal(str(item.get("projected_change_pct") if item.get("projected_change_pct") is not None else 0)),
                 price_only_projected_change_pct=(
                     Decimal(str(item["price_only_projected_change_pct"]))
                     if item.get("price_only_projected_change_pct") is not None else None
@@ -2031,7 +2103,9 @@ def snapshot_market_forecasts(
         "tracked": int(payload["tracked"]),
         "forecast_ready": int(payload["forecast_ready"]),
         "snapshots_saved": run.snapshot_count,
-        "snapshots_added": len(forecasts),
+        "snapshots_added": len(snapshot_items),
+        "forecast_snapshots_added": len(forecasts),
+        "market_mover_printings_added": sum(1 for item in snapshot_items if item.get("market_mover_entries")),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
     }
@@ -2071,8 +2145,14 @@ def get_forecast_snapshot_evaluation(
         .where(ForecastSnapshot.run_id.in_(list(run_by_id)))
         .order_by(ForecastSnapshot.snapshot_at.desc())
     ).all())
-    eligible = [
+    # Market-mover-only rows share the immutable snapshot table but are not
+    # forecasts; keep them out of prediction-error and directional-accuracy stats.
+    forecast_snapshots = [
         snapshot for snapshot in snapshots
+        if (snapshot.feature_snapshot or {}).get("snapshot_kind") != "market_mover"
+    ]
+    eligible = [
+        snapshot for snapshot in forecast_snapshots
         if today >= snapshot.as_of + timedelta(days=run_by_id[snapshot.run_id].horizon_days)
     ]
     if not eligible:
@@ -2080,7 +2160,7 @@ def get_forecast_snapshot_evaluation(
             "status": "warming_up",
             "model_version": MARKET_FORECAST_MODEL_VERSION,
             "matured_runs": len(runs),
-            "snapshots_considered": len(snapshots),
+            "snapshots_considered": len(forecast_snapshots),
             "evaluated": 0,
             "awaiting_price_observation": 0,
             "groups": [],
@@ -2355,4 +2435,205 @@ def get_forecast_snapshot_evaluation(
         "outcome_grace_days": 7,
         "groups": results,
         "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after each target date. 30-day and 90-day downside follow-through are measured against the original snapshot price; positive return means rebound and negative return means continued decline. The 90-day figures are realized outcomes, not a 90-day forecast. These are descriptive rates, not proof of causation or investment probabilities, and require adequate sample counts. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
+    }
+
+
+@router.get("/movers/evaluation")
+def get_market_mover_snapshot_evaluation(
+    limit_runs: int = Query(default=90, ge=1, le=180),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Measure whether daily Market Movers continue in their original direction."""
+    today = utc_now().date()
+    runs = list(db.scalars(
+        select(ForecastSnapshotRun)
+        .where(ForecastSnapshotRun.snapshot_date <= today - timedelta(days=7))
+        .order_by(ForecastSnapshotRun.snapshot_date.desc())
+        .limit(limit_runs)
+    ).all())
+    if not runs:
+        return {
+            "status": "warming_up",
+            "matured_runs": 0,
+            "snapshot_printings": 0,
+            "candidate_observations": 0,
+            "evaluated": 0,
+            "awaiting_maturity": 0,
+            "awaiting_price_observation": 0,
+            "groups": [],
+            "note": "Market-mover snapshots need to age through their 7-, 30-, or 90-day forward window before follow-through can be measured.",
+        }
+
+    run_by_id = {run.id: run for run in runs}
+    snapshots = list(db.scalars(
+        select(ForecastSnapshot)
+        .where(ForecastSnapshot.run_id.in_(list(run_by_id)))
+        .order_by(ForecastSnapshot.snapshot_at.desc())
+    ).all())
+    mover_snapshots = [
+        snapshot for snapshot in snapshots
+        if (snapshot.feature_snapshot or {}).get("market_mover_entries")
+    ]
+    entries_total = sum(
+        len((snapshot.feature_snapshot or {}).get("market_mover_entries") or [])
+        for snapshot in mover_snapshots
+    )
+    if not mover_snapshots:
+        return {
+            "status": "warming_up",
+            "matured_runs": len(runs),
+            "snapshot_printings": 0,
+            "candidate_observations": 0,
+            "evaluated": 0,
+            "awaiting_maturity": 0,
+            "awaiting_price_observation": 0,
+            "groups": [],
+            "note": "No daily Market Movers have been captured yet. The next daily forecast snapshot will begin the forward test.",
+        }
+
+    finish_fields = {"normal": "market_usd", "foil": "foil_usd", "etched": "etched_usd"}
+    eligible_targets: list[date] = []
+    printing_ids: set[str] = set()
+    for snapshot in mover_snapshots:
+        for entry in (snapshot.feature_snapshot or {}).get("market_mover_entries") or []:
+            try:
+                period_days = int(entry.get("period_days") or 0)
+            except (TypeError, ValueError):
+                continue
+            if period_days not in (7, 30, 90):
+                continue
+            target = snapshot.as_of + timedelta(days=period_days)
+            if today >= target:
+                eligible_targets.append(target)
+                printing_ids.add(snapshot.scryfall_id)
+
+    histories = load_price_history_by_printing(
+        db,
+        list(printing_ids),
+        min(eligible_targets) if eligible_targets else today,
+    ) if printing_ids else {}
+
+    grouped: dict[tuple[int, str, str], dict[str, Any]] = {}
+    awaiting_maturity = 0
+    awaiting_price_observation = 0
+    evaluated_total = 0
+
+    for snapshot in mover_snapshots:
+        feature_snapshot = snapshot.feature_snapshot or {}
+        entries = feature_snapshot.get("market_mover_entries") or []
+        try:
+            baseline_price = float(snapshot.latest_price)
+            baseline_valid = math.isfinite(baseline_price) and baseline_price > 0
+        except (TypeError, ValueError, OverflowError):
+            baseline_price = None
+            baseline_valid = False
+        field = finish_fields.get(snapshot.price_finish)
+
+        for entry in entries:
+            try:
+                period_days = int(entry.get("period_days") or 0)
+                rank = int(entry.get("rank") or 0)
+            except (TypeError, ValueError):
+                continue
+            segment = str(entry.get("segment") or "ordinary")
+            direction = str(entry.get("direction") or "")
+            if period_days not in (7, 30, 90) or direction not in ("gainers", "losers") or rank < 1:
+                continue
+            key = (period_days, segment, direction)
+            group = grouped.setdefault(key, {
+                "period_days": period_days,
+                "segment": segment,
+                "direction": direction,
+                "snapshot_count": 0,
+                "evaluated": 0,
+                "awaiting_maturity": 0,
+                "awaiting_price_observation": 0,
+                "actual_changes": [],
+                "follow_through": 0,
+                "rank_bands": {},
+            })
+            group["snapshot_count"] += 1
+            target_date = snapshot.as_of + timedelta(days=period_days)
+            if today < target_date:
+                group["awaiting_maturity"] += 1
+                awaiting_maturity += 1
+                continue
+            if not baseline_valid or field is None:
+                group["awaiting_price_observation"] += 1
+                awaiting_price_observation += 1
+                continue
+
+            actual_price = None
+            last_allowed = target_date + timedelta(days=7)
+            for history_row in histories.get(snapshot.scryfall_id, []):
+                if history_row.observed_on < target_date or history_row.observed_on > last_allowed:
+                    continue
+                raw_value = getattr(history_row, field, None)
+                try:
+                    candidate_price = float(raw_value) if raw_value is not None else None
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if candidate_price is not None and math.isfinite(candidate_price) and candidate_price > 0:
+                    actual_price = candidate_price
+                    break
+
+            if actual_price is None:
+                group["awaiting_price_observation"] += 1
+                awaiting_price_observation += 1
+                continue
+
+            actual_change = (actual_price / baseline_price - 1.0) * 100.0
+            continued = market_mover_follow_through(direction, actual_change)
+            group["evaluated"] += 1
+            group["actual_changes"].append(actual_change)
+            group["follow_through"] += int(continued)
+            evaluated_total += 1
+
+            band = "1-5" if rank <= 5 else "6-10" if rank <= 10 else "11-15"
+            rank_group = group["rank_bands"].setdefault(band, {
+                "candidate_count": 0,
+                "actual_changes": [],
+                "follow_through": 0,
+            })
+            rank_group["candidate_count"] += 1
+            rank_group["actual_changes"].append(actual_change)
+            rank_group["follow_through"] += int(continued)
+
+    results = []
+    for key, group in sorted(grouped.items()):
+        n = group["evaluated"]
+        rank_outcomes = []
+        for band, values in sorted(group["rank_bands"].items()):
+            count = values["candidate_count"]
+            rank_outcomes.append({
+                "rank_band": band,
+                "candidate_count": count,
+                "mean_actual_change_pct": round(mean(values["actual_changes"]), 3),
+                "follow_through_rate_pct": round(values["follow_through"] / count * 100, 1),
+            })
+        results.append({
+            "period_days": group["period_days"],
+            "segment": group["segment"],
+            "direction": group["direction"],
+            "snapshot_count": group["snapshot_count"],
+            "evaluated": n,
+            "awaiting_maturity": group["awaiting_maturity"],
+            "awaiting_price_observation": group["awaiting_price_observation"],
+            "mean_actual_change_pct": round(mean(group["actual_changes"]), 3) if n else None,
+            "median_actual_change_pct": round(median(group["actual_changes"]), 3) if n else None,
+            "follow_through_rate_pct": round(group["follow_through"] / n * 100, 1) if n else None,
+            "rank_outcomes": rank_outcomes,
+        })
+
+    return {
+        "status": "evaluated" if evaluated_total else "awaiting_outcomes",
+        "matured_runs": len(runs),
+        "snapshot_printings": len(mover_snapshots),
+        "candidate_observations": entries_total,
+        "evaluated": evaluated_total,
+        "awaiting_maturity": awaiting_maturity,
+        "awaiting_price_observation": awaiting_price_observation,
+        "outcome_grace_days": 7,
+        "groups": results,
+        "note": "Each daily Market Movers entry is compared with the first usable same-finish price observation on or within seven days after its own 7-, 30-, or 90-day forward target. Follow-through means a gainer remains positive or a loser remains negative versus the snapshot price. These are realized historical continuation rates, not investment probabilities, executable returns, or proof of liquidity.",
     }

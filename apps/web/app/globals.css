@@ -674,3 +674,14 @@
 .market-refresh-note{margin:7px 0 12px}
 @media(max-width:760px){.market-coverage-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.market-coverage-strip{grid-template-columns:1fr 1fr;gap:7px}.market-coverage-strip>div{padding:10px}.market-coverage-strip b{font-size:16px}}
+
+
+.mover-evaluation-panel{margin:12px 0;padding:14px 16px;background:#0d1626;border-color:var(--line)}
+.mover-evaluation-panel>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;font-size:12px;font-weight:700;list-style:none}
+.mover-evaluation-panel>summary::-webkit-details-marker{display:none}
+.mover-evaluation-panel>summary small{color:var(--muted);font-size:10px;font-weight:500}
+.mover-evaluation-table-wrap{overflow-x:auto;margin-top:12px}
+.mover-evaluation-table{width:100%;border-collapse:collapse;min-width:520px;font-size:11px}
+.mover-evaluation-table th,.mover-evaluation-table td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.mover-evaluation-table th{color:var(--muted);font-weight:600}
+.mover-evaluation-note{margin:10px 0 0}

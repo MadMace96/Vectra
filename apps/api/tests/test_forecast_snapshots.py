@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import MARKET_FORECAST_MODEL_VERSION, get_forecast_snapshot_evaluation, router, snapshot_market_forecasts
+from app.market import MARKET_FORECAST_MODEL_VERSION, get_forecast_snapshot_evaluation, get_market_mover_snapshot_evaluation, router, snapshot_market_forecasts
 from app.models import ForecastSnapshot, ForecastSnapshotRun, PriceObservation, TrackedPrinting
 
 
@@ -470,13 +470,164 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(run.tracked_count, 2)
         self.assertEqual(run.forecast_ready_count, 2)
         self.assertEqual(run.snapshot_count, 2)
-        self.assertEqual(run.selection_policy, "top_15_upside_and_15_downside_impact_confidence")
+        self.assertEqual(run.selection_policy, "forecast_shortlist_plus_7_30_90d_market_movers")
         self.assertEqual(run.source_watermark.replace(tzinfo=timezone.utc), datetime(2026, 12, 22, 16, tzinfo=timezone.utc))
         self.assertEqual(len(snapshots), 2)
         self.assertEqual(snapshots[0].price_finish, "normal")
         self.assertEqual(snapshots[0].latest_price, Decimal("10.0000"))
         self.assertEqual(snapshots[0].feature_snapshot["change_7d_pct"], 5.0)
         self.assertEqual(snapshots[0].forecast_payload["news_catalysts"][0]["title"], "Example demand story")
+
+
+    def test_daily_snapshot_captures_mover_membership_without_treating_it_as_a_forecast(self):
+        forecast = self.forecast(self.printing_ids[0], "2026-12-22T16:00:00+00:00", 12.5)
+        mover = {
+            "printing_id": self.printing_ids[1],
+            "name": "Mover Only Card",
+            "as_of": "2026-12-22",
+            "price_finish": "normal",
+            "input_watermark": "2026-12-22T16:00:00+00:00",
+            "latest_price": 2.0,
+            "mover_change_pct": 35.0,
+            "mover_change_usd": 0.5,
+            "mover_start_price": 1.5,
+        }
+        payload = {
+            "tracked": 2,
+            "forecast_ready": 1,
+            "signals": [forecast],
+            "market_movers": {
+                "7d": {
+                    "gainers": [forecast | {"mover_change_pct": 20.0, "mover_change_usd": 2.0, "mover_start_price": 10.0}],
+                    "losers": [],
+                    "premium_gainers": [],
+                    "premium_losers": [],
+                },
+                "30d": {"gainers": [], "losers": [], "premium_gainers": [], "premium_losers": []},
+                "90d": {"gainers": [], "losers": [], "premium_gainers": [], "premium_losers": []},
+            },
+        }
+        payload["market_movers"]["7d"]["gainers"].append(mover)
+
+        with patch("app.market.build_market_signals_payload", return_value=payload):
+            result = snapshot_market_forecasts(self.db)
+
+        snapshots = list(self.db.scalars(
+            select(ForecastSnapshot).where(ForecastSnapshot.run_id == result["run_id"])
+        ).all())
+        by_id = {snapshot.scryfall_id: snapshot for snapshot in snapshots}
+
+        self.assertEqual(result["forecast_snapshots_added"], 1)
+        self.assertEqual(result["market_mover_printings_added"], 2)
+        self.assertEqual(len(snapshots), 2)
+        self.assertEqual(by_id[self.printing_ids[0]].feature_snapshot["snapshot_kind"], "forecast")
+        self.assertEqual(by_id[self.printing_ids[0]].feature_snapshot["market_mover_entries"][0]["rank"], 1)
+        self.assertEqual(by_id[self.printing_ids[1]].feature_snapshot["snapshot_kind"], "market_mover")
+        self.assertEqual(by_id[self.printing_ids[1]].signal, "market_mover")
+        self.assertEqual(by_id[self.printing_ids[1]].projected_change_pct, Decimal("0.000"))
+
+    def test_market_mover_forward_evaluation_uses_future_same_finish_price(self):
+        snapshot_date = date(2026, 12, 10)
+        captured_at = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        run = ForecastSnapshotRun(
+            snapshot_date=snapshot_date,
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=captured_at,
+            finished_at=captured_at,
+            status="completed",
+            tracked_count=1,
+            forecast_ready_count=0,
+            snapshot_count=1,
+            selection_policy="forecast_shortlist_plus_7_30_90d_market_movers",
+        )
+        self.db.add(run)
+        self.db.flush()
+        self.db.add(ForecastSnapshot(
+            run_id=run.id,
+            scryfall_id=self.printing_ids[0],
+            snapshot_at=captured_at,
+            as_of=snapshot_date,
+            price_finish="normal",
+            latest_price=Decimal("10"),
+            projected_price=Decimal("10"),
+            projected_change_pct=Decimal("0"),
+            confidence_pct=0,
+            signal="market_mover",
+            feature_snapshot={
+                "snapshot_kind": "market_mover",
+                "market_mover_entries": [{
+                    "period_days": 7,
+                    "segment": "ordinary",
+                    "direction": "gainers",
+                    "rank": 1,
+                    "change_pct": 30.0,
+                    "change_usd": 2.0,
+                    "start_price": 8.0,
+                }],
+            },
+            forecast_payload={},
+        ))
+        self.db.add(PriceObservation(
+            scryfall_id=self.printing_ids[0],
+            observed_on=date(2026, 12, 17),
+            captured_at=datetime(2026, 12, 17, 12, tzinfo=timezone.utc),
+            market_usd=Decimal("11"),
+            foil_usd=Decimal("99"),
+        ))
+        self.db.commit()
+
+        with patch("app.market.utc_now", return_value=datetime(2026, 12, 23, 12, tzinfo=timezone.utc)):
+            result = get_market_mover_snapshot_evaluation(limit_runs=90, db=self.db)
+
+        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["candidate_observations"], 1)
+        self.assertEqual(result["evaluated"], 1)
+        group = result["groups"][0]
+        self.assertEqual(group["follow_through_rate_pct"], 100.0)
+        self.assertEqual(group["mean_actual_change_pct"], 10.0)
+        self.assertEqual(group["rank_outcomes"][0]["rank_band"], "1-5")
+
+
+    def test_market_mover_only_snapshots_are_excluded_from_forecast_accuracy(self):
+        snapshot_date = date(2026, 10, 1)
+        captured_at = datetime(2026, 10, 1, 12, tzinfo=timezone.utc)
+        run = ForecastSnapshotRun(
+            snapshot_date=snapshot_date,
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=captured_at,
+            finished_at=captured_at,
+            status="completed",
+            tracked_count=1,
+            forecast_ready_count=0,
+            snapshot_count=1,
+            selection_policy="forecast_shortlist_plus_7_30_90d_market_movers",
+        )
+        self.db.add(run)
+        self.db.flush()
+        self.db.add(ForecastSnapshot(
+            run_id=run.id,
+            scryfall_id=self.printing_ids[0],
+            snapshot_at=captured_at,
+            as_of=snapshot_date,
+            price_finish="normal",
+            latest_price=Decimal("10"),
+            projected_price=Decimal("10"),
+            projected_change_pct=Decimal("0"),
+            confidence_pct=0,
+            signal="market_mover",
+            feature_snapshot={"snapshot_kind": "market_mover", "market_mover_entries": []},
+            forecast_payload={},
+        ))
+        self.db.commit()
+
+        with patch("app.market.utc_now", return_value=datetime(2026, 12, 23, 12, tzinfo=timezone.utc)):
+            result = get_forecast_snapshot_evaluation(limit_runs=90, db=self.db)
+
+        self.assertEqual(result["status"], "warming_up")
+        self.assertEqual(result["snapshots_considered"], 0)
+        self.assertEqual(result["evaluated"], 0)
 
 
 if __name__ == "__main__":

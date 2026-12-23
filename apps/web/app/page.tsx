@@ -44,6 +44,29 @@ type MarketCoverage = {
   price_observation_granularity: string;
   hourly_refresh_explanation: string;
 };
+type MarketMoverEvaluation = {
+  status: string;
+  matured_runs: number;
+  snapshot_printings: number;
+  candidate_observations: number;
+  evaluated: number;
+  awaiting_maturity: number;
+  awaiting_price_observation: number;
+  groups: Array<{
+    period_days: number;
+    segment: string;
+    direction: string;
+    snapshot_count: number;
+    evaluated: number;
+    awaiting_maturity: number;
+    awaiting_price_observation: number;
+    mean_actual_change_pct: number | null;
+    median_actual_change_pct: number | null;
+    follow_through_rate_pct: number | null;
+    rank_outcomes: Array<{ rank_band: string; candidate_count: number; mean_actual_change_pct: number; follow_through_rate_pct: number }>;
+  }>;
+  note: string;
+};
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
 type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null; breakout_backtest?: { status: string; printings_considered: number; printings_evaluated: number; printings_with_90d_outcomes?: number; candidate_observations: number; horizons: Record<"7" | "30" | "90", BreakoutHorizonEvaluation>; method: string } };
@@ -100,6 +123,7 @@ export default function Home() {
   const [premiumExitCandidates, setPremiumExitCandidates] = useState<MarketSignal[]>([]);
   const [marketMovers, setMarketMovers] = useState<Record<string, { gainers: MarketSignal[]; losers: MarketSignal[]; premium_gainers: MarketSignal[]; premium_losers: MarketSignal[] }>>({});
   const [marketCoverage, setMarketCoverage] = useState<MarketCoverage | null>(null);
+  const [moverEvaluation, setMoverEvaluation] = useState<MarketMoverEvaluation | null>(null);
   const [moverPeriod, setMoverPeriod] = useState<"7d" | "30d" | "90d">("7d");
   const [moverDirection, setMoverDirection] = useState<"gainers" | "losers">("gainers");
   const [showPremiumMovers, setShowPremiumMovers] = useState(false);
@@ -154,6 +178,7 @@ export default function Home() {
         setResearchStatus(result.research_status || "Research feed checked");
       })
       .catch((error) => { if (!cancelled) setForecastWarmup(error instanceof Error ? error.message : "Market analysis unavailable."); });
+    fetch("/api/market/movers/evaluation?limit_runs=90", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Market mover evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setMoverEvaluation(result as MarketMoverEvaluation); }).catch(() => {});
     fetch("/api/market/evaluation?days=183&limit=200&include_breakout_backtest=true", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Catalyst evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => {});
     return () => { cancelled = true; };
@@ -192,6 +217,18 @@ export default function Home() {
         <div><small>Eligible movers · {moverPeriod}</small><b>{marketCoverage.market_mover_eligible_by_period[moverPeriod].toLocaleString()}</b><span>Before top-15 gainers / losers are selected</span></div>
       </div> : null}
       {marketCoverage ? <p className="helper-text market-refresh-note">{marketCoverage.hourly_refresh_explanation}</p> : null}
+      {moverEvaluation ? <details className="panel mover-evaluation-panel">
+        <summary><span>Forward test · realized mover follow-through</span><small>{moverEvaluation.evaluated.toLocaleString()} outcomes · {moverEvaluation.candidate_observations.toLocaleString()} recorded candidates</small></summary>
+        {moverEvaluation.groups.length ? <div className="mover-evaluation-table-wrap"><table className="mover-evaluation-table">
+          <thead><tr><th>Window</th><th>Segment</th><th>Direction</th><th>Tested</th><th>Follow-through</th><th>Mean next move</th></tr></thead>
+          <tbody>{moverEvaluation.groups.map((group) => <tr key={group.period_days + "-" + group.segment + "-" + group.direction}>
+            <td>{group.period_days}d</td><td>{group.segment.replaceAll("_", " ")}</td><td>{group.direction}</td><td>{group.evaluated} / {group.snapshot_count}</td>
+            <td>{group.follow_through_rate_pct == null ? "Building" : group.follow_through_rate_pct.toFixed(1) + "%"}</td>
+            <td>{group.mean_actual_change_pct == null ? "—" : (group.mean_actual_change_pct > 0 ? "+" : "") + group.mean_actual_change_pct.toFixed(2) + "%"}</td>
+          </tr>)}</tbody>
+        </table></div> : <p className="helper-text">{moverEvaluation.note}</p>}
+        <p className="helper-text mover-evaluation-note">{moverEvaluation.awaiting_maturity.toLocaleString()} still aging into their forward window · {moverEvaluation.awaiting_price_observation.toLocaleString()} awaiting a usable future price. Follow-through is descriptive history, not an investment probability or proof of liquidity.</p>
+      </details> : null}
       <div className="mover-controls">
         <div className="mover-periods" role="group" aria-label="Mover period">
           {(["7d", "30d", "90d"] as const).map((period) => <button key={period} className={moverPeriod === period ? "mover-control active" : "mover-control"} onClick={() => setMoverPeriod(period)}>{period === "7d" ? "Weekly" : period === "30d" ? "Monthly" : "3 months"}</button>)}
