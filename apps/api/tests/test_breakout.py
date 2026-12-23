@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, select_breakout_candidates
+from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, score_cultural_evidence, select_breakout_candidates
 
 
 def signal(**overrides):
@@ -69,6 +69,25 @@ class BreakoutScoringTests(unittest.TestCase):
         low_risk = score_breakout_potential(signal(reprint_risk_score=5))
         high_risk = score_breakout_potential(signal(reprint_risk_score=90))
         self.assertGreater(low_risk["breakout_potential_score"], high_risk["breakout_potential_score"])
+
+    def test_cultural_evidence_scores_recent_fandom_and_collector_attention(self):
+        as_of = date(2026, 12, 22)
+        evidence = [
+            {"source": "youtube", "published_at": as_of - timedelta(days=1), "mention_count": 12, "engagement_count": 250, "sentiment": 0.8, "evidence_confidence": 0.9},
+            {"source": "reddit", "published_at": as_of - timedelta(days=2), "mention_count": 8, "engagement_count": 140, "sentiment": 0.6, "evidence_confidence": 0.8},
+            {"source": "news", "published_at": as_of - timedelta(days=14), "mention_count": 2, "engagement_count": 10, "sentiment": 0.2, "evidence_confidence": 0.7},
+        ]
+        result = score_cultural_evidence(evidence, as_of)
+        self.assertEqual(result["demand_evidence_status"], "verified")
+        self.assertEqual(result["demand_source_count_30d"], 3)
+        self.assertEqual(result["demand_mentions_7d"], 20)
+        self.assertGreater(result["demand_acceleration_score"], 0)
+        self.assertGreater(result["demand_acceleration_pct"], 0)
+
+    def test_no_cultural_evidence_does_not_invent_demand_score(self):
+        result = score_cultural_evidence([], date(2026, 12, 22))
+        self.assertIsNone(result["demand_acceleration_score"])
+        self.assertEqual(result["demand_evidence_status"], "unavailable")
 
     def test_walk_forward_breakout_backtest_reports_7_30_90_day_realized_returns(self):
         start = date(2026, 1, 1)
