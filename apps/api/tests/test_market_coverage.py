@@ -66,7 +66,7 @@ def test_market_coverage_handles_empty_universe_and_rejects_low_quality_movers()
 
 def test_market_analysis_windows_rotate_without_gaps_or_overlap():
     total = 6500
-    start = date(2026, 12, 24)
+    start = date(2026, 12, 23)
     windows = [
         market_analysis_window(total, start + timedelta(days=offset))
         for offset in range(4)
