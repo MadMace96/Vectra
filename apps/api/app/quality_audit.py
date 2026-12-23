@@ -48,8 +48,10 @@ def build_ingestion_quality_audit(
 
 
 def build_selection_quality_audit(payload: dict[str, Any], mover_snapshots: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    # `signals` is intentionally only the selected forecast shortlist; full-window coverage is separate.
     signals = payload.get("signals") or []
-    counts = Counter()
+    coverage = payload.get("market_coverage") or {}
+    counts = Counter(payload.get("insufficient_data_reasons") or {})
     for item in signals:
         if item.get("latest_price") is None:
             counts["missing_price"] += 1
@@ -102,6 +104,14 @@ def build_selection_quality_audit(payload: dict[str, Any], mover_snapshots: dict
                 "quality_score": row.get("price_data_quality_score"),
                 "spike_anomaly": bool(row.get("price_spike_anomaly")),
                 "impact_score": row.get("impact_score"),
+                "rank_basis": "percentage movement only; descending for gainers and ascending for losers",
+                "eligibility_checks": {
+                    "fresh_price": int(row.get("price_observation_age_days") or 0) <= 3,
+                    "quality_floor": float(row.get("price_data_quality_score") or 0) >= 65,
+                    "no_spike_anomaly": not bool(row.get("price_spike_anomaly")),
+                    "minimum_observations": int(row.get("price_observations_7d" if period == "7d" else "price_observations_30d") or 0) >= (3 if period == "7d" else 7 if period == "30d" else 15),
+                    "minimum_90d_history": period != "90d" or int(row.get("history_days") or 0) >= 80,
+                },
             })
         lanes.append({
             "period": period,
@@ -109,22 +119,28 @@ def build_selection_quality_audit(payload: dict[str, Any], mover_snapshots: dict
             "segment": segment,
             "candidate_count": len(rows),
             "duplicate_oracle_count": len(duplicate_oracles),
+            "ranking_rule": "percentage movement only; dollar impact is recorded but is not a ranking input",
             "top_candidates": candidates,
         })
 
-    eligible = sum(1 for item in signals if item.get("latest_price") is not None
-                   and int(item.get("price_observation_age_days") or 0) <= 3
-                   and float(item.get("price_data_quality_score") or 0) >= 65
-                   and not item.get("price_spike_anomaly"))
-    score = round(eligible / len(signals) * 100) if signals else 0
+    eligible_by_period = coverage.get("market_mover_eligible_by_period") or {}
+    analyzed = int(coverage.get("analyzed_printings") or payload.get("tracked") or 0)
+    quality_pass = int(coverage.get("printings_passing_quality_floor") or 0)
+    fresh_count = int(coverage.get("printings_with_fresh_price") or 0)
+    if not analyzed:
+        findings.append({"code": "NO_ANALYZED_PRINTINGS", "severity": "warning", "detail": "The current rotating market-analysis window contains no analyzed printings."})
+    score = round(quality_pass / analyzed * 100) if analyzed else 0
     status = "warning" if findings else "pass"
     return {
         "audit_version": "selection-quality-v1",
         "status": status,
-        "score": score,
-        "analyzed_printings": len(signals),
-        "eligible_by_freshness_quality_and_anomaly_gates": eligible,
-        "candidate_counts": dict(counts),
+        "data_quality_score": score,
+        "analyzed_printings": analyzed,
+        "printings_passing_quality_floor": quality_pass,
+        "printings_with_fresh_price": fresh_count,
+        "eligible_mover_counts_by_period": eligible_by_period,
+        "forecast_ready_printings": int(coverage.get("forecast_ready_printings") or 0),
+        "insufficient_data_reasons": dict(counts),
         "lanes": lanes,
         "findings": findings,
         "improvement_policy": "Candidate reasons are preserved for review. Ranking changes require matured forward outcomes, matched baselines, adequate sample sizes, and a separate versioned backtest; no automatic production self-modification.",
