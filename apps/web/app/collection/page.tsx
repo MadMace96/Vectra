@@ -81,6 +81,7 @@ export default function CollectionPage() {
     // without requiring a manual refresh button or exposing sync internals.
     (async () => {
       try {
+        const refreshedRows: Printing[] = [];
         for (let offset = 0; offset < cards.length; offset += 75) {
           const batch = cards.slice(offset, offset + 75);
           const ids = batch.map((card) => card.printing?.id).filter((id): id is string => !!id);
@@ -94,16 +95,17 @@ export default function CollectionPage() {
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || "Market quote refresh failed.");
           if (cancelled) return;
-          const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
-          const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
-          const byName = new Map(rows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
+          if (Array.isArray(result.cards)) refreshedRows.push(...result.cards as Printing[]);
+        }
+        if (!cancelled) {
+          const byId = new Map(refreshedRows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
+          const byName = new Map(refreshedRows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
+          localStorage.setItem(PRICE_REFRESH_DAY_KEY, today);
           setCards((current) => current.map((card) => {
-            if (!batch.some((item) => item.name === card.name)) return card;
             const updated = card.printing?.id ? byId.get(card.printing.id) : undefined;
             return { ...card, printing: updated || byName.get(card.name) || card.printing, metadataLoaded: true };
           }));
         }
-        if (!cancelled) localStorage.setItem(PRICE_REFRESH_DAY_KEY, today);
       } catch {
         // No blocking UI: a later visit retries because the daily marker is not written.
         lastPriceRefreshDay.current = "";
