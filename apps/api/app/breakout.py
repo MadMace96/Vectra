@@ -102,7 +102,6 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     if anomalous:
         score *= 0.10
 
-    tier = "early_attention" if early_attention else "strong" if score >= 65 else "developing" if score >= 45 else "emerging" if score >= 25 else "low_evidence"
     early_attention = (
         segment == "ordinary"
         and ORDINARY_BREAKOUT_MIN_PRICE <= price <= ORDINARY_BREAKOUT_MAX_PRICE
@@ -117,6 +116,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         and confidence >= 45
         and momentum_score < 35
     )
+    tier = "early_attention" if early_attention else "strong" if score >= 65 else "developing" if score >= 45 else "emerging" if score >= 25 else "low_evidence"
     eligible = (
         segment == "ordinary"
         and ORDINARY_BREAKOUT_MIN_PRICE <= price <= ORDINARY_BREAKOUT_MAX_PRICE
