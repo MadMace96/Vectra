@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backup import database_connection, pgpass_escape, sha256_file, verify_uploaded_object
 
@@ -36,7 +36,7 @@ class BackupUtilityTests(unittest.TestCase):
                 database_connection()
 
     def test_pgpass_escapes_colons_and_backslashes(self):
-        self.assertEqual(pgpass_escape(r"abc:def\\ghi"), r"abc\\:def\\\\ghi")
+        self.assertEqual(pgpass_escape(r"abc:def\\ghi"), r"abc\:def\\\\ghi")
 
     def test_sha256_file_returns_digest_and_size(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -49,7 +49,7 @@ class BackupUtilityTests(unittest.TestCase):
 
     def test_r2_readback_verification_checks_size_and_checksum(self):
         payload = b"verified-backup"
-        client = unittest.mock.Mock()
+        client = Mock()
         client.head_object.return_value = {"ContentLength": len(payload)}
         client.get_object.return_value = {"Body": BytesIO(payload)}
 
