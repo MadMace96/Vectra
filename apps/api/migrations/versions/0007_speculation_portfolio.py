@@ -24,6 +24,8 @@ def upgrade() -> None:
         sa.Column("acquisition_type", sa.String(length=24), nullable=False),
         sa.Column("cash_basis", sa.Numeric(14, 2), nullable=False, server_default="0"),
         sa.Column("credit_basis", sa.Numeric(14, 2), nullable=False, server_default="0"),
+        sa.Column("cash_basis_remaining", sa.Numeric(14, 2), nullable=False, server_default="0"),
+        sa.Column("credit_basis_remaining", sa.Numeric(14, 2), nullable=False, server_default="0"),
         sa.Column("notes", sa.Text(), nullable=False, server_default=""),
         sa.Column("status", sa.String(length=16), nullable=False, server_default="open"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
@@ -42,6 +44,8 @@ def upgrade() -> None:
         sa.Column("credit_amount", sa.Numeric(14, 2), nullable=False, server_default="0"),
         sa.Column("market_value", sa.Numeric(14, 2), nullable=False, server_default="0"),
         sa.Column("fee_amount", sa.Numeric(14, 2), nullable=False, server_default="0"),
+        sa.Column("basis_cash", sa.Numeric(14, 2), nullable=False, server_default="0"),
+        sa.Column("basis_credit", sa.Numeric(14, 2), nullable=False, server_default="0"),
         sa.Column("notes", sa.Text(), nullable=False, server_default=""),
     )
     op.create_index("ix_portfolio_transactions_transaction_type", "portfolio_transactions", ["transaction_type"])
