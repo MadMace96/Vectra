@@ -221,8 +221,14 @@ async def collect_market_youtube_signals(
             results.append(await collect_youtube_attention(db, candidate["oracle_id"], days=30))
         except HTTPException as exc:
             errors.append({"card": candidate.get("name"), "status_code": exc.status_code, "detail": exc.detail})
-            if exc.status_code == 503:
+            if exc.status_code in {502, 503}:
                 break
+        except httpx.TimeoutException:
+            errors.append({"card": candidate.get("name"), "status_code": 504, "detail": "YouTube request timed out."})
+            break
+        except httpx.RequestError:
+            errors.append({"card": candidate.get("name"), "status_code": 502, "detail": "Could not reach YouTube."})
+            break
     return {
         "status": "partial" if errors else "completed",
         "candidates_checked": len(results) + len(errors),
