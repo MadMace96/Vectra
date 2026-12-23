@@ -41,6 +41,37 @@ class HistoricalAuditTests(unittest.TestCase):
         self.assertEqual({item["price_segment"] for item in moves}, {"under_1", "1_to_5"})
         self.assertEqual(sorted(item["change_pct"] for item in moves), [-40.0, 100.0])
 
+    def test_event_cap_preserves_multiple_price_segments(self):
+        series = {
+            "cheap-a": {
+                "name": "Cheap A",
+                "points": [
+                    {"date": "2026-01-01", "price": 0.50},
+                    {"date": "2026-01-08", "price": 2.00},
+                ],
+            },
+            "cheap-b": {
+                "name": "Cheap B",
+                "points": [
+                    {"date": "2026-02-01", "price": 0.50},
+                    {"date": "2026-02-08", "price": 2.00},
+                ],
+            },
+            "mid": {
+                "name": "Mid Price",
+                "points": [
+                    {"date": "2026-03-01", "price": 10.00},
+                    {"date": "2026-03-08", "price": 15.00},
+                ],
+            },
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30, max_events=2,
+        )
+        self.assertEqual(len(moves), 2)
+        self.assertEqual({item["price_segment"] for item in moves}, {"under_1", "5_to_20"})
+
     def test_suppresses_overlapping_windows_for_same_printing(self):
         series = {
             "card": {
