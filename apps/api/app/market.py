@@ -1556,14 +1556,8 @@ def get_historical_market_move_audit(
     ) or 0)
     tracked = list(db.scalars(tracked_query).all())
     printing_ids = [item.scryfall_id for item in tracked]
-    series_by_printing: dict[str, dict[str, Any]] = {
-        item.scryfall_id: {
-            "name": item.name,
-            "set_code": item.set_code,
-            "points": [],
-        }
-        for item in tracked
-    }
+    tracked_by_id = {item.scryfall_id: item for item in tracked}
+    series_by_printing: dict[str, dict[str, Any]] = {}
     price_points_loaded = 0
     if printing_ids:
         price_rows = db.scalars(
@@ -1573,7 +1567,7 @@ def get_historical_market_move_audit(
                 ExternalPriceObservation.vendor == "tcgplayer",
                 ExternalPriceObservation.price_type == "retail",
                 ExternalPriceObservation.currency == "USD",
-                ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil")),
+                ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
                 ExternalPriceObservation.observed_on >= cutoff,
                 ExternalPriceObservation.observed_on <= as_of,
                 ExternalPriceObservation.raw_price > 0,
@@ -1586,7 +1580,17 @@ def get_historical_market_move_audit(
             .execution_options(yield_per=1000)
         )
         for row in price_rows:
-            series_by_printing[row.scryfall_id]["points"].append({
+            canonical_finish = "normal" if row.finish in ("normal", "nonfoil", "non-foil") else row.finish
+            series_key = f"{row.scryfall_id}:{canonical_finish}"
+            printing = tracked_by_id[row.scryfall_id]
+            series = series_by_printing.setdefault(series_key, {
+                "printing_id": row.scryfall_id,
+                "name": printing.name,
+                "set_code": printing.set_code,
+                "finish": canonical_finish,
+                "points": [],
+            })
+            series["points"].append({
                 "date": row.observed_on,
                 "price": row.raw_price,
                 "finish": row.finish,
@@ -1665,15 +1669,28 @@ def get_historical_market_move_audit(
         for point in item["points"]
     ]
     unique_history_dates = {
-        printing_id: sorted({point["date"] for point in item["points"]})
-        for printing_id, item in series_by_printing.items()
+        series_key: sorted({point["date"] for point in item["points"]})
+        for series_key, item in series_by_printing.items()
     }
-    history_spans = [
-        (dates[-1] - dates[0]).days
-        for dates in unique_history_dates.values()
+    series_spans = {
+        series_key: (dates[-1] - dates[0]).days
+        for series_key, dates in unique_history_dates.items()
         if len(dates) >= 2
-    ]
-    printings_with_history = sum(1 for dates in unique_history_dates.values() if len(dates) >= 2)
+    }
+    printing_spans: dict[str, int] = {}
+    for series_key, span in series_spans.items():
+        printing_id = str(series_by_printing[series_key]["printing_id"])
+        printing_spans[printing_id] = max(printing_spans.get(printing_id, 0), span)
+    history_spans = list(printing_spans.values())
+    printings_with_history = len(printing_spans)
+    printings_with_history_by_finish = {
+        finish: len({
+            str(item["printing_id"])
+            for series_key, item in series_by_printing.items()
+            if item.get("finish") == finish and series_key in series_spans
+        })
+        for finish in ("normal", "foil", "etched")
+    }
     report.update({
         "universe_scope": "active tracked market printings only",
         "total_active_market_printings": total_active_market_printings,
@@ -1681,6 +1698,11 @@ def get_historical_market_move_audit(
         "sampled_market_universe_pct": round(len(tracked) / total_active_market_printings * 100, 1) if total_active_market_printings else 100.0,
         "printings_with_price_history": printings_with_history,
         "printings_without_usable_history": max(0, len(tracked) - printings_with_history),
+        "printings_with_price_history_by_finish": printings_with_history_by_finish,
+        "price_series_with_history": len(series_spans),
+        "price_series_with_90d_history_span": sum(1 for span in series_spans.values() if span >= 90),
+        "price_series_with_180d_history_span": sum(1 for span in series_spans.values() if span >= 180),
+        "price_series_with_365d_history_span": sum(1 for span in series_spans.values() if span >= 365),
         "printings_with_90d_history_span": sum(1 for span in history_spans if span >= 90),
         "printings_with_180d_history_span": sum(1 for span in history_spans if span >= 180),
         "printings_with_365d_history_span": sum(1 for span in history_spans if span >= 365),
@@ -1691,7 +1713,7 @@ def get_historical_market_move_audit(
         "known_driver_matches": sum(1 for item in enriched if item.get("driver_evidence_status") == "known_before_move"),
         "retrospective_driver_matches": sum(1 for item in enriched if item.get("driver_evidence_status") == "retrospective_leads_only"),
         "no_archived_driver_match": sum(1 for item in enriched if item.get("driver_evidence_status") == "no_archived_driver_match"),
-        "price_source_policy": "TCGplayer USD retail normal/nonfoil historical series only; foil and etched are excluded from this first pass.",
+        "price_source_policy": "TCGplayer USD retail historical series for normal/nonfoil, foil, and etched finishes; each finish is analyzed separately.",
         "event_list_note": "The event list and spike/dip counts are capped by max_events and represent the largest returned moves, not a census of every movement.",
         "events": enriched,
     })
