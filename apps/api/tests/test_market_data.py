@@ -75,7 +75,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(captured["printing_ids"], ["printing-b"])
         self.assertEqual(payload["market_universe"], 1)
         self.assertEqual(payload["user_tracked"], 1)
-        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0})
+        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0, "breakout": 0, "breakout_provisional": 0, "premium_collector": 0})
 
     def test_groups_ordered_history_for_multiple_printings(self):
         grouped = load_price_history_by_printing(
