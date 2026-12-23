@@ -47,14 +47,15 @@ MARKET_UNIVERSE_QUERIES = (
     {"q": "game:paper usd>=3", "order": "usd", "dir": "desc"},
     # Recent releases: no price floor, so newly playable cards and cards
     # without a posted market price still enter the catalog for monitoring.
-    {"q": "game:paper released:>$RECENT_RELEASE_CUTOFF", "order": "released", "dir": "desc", "pages": 6},
+    {"q": "game:paper released:>$RECENT_RELEASE_CUTOFF", "order": "released", "dir": "desc", "pages": 8},
     # Sub-dollar cards: surface inexpensive Commander-relevant breakout seeds.
-    {"q": "game:paper usd<1", "order": "edhrec", "dir": "desc", "pages": 3},
+    {"q": "game:paper usd<1", "order": "edhrec", "dir": "desc", "pages": 5},
 )
 # Most lanes stay deliberately bounded; recent releases and sub-dollar
 # Commander cards receive deeper pagination to reduce discovery blind spots.
-MARKET_UNIVERSE_PAGES_PER_QUERY = 2
+MARKET_UNIVERSE_PAGES_PER_QUERY = 4
 RECENT_RELEASE_LOOKBACK_DAYS = 365
+MARKET_ANALYSIS_WINDOW_SIZE = 2000
 MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v7"
 
 
@@ -85,6 +86,21 @@ def decimal_price(value: Any) -> Decimal | None:
         return parsed if parsed.is_finite() and parsed >= 0 else None
     except (InvalidOperation, ValueError):
         return None
+
+def market_analysis_window(total_market_printings: int, as_of: date, page_size: int = MARKET_ANALYSIS_WINDOW_SIZE) -> dict[str, int]:
+    """Choose a deterministic rotating slice so large universes are covered over successive days."""
+    total = max(0, int(total_market_printings))
+    size = max(1, int(page_size))
+    window_count = max(1, math.ceil(total / size))
+    window_index = (as_of.toordinal() - 1) % window_count
+    return {
+        "window_size": size,
+        "window_count": window_count,
+        "window_index": window_index,
+        "offset": window_index * size,
+        "window_printings": min(size, max(0, total - window_index * size)),
+    }
+
 
 def summarize_market_coverage(total_market_printings: int, analyzed_signals: list[dict[str, Any]], forecasts: list[dict[str, Any]]) -> dict[str, Any]:
     """Expose the actual breadth and price-quality gates behind Market Movers."""
@@ -128,7 +144,7 @@ def summarize_market_coverage(total_market_printings: int, analyzed_signals: lis
         "printings_without_spike_anomaly": anomaly_free,
         "forecast_ready_printings": len(forecasts),
         "market_mover_eligible_by_period": eligible,
-        "analysis_limit": 2000,
+        "analysis_limit": MARKET_ANALYSIS_WINDOW_SIZE,
         "price_observation_granularity": "daily",
         "hourly_refresh_explanation": "Hourly ingestion refreshes the current day's price row; it does not create 24 independent daily observations. Market Movers change when the upstream price value changes or a card crosses an eligibility/ranking threshold.",
     }
@@ -1609,14 +1625,20 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             TrackedPrinting.scope == "market",
         )
     ) or 0)
+    analysis_window = market_analysis_window(total_market_printings, as_of_date)
     tracked = list(db.scalars(
         select(TrackedPrinting)
         .where(
             TrackedPrinting.active.is_(True),
             TrackedPrinting.scope == "market",
         )
-        .order_by(TrackedPrinting.last_seen_at.desc())
-        .limit(2000)
+        # last_seen_at is refreshed for every discovered row during ingestion,
+        # so it cannot fairly order a large universe. Stable creation ordering
+        # plus a daily rotating offset prevents the same first 2,000 IDs from
+        # monopolizing analysis forever while keeping each request bounded.
+        .order_by(TrackedPrinting.created_at.desc(), TrackedPrinting.scryfall_id.asc())
+        .offset(analysis_window["offset"])
+        .limit(analysis_window["window_size"])
     ).all())
     signals = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
@@ -1727,6 +1749,17 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     ) or 0)
     forecasts = [item for item in signals if item.get("status") == "forecast"]
     market_coverage = summarize_market_coverage(total_market_printings, signals, forecasts)
+    market_coverage.update({
+        "analysis_window_index": analysis_window["window_index"] + 1,
+        "analysis_window_count": analysis_window["window_count"],
+        "analysis_window_printings": analysis_window["window_printings"],
+        "analysis_window_offset": analysis_window["offset"],
+        "analysis_rotation_explanation": (
+            "The market universe is analyzed in deterministic daily windows of up to 2,000 printings. "
+            "Newer discoveries are analyzed first; older catalog slices rotate through subsequent days. "
+            "Each active printing receives a turn within one rotation cycle; coverage percentages in this response describe only the current window."
+        ),
+    })
     insufficient_reasons: dict[str, int] = {}
     for item in signals:
         if item.get("status") != "forecast":

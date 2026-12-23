@@ -23,9 +23,9 @@ class MarketUniverseCoverageTests(unittest.TestCase):
         recent = next(item for item in MARKET_UNIVERSE_QUERIES if "$RECENT_RELEASE_CUTOFF" in item["q"])
         sub_dollar = next(item for item in MARKET_UNIVERSE_QUERIES if "usd<1" in item["q"])
         self.assertNotIn("usd>=", recent["q"])
-        self.assertEqual(recent["pages"], 6)
-        self.assertEqual(sub_dollar["pages"], 3)
-        self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 2)
+        self.assertEqual(recent["pages"], 8)
+        self.assertEqual(sub_dollar["pages"], 5)
+        self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 4)
         self.assertEqual(RECENT_RELEASE_LOOKBACK_DAYS, 365)
         self.assertEqual(len(queries), 9)
 

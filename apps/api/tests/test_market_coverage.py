@@ -1,4 +1,6 @@
-from app.market import summarize_market_coverage
+from datetime import date, timedelta
+
+from app.market import market_analysis_window, summarize_market_coverage
 
 
 def test_market_coverage_reports_universe_gap_and_daily_refresh_behavior():
@@ -59,3 +61,34 @@ def test_market_coverage_handles_empty_universe_and_rejects_low_quality_movers()
     result = summarize_market_coverage(1, [low_quality], [low_quality])
     assert result["printings_passing_quality_floor"] == 0
     assert result["market_mover_eligible_by_period"] == {"7d": 0, "30d": 0, "90d": 0}
+
+
+
+def test_market_analysis_windows_rotate_without_gaps_or_overlap():
+    total = 6500
+    start = date(2026, 12, 23)
+    windows = [
+        market_analysis_window(total, start + timedelta(days=offset))
+        for offset in range(4)
+    ]
+
+    assert [item["offset"] for item in windows] == [0, 2000, 4000, 6000]
+    assert [item["window_printings"] for item in windows] == [2000, 2000, 2000, 500]
+    assert all(item["window_count"] == 4 for item in windows)
+    assert [item["window_index"] for item in windows] == [0, 1, 2, 3]
+
+
+def test_market_analysis_window_handles_empty_and_invalid_page_size():
+    empty = market_analysis_window(0, date(2026, 12, 23))
+    assert empty == {
+        "window_size": 2000,
+        "window_count": 1,
+        "window_index": 0,
+        "offset": 0,
+        "window_printings": 0,
+    }
+
+    one = market_analysis_window(25, date(2026, 12, 23), page_size=0)
+    assert one["window_size"] == 1
+    assert one["window_count"] == 25
+    assert one["window_printings"] == 1
