@@ -72,7 +72,8 @@ Production infrastructure currently uses Railway for the API and database. The w
 - The market-driver evidence ledger is a foundation; not every dimension is populated with recurring, representative data, and those observations are not automatically included in the price forecast.
 - Catalyst associations are hypotheses and retrospective correlations, not causal proof.
 - Collection quantities and selected printings currently include browser-local state; they should not be represented as account-synced until authentication and server-side ownership are implemented.
-- The trading-ledger and exit-optimization product direction is specified in `docs/speculation-system.md`; do not claim unimplemented screens, APIs, or accounting flows are live.
+- A first functional speculation portfolio slice now exists on this branch: lot-level acquisitions, partial online exits, LGS credit trade-ins, direct card-for-card basis transfers, store-credit wallet entries, exit quotes, and exact-printing price/sell-signal matching. It is not deployed until production review and validation are complete.
+- Full strategy automation, account-level isolation, unequal-value trade cash adjustments, explicit credit redemption, verified marketplace fee schedules, and complete trading-cycle backtests remain future work.
 
 ## Development and validation
 
