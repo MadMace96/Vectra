@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 
 
 def signal(**overrides):
