@@ -1576,7 +1576,8 @@ def get_historical_market_move_audit(
                 ExternalPriceObservation.observed_on.asc(),
                 ExternalPriceObservation.finish.asc(),
             )
-        ).all()
+            .execution_options(yield_per=1000)
+        )
         for row in price_rows:
             series_by_printing[row.scryfall_id]["points"].append({
                 "date": row.observed_on,
@@ -1584,7 +1585,7 @@ def get_historical_market_move_audit(
                 "finish": row.finish,
                 "provider": row.provider,
             })
-        price_points_loaded = len(price_rows)
+            price_points_loaded += 1
 
     moves = detect_historical_price_moves(
         series_by_printing,
@@ -1625,6 +1626,16 @@ def get_historical_market_move_audit(
         window_days=window_days,
         min_move_pct=min_move_pct,
     )
+    all_observation_dates = [
+        point["date"]
+        for item in series_by_printing.values()
+        for point in item["points"]
+    ]
+    history_spans = [
+        (max(point["date"] for point in item["points"]) - min(point["date"] for point in item["points"])).days
+        for item in series_by_printing.values()
+        if len(item["points"]) >= 2
+    ]
     report.update({
         "universe_scope": "active tracked market printings only",
         "requested_printing_limit": limit,
@@ -1634,8 +1645,14 @@ def get_historical_market_move_audit(
         "printings_without_usable_history": sum(
             1 for item in series_by_printing.values() if len(item["points"]) < 2
         ),
+        "printings_with_90d_history_span": sum(1 for span in history_spans if span >= 90),
+        "printings_with_180d_history_span": sum(1 for span in history_spans if span >= 180),
+        "printings_with_365d_history_span": sum(1 for span in history_spans if span >= 365),
+        "earliest_price_observation": min(all_observation_dates).isoformat() if all_observation_dates else None,
+        "latest_price_observation": max(all_observation_dates).isoformat() if all_observation_dates else None,
         "news_events_checked": len(news_events),
         "price_source_policy": "TCGplayer USD retail normal/nonfoil historical series only; foil and etched are excluded from this first pass.",
+        "event_list_note": "The event list and spike/dip counts are capped by max_events and represent the largest returned moves, not a census of every movement.",
         "events": enriched,
     })
     return report
