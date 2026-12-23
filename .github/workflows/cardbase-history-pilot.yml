@@ -2,6 +2,13 @@ name: MTGJSON history expansion
 
 # Import a bounded cohort weekly; manual dispatch is available for controlled runs.
 on:
+  # Run one bounded market-history cohort when this workflow is deliberately
+  # updated, so a newly expanded market universe can be seeded without waiting
+  # for the next weekly schedule. Subsequent imports remain weekly/manual.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cardbase-history-pilot.yml"
   schedule:
     - cron: "30 3 * * 1"
   workflow_dispatch:
