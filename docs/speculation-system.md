@@ -113,3 +113,18 @@ The dashboard should summarize the buy queue, sell queue, portfolio exposure, av
 - Never fabricate sales volume, liquidity, supply, or catalyst causation.
 - Never let thinly traded premium/serialized printings dominate ordinary playable-card opportunity rankings.
 - Never let one percentage metric dominate absolute dollars, risk, liquidity, and execution constraints.
+## 8. Implemented portfolio foundation (feature branch)
+
+The first working portfolio slice is implemented in the speculation-first branch:
+
+- `apps/api/app/portfolio_models.py` defines acquisition lots, append-only portfolio transactions, and an append-only store-credit wallet ledger.
+- `apps/api/app/portfolio.py` exposes token-protected endpoints for summary, positions, lots, exits, direct trades, transaction history, credit history, and exit quotes.
+- `apps/api/migrations/versions/0007_speculation_portfolio.py` adds the persistent tables.
+- `apps/web/app/portfolio/page.tsx` provides the portfolio workspace; the dashboard links to it.
+- Position market values are joined by exact Scryfall printing ID to the latest available USD market observation. Unlinked or unpriced lots are explicitly shown as unpriced rather than guessed.
+- Acquisitions preserve original and remaining cash/credit basis. Partial sales and trade-ins allocate basis proportionally; final exits consume the remaining basis to avoid rounding residue.
+- Online exits record net cash after entered fees. LGS trade-ins issue store credit at the entered rate (60% default in the UI, 70% alternate). Store-credit purchases debit the wallet; a 15% promotion is applied to purchasing-power comparisons only when the user confirms eligibility.
+- Direct card-for-card trades carry the outgoing lot's allocated basis into the incoming lot and recognize no profit at the exchange itself.
+- Owned-position sell alerts are matched only when the portfolio lot has an exact printing ID that matches a market sell signal.
+
+This is a first functional ledger, not yet the complete end-to-end trading system. Remaining work includes automated buy/sell recommendation ranking against portfolio exposure, robust fair-value/cash-adjustment support for unequal direct trades, explicit store-credit redemption workflows, account-level user isolation/authentication, verified channel-specific fee schedules, and walk-forward strategy evaluation based on actual executions. No profitability claim is made. The API requires the existing `VECTRA_API_TOKEN`; the web app proxies requests server-side.
