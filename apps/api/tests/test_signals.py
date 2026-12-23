@@ -51,6 +51,23 @@ class PriceSignalTests(unittest.TestCase):
         self.assertIsNone(result["change_30d_pct"])
         self.assertIsNotNone(result["change_90d_pct"])
 
+    def test_missing_seven_day_anchor_does_not_crash_when_thirty_day_trend_exists(self):
+        today = date(2026, 12, 22)
+        points = [
+            {"date": today - timedelta(days=30), "price": 10.0},
+            {"date": today - timedelta(days=25), "price": 10.4},
+            {"date": today - timedelta(days=20), "price": 10.8},
+            {"date": today - timedelta(days=15), "price": 11.2},
+            {"date": today - timedelta(days=12), "price": 11.5},
+            {"date": today - timedelta(days=11), "price": 11.6},
+            {"date": today, "price": 12.0},
+        ]
+        result = evaluate_price_series("Sparse Short-Term Anchor", points, today)
+        self.assertEqual(result["status"], "forecast")
+        self.assertIsNone(result["change_7d_pct"])
+        self.assertIsNotNone(result["change_30d_pct"])
+        self.assertTrue(any("7-day momentum unavailable" in driver for driver in result["drivers"]))
+
     def test_ninety_day_trend_is_reported_when_history_supports_it(self):
         today = date(2026, 12, 21)
         points = [
