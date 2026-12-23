@@ -665,3 +665,12 @@
 .portfolio-credit-form input{min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:#0b1524;color:var(--text);font:inherit;font-size:12px}
 @media(max-width:800px){.portfolio-credit-form{grid-template-columns:1fr 1fr}.portfolio-credit-form>div{grid-column:1/-1}}
 @media(max-width:460px){.portfolio-credit-form{grid-template-columns:1fr}.portfolio-credit-form>div{grid-column:auto}}
+
+
+.market-coverage-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0 6px}
+.market-coverage-strip>div{display:grid;gap:5px;min-width:0;padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:#0d1626}
+.market-coverage-strip small,.market-coverage-strip span{color:var(--muted);font-size:10px;line-height:1.45}
+.market-coverage-strip b{font-size:19px;font-weight:750}
+.market-refresh-note{margin:7px 0 12px}
+@media(max-width:760px){.market-coverage-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.market-coverage-strip{grid-template-columns:1fr 1fr;gap:7px}.market-coverage-strip>div{padding:10px}.market-coverage-strip b{font-size:16px}}
