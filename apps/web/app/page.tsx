@@ -24,7 +24,9 @@ type MarketSignal = {
   breakout_attention_score?: number; breakout_attention_status?: string;
   cultural_evidence_count_30d?: number; cultural_source_count_30d?: number; cultural_mentions_7d?: number;
   dip_recovery_score?: number; dip_recovery_eligible?: boolean; dip_recovery_status?: string; dip_recovery_pullback_pct?: number; dip_recovery_reason?: string;
-  spike_exit_score?: number; spike_exit_eligible?: boolean; spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
+  spike_exit_score?: number; spike_exit_eligible?: boolean;
+  mover_period_days?: number; mover_change_pct?: number; mover_start_price?: number; mover_change_usd?: number;
+  price_data_quality_score?: number; price_spike_anomaly?: boolean;; spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
@@ -80,6 +82,10 @@ export default function Home() {
   const [dipCandidates, setDipCandidates] = useState<MarketSignal[]>([]);
   const [spikeExitCandidates, setSpikeExitCandidates] = useState<MarketSignal[]>([]);
   const [premiumExitCandidates, setPremiumExitCandidates] = useState<MarketSignal[]>([]);
+  const [marketMovers, setMarketMovers] = useState<Record<string, { gainers: MarketSignal[]; losers: MarketSignal[]; premium_gainers: MarketSignal[]; premium_losers: MarketSignal[] }>>({});
+  const [moverPeriod, setMoverPeriod] = useState<"7d" | "30d" | "90d">("7d");
+  const [moverDirection, setMoverDirection] = useState<"gainers" | "losers">("gainers");
+  const [showPremiumMovers, setShowPremiumMovers] = useState(false);
   const [forecastWarmup, setForecastWarmup] = useState("");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
@@ -102,6 +108,7 @@ export default function Home() {
         if (cancelled) return;
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
+        setMarketMovers(result.market_movers && typeof result.market_movers === "object" ? result.market_movers : {});
         const groups = result.opportunity_groups && typeof result.opportunity_groups === "object" ? result.opportunity_groups : {};
         setBreakoutSignals(Array.isArray(groups.breakout) ? groups.breakout as MarketSignal[] : []);
         setProvisionalBreakouts(Array.isArray(groups.breakout_provisional) ? groups.breakout_provisional as MarketSignal[] : []);
@@ -157,6 +164,35 @@ export default function Home() {
         <div><b>{spikes + drops}</b><span>Market signals</span></div>
       </div>
     </section>
+    <section className="market-movers-section">
+      <div className="dashboard-section-head"><div><div className="eyebrow">What actually moved</div><h2>Market movers</h2></div></div>
+      <p className="market-scope-note">Realized TCGplayer market-price changes, not predictions. Ranked by percentage movement; dollar change and start/end prices are shown for context. Thin, stale or anomalous price histories are filtered out. Premium treatments are kept separate.</p>
+      <div className="mover-controls">
+        <div className="mover-periods" role="group" aria-label="Mover period">
+          {(["7d", "30d", "90d"] as const).map((period) => <button key={period} className={moverPeriod === period ? "mover-control active" : "mover-control"} onClick={() => setMoverPeriod(period)}>{period === "7d" ? "Weekly" : period === "30d" ? "Monthly" : "3 months"}</button>)}
+        </div>
+        <div className="mover-periods" role="group" aria-label="Mover direction">
+          <button className={moverDirection === "gainers" ? "mover-control active" : "mover-control"} onClick={() => setMoverDirection("gainers")}>Gainers</button>
+          <button className={moverDirection === "losers" ? "mover-control active" : "mover-control"} onClick={() => setMoverDirection("losers")}>Losers</button>
+        </div>
+        <label className="mover-premium-toggle"><input type="checkbox" checked={showPremiumMovers} onChange={(event) => setShowPremiumMovers(event.target.checked)}/> Premium collector printings</label>
+      </div>
+      {(() => {
+        const periodData = marketMovers[moverPeriod];
+        const key = showPremiumMovers ? (moverDirection === "gainers" ? "premium_gainers" : "premium_losers") : moverDirection;
+        const rows = periodData?.[key] || [];
+        return rows.length ? <div className="mover-grid">{rows.map((item) => <article className="mover-card" key={moverPeriod + "-" + key + "-" + (item.printing_id || item.name)}>
+          <img src={cardArt(item)} alt={item.name + " card art"} loading="lazy"/>
+          <div className="mover-card-body"><b>{item.name}</b><span className="mover-card-set">{(item.set_code || "Unknown set").toUpperCase()} · {item.price_finish || "market"}</span>
+            <strong className={moverDirection === "gainers" ? "mover-positive" : "mover-negative"}>{item.mover_change_pct! > 0 ? "+" : ""}{item.mover_change_pct!.toFixed(1)}%</strong>
+            <span>{item.mover_change_usd! > 0 ? "+" : ""}{money(item.mover_change_usd)} over {moverPeriod === "7d" ? "7 days" : moverPeriod === "30d" ? "30 days" : "90 days"}</span>
+            <small>{money(item.mover_start_price)} → {money(item.latest_price)}</small>
+            <small>{item.price_observations_30d ?? 0} observations / 30d · data quality {Math.round(item.price_data_quality_score || 0)}/100</small>
+          </div>
+        </article>)}</div> : <div className="market-lane-empty">No {showPremiumMovers ? "premium collector " : ""}{moverDirection} pass the {moverPeriod} data-quality filters right now. This is intentionally empty rather than ranking unreliable price changes.</div>;
+      })()}
+    </section>
+
     <section className="market-opportunities">
       <div className="dashboard-section-head"><div><div className="eyebrow">Predictions</div><h2>Market signals</h2></div>
       </div>
