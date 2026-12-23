@@ -106,7 +106,7 @@ class BreakoutScoringTests(unittest.TestCase):
         high_risk = score_breakout_potential(signal(reprint_risk_score=90))
         self.assertGreater(low_risk["breakout_potential_score"], high_risk["breakout_potential_score"])
 
-    def test_breakout_backtest_summary_pools_realized_returns_by_horizon(self):
+    def test_breakout_backtest_summary_requires_broad_non_overlapping_90d_coverage(self):
         results = [
             {
                 "candidate_observations": 4,
@@ -126,13 +126,19 @@ class BreakoutScoringTests(unittest.TestCase):
             },
         ]
         result = summarize_breakout_backtests(results, printings_considered=20)
-        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["status"], "building")
         self.assertEqual(result["printings_evaluated"], 2)
+        self.assertEqual(result["printings_with_90d_outcomes"], 2)
         self.assertEqual(result["candidate_observations"], 7)
         self.assertEqual(result["horizons"]["7"]["evaluated"], 3)
         self.assertAlmostEqual(result["horizons"]["7"]["mean_actual_change_pct"], 20.0)
         self.assertAlmostEqual(result["horizons"]["7"]["positive_return_share_pct"], 66.7)
         self.assertAlmostEqual(result["horizons"]["90"]["five_x_return_share_pct"], 5.0)
+
+        broad_results = [dict(row) for _ in range(10) for row in results]
+        broad = summarize_breakout_backtests(broad_results, printings_considered=20)
+        self.assertEqual(broad["status"], "evaluated")
+        self.assertEqual(broad["printings_with_90d_outcomes"], 20)
 
     def test_cultural_evidence_scores_recent_fandom_and_collector_attention(self):
         as_of = date(2026, 12, 22)
