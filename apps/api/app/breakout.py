@@ -102,7 +102,20 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     if anomalous:
         score *= 0.10
 
-    tier = "strong" if score >= 65 else "developing" if score >= 45 else "emerging" if score >= 25 else "low_evidence"
+    tier = "early_attention" if early_attention else "strong" if score >= 65 else "developing" if score >= 45 else "emerging" if score >= 25 else "low_evidence"
+    early_attention = (
+        segment == "ordinary"
+        and ORDINARY_BREAKOUT_MIN_PRICE <= price <= ORDINARY_BREAKOUT_MAX_PRICE
+        and sales_count is None
+        and not anomalous
+        and attention_status == "verified"
+        and attention_score >= 55
+        and supply_fresh
+        and recent_printings is not None
+        and recent_printings <= 1
+        and confidence >= 45
+        and momentum_score < 35
+    )
     eligible = (
         segment == "ordinary"
         and ORDINARY_BREAKOUT_MIN_PRICE <= price <= ORDINARY_BREAKOUT_MAX_PRICE
@@ -113,6 +126,8 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     )
     if anomalous:
         reason = result.get("price_spike_anomaly_reason") or "A price-spike anomaly is flagged; excluded from breakout ranking pending confirmation."
+    elif early_attention:
+        reason = "Early attention acceleration is verified across multiple sources while price momentum is still developing; sales depth remains unverified."
     elif sales_count is not None and sales_count < 3:
         reason = "Fewer than three sales in the last 30 days; thin liquidity prevents promotion."
     elif sales_count is None:
@@ -134,6 +149,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         "breakout_potential_score": round(score, 2),
         "breakout_tier": tier,
         "breakout_eligible": eligible,
+        "breakout_early_attention": early_attention,
         "breakout_liquidity_status": liquidity_status,
         "breakout_reprint_risk_score": round(reprint_risk, 1),
         "breakout_momentum_score": round(momentum_score, 1),
@@ -162,7 +178,7 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
             continue
         lane = "premium" if segment == "premium_collector" else "ordinary"
         if segment == "ordinary" and not scored.get("breakout_eligible"):
-            if scored.get("breakout_liquidity_status") != "unverified" or scored.get("breakout_potential_score", 0) < 25:
+            if scored.get("breakout_liquidity_status") != "unverified" or (scored.get("breakout_potential_score", 0) < 25 and not scored.get("breakout_early_attention")):
                 continue
             lane = "provisional"
         identity = str(scored.get("printing_id") or scored.get("name") or "")
