@@ -46,7 +46,7 @@ Parameters are bounded by the API:
 This is a historical move and catalyst audit, **not yet a historical forecast
 replay**. It does not establish that Vectra would have selected the card before
 the move. The first pass uses active tracked market printings with imported
-TCGplayer USD retail normal/nonfoil history; foil and etched series are excluded.
+TCGplayer USD retail normal/nonfoil history. Normal/nonfoil, foil, and etched are analyzed as separate price series.
 It does not establish transaction volume, executable liquidity, inventory, or
 causation. Driver observations are matched by printing ID in this pass; oracle-only
 driver observations are not yet joined across printings. A missing archived news
