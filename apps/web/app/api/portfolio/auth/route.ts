@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
   }
   let body: { accessKey?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Enter your portfolio access key." }, { status: 400 }); }
-  if (!verifyPortfolioAccessKey(body.accessKey || "")) {
+  if (!verifyPortfolioAccessKey(typeof body.accessKey === "string" ? body.accessKey : "")) {
     return NextResponse.json({ error: "Invalid portfolio access key." }, { status: 401 });
   }
   const session = createPortfolioSession();
