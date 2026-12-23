@@ -58,6 +58,26 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
         self.assertEqual(captured["printing_ids"], ["printing-b"])
 
+    def test_market_evaluation_can_include_optional_breakout_backtest(self):
+        fake_breakout = {
+            "candidate_observations": 2,
+            "horizons": {
+                "7": {"evaluated": 1, "mean_actual_change_pct": 5.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                "30": {"evaluated": 1, "mean_actual_change_pct": 15.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                "90": {"evaluated": 1, "mean_actual_change_pct": 25.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+            },
+        }
+        with patch("app.market.load_price_history_by_printing", return_value={"printing-b": []}), patch(
+            "app.market.backtest_price_series", return_value={"evaluated_forecasts": 0}
+        ), patch("app.market.backtest_breakout_series", return_value=fake_breakout) as breakout_backtest, patch(
+            "app.market.summarize_market_evaluations", return_value={"status": "building"}
+        ):
+            result = evaluate_market_model(days=183, limit=200, include_breakout_backtest=True, db=self.session)
+
+        breakout_backtest.assert_called_once()
+        self.assertEqual(result["breakout_backtest"]["candidate_observations"], 2)
+        self.assertEqual(result["breakout_backtest"]["horizons"]["90"]["evaluated"], 1)
+
     def test_signal_builder_keeps_ninety_day_anchor_and_staleness_buffer(self):
         captured = {}
 
