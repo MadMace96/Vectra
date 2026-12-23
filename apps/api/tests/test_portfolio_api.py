@@ -148,6 +148,33 @@ class PortfolioApiTests(unittest.TestCase):
         self.assertEqual(by_name["Outgoing Card"]["quantity"], 1)
         self.assertEqual(Decimal(str(by_name["Incoming Card"]["cash_basis_remaining"])), Decimal("10.00"))
 
+    def test_position_uses_finish_specific_market_price(self):
+        printing_id = "22222222-2222-2222-2222-222222222222"
+        with self.Session() as db:
+            db.add(TrackedPrinting(scryfall_id=printing_id, name="Foil Test Card"))
+            db.commit()
+            db.add(PriceObservation(
+                scryfall_id=printing_id,
+                observed_on=__import__("datetime").date(2026, 12, 23),
+                market_usd=Decimal("2.00"),
+                foil_usd=Decimal("8.50"),
+                etched_usd=Decimal("11.00"),
+            ))
+            db.commit()
+        response = self.client.post(
+            "/api/v1/portfolio/lots",
+            headers=self.headers,
+            json={
+                "card_name": "Foil Test Card", "scryfall_id": printing_id,
+                "quantity": 2, "finish": "foil",
+                "acquisition_type": "cash", "cash_basis": "10.00",
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        positions = self.client.get("/api/v1/portfolio/positions", headers=self.headers).json()
+        self.assertEqual(Decimal(str(positions[0]["market_price"])), Decimal("8.50"))
+        self.assertEqual(Decimal(str(positions[0]["market_value"])), Decimal("17.00"))
+
     def test_position_uses_exact_printing_market_observation(self):
         with self.Session() as db:
             db.add(TrackedPrinting(scryfall_id="11111111-1111-1111-1111-111111111111", name="Priced Card"))
