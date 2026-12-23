@@ -73,6 +73,13 @@ class BreakoutScoringTests(unittest.TestCase):
         )])
         self.assertEqual(len(groups["provisional"]), 1)
         self.assertTrue(groups["provisional"][0]["breakout_early_attention"])
+        high_reprint_risk = score_breakout_potential(signal(
+            change_7d_pct=0, change_30d_pct=0, sales_count_30d=None,
+            cultural_attention_score=70, cultural_evidence_status="verified",
+            supply_data_fresh=True, recent_printings_365d=0, confidence_pct=60,
+            reprint_risk_score=80,
+        ))
+        self.assertFalse(high_reprint_risk["breakout_early_attention"])
 
     def test_missing_sales_depth_is_provisional_not_verified(self):
         result = score_breakout_potential(signal(sales_count_30d=None))
