@@ -337,6 +337,28 @@ class HistoricalAuditEndpointTests(unittest.TestCase):
                 provider="mtgjson",
                 captured_at=utc_now(),
             ),
+            ExternalPriceObservation(
+                scryfall_id=self.printing_id,
+                vendor="tcgplayer",
+                finish="foil",
+                price_type="retail",
+                currency="USD",
+                observed_on=self.start_day,
+                raw_price=20.00,
+                provider="mtgjson",
+                captured_at=utc_now(),
+            ),
+            ExternalPriceObservation(
+                scryfall_id=self.printing_id,
+                vendor="tcgplayer",
+                finish="foil",
+                price_type="retail",
+                currency="USD",
+                observed_on=self.end_day,
+                raw_price=30.00,
+                provider="mtgjson",
+                captured_at=utc_now(),
+            ),
         ])
         self.db.add(NewsEvent(
             url_hash="f" * 64,
@@ -363,12 +385,15 @@ class HistoricalAuditEndpointTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "observations_available")
         self.assertEqual(result["printings_checked"], 1)
-        self.assertEqual(result["price_points_loaded"], 2)
-        self.assertEqual(result["moves_returned"], 1)
-        self.assertEqual(result["spikes"], 1)
+        self.assertEqual(result["price_points_loaded"], 4)
+        self.assertEqual(result["moves_returned"], 2)
+        self.assertEqual(result["spikes"], 2)
         self.assertEqual(result["dips"], 0)
         self.assertEqual(result["events"][0]["catalyst_status"], "known_before_move")
-        self.assertEqual(result["events"][0]["change_pct"], 100.0)
+        self.assertEqual({item["finish"] for item in result["events"]}, {"normal", "foil"})
+        self.assertEqual(result["printings_with_price_history"], 1)
+        self.assertEqual(result["price_series_with_history"], 2)
+        self.assertEqual(result["printings_with_price_history_by_finish"], {"normal": 1, "foil": 1, "etched": 0})
         self.assertEqual(result["earliest_price_observation"], self.start_day.isoformat())
         self.assertEqual(result["latest_price_observation"], self.end_day.isoformat())
 
