@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import ServiceWorkerRegistration from "./sw-register";
 
@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   applicationName: "Vectra Optima",
   manifest: "/manifest.webmanifest",
   icons: { icon: "/vectra-mark.svg", apple: "/vectra-mark.svg" },
+};
+
+export const viewport: Viewport = {
   themeColor: "#090d18",
 };
 
