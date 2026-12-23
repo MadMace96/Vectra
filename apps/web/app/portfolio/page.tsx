@@ -125,7 +125,7 @@ export default function PortfolioPage() {
   }
 
   return <main className="page-shell">
-    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio" aria-current="page">Speculation portfolio</a></nav></header>
+    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Market Movers</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio" aria-current="page">Speculation portfolio</a></nav></header>
     <section className="dashboard-section">
       <div className="dashboard-section-head"><div><span className="eyebrow">CAPITAL COMPOUNDING</span><h1>Speculation portfolio</h1><p className="helper-text">Track every acquisition lot, preserve cost basis, and compare cash exits with deferred store-credit purchasing power.</p></div></div>
       {error ? <p role="alert" className="error-message">{error}</p> : null}
