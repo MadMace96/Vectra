@@ -2436,3 +2436,204 @@ def get_forecast_snapshot_evaluation(
         "groups": results,
         "note": "Evaluation uses each snapshot's original finish and the first usable price observation on or within seven days after each target date. 30-day and 90-day downside follow-through are measured against the original snapshot price; positive return means rebound and negative return means continued decline. The 90-day figures are realized outcomes, not a 90-day forecast. These are descriptive rates, not proof of causation or investment probabilities, and require adequate sample counts. Positive news_overlay_mae_lift_pct means the news adjustment reduced absolute error. This top-shortlist sample is not a universe-wide accuracy estimate.",
     }
+
+
+@router.get("/movers/evaluation")
+def get_market_mover_snapshot_evaluation(
+    limit_runs: int = Query(default=90, ge=1, le=180),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Measure whether daily Market Movers continue in their original direction."""
+    today = utc_now().date()
+    runs = list(db.scalars(
+        select(ForecastSnapshotRun)
+        .where(ForecastSnapshotRun.snapshot_date <= today - timedelta(days=7))
+        .order_by(ForecastSnapshotRun.snapshot_date.desc())
+        .limit(limit_runs)
+    ).all())
+    if not runs:
+        return {
+            "status": "warming_up",
+            "matured_runs": 0,
+            "snapshot_printings": 0,
+            "candidate_observations": 0,
+            "evaluated": 0,
+            "awaiting_maturity": 0,
+            "awaiting_price_observation": 0,
+            "groups": [],
+            "note": "Market-mover snapshots need to age through their 7-, 30-, or 90-day forward window before follow-through can be measured.",
+        }
+
+    run_by_id = {run.id: run for run in runs}
+    snapshots = list(db.scalars(
+        select(ForecastSnapshot)
+        .where(ForecastSnapshot.run_id.in_(list(run_by_id)))
+        .order_by(ForecastSnapshot.snapshot_at.desc())
+    ).all())
+    mover_snapshots = [
+        snapshot for snapshot in snapshots
+        if (snapshot.feature_snapshot or {}).get("market_mover_entries")
+    ]
+    entries_total = sum(
+        len((snapshot.feature_snapshot or {}).get("market_mover_entries") or [])
+        for snapshot in mover_snapshots
+    )
+    if not mover_snapshots:
+        return {
+            "status": "warming_up",
+            "matured_runs": len(runs),
+            "snapshot_printings": 0,
+            "candidate_observations": 0,
+            "evaluated": 0,
+            "awaiting_maturity": 0,
+            "awaiting_price_observation": 0,
+            "groups": [],
+            "note": "No daily Market Movers have been captured yet. The next daily forecast snapshot will begin the forward test.",
+        }
+
+    finish_fields = {"normal": "market_usd", "foil": "foil_usd", "etched": "etched_usd"}
+    eligible_targets: list[date] = []
+    printing_ids: set[str] = set()
+    for snapshot in mover_snapshots:
+        for entry in (snapshot.feature_snapshot or {}).get("market_mover_entries") or []:
+            try:
+                period_days = int(entry.get("period_days") or 0)
+            except (TypeError, ValueError):
+                continue
+            if period_days not in (7, 30, 90):
+                continue
+            target = snapshot.as_of + timedelta(days=period_days)
+            if today >= target:
+                eligible_targets.append(target)
+                printing_ids.add(snapshot.scryfall_id)
+
+    histories = load_price_history_by_printing(
+        db,
+        list(printing_ids),
+        min(eligible_targets) if eligible_targets else today,
+    ) if printing_ids else {}
+
+    grouped: dict[tuple[int, str, str], dict[str, Any]] = {}
+    awaiting_maturity = 0
+    awaiting_price_observation = 0
+    evaluated_total = 0
+
+    for snapshot in mover_snapshots:
+        feature_snapshot = snapshot.feature_snapshot or {}
+        entries = feature_snapshot.get("market_mover_entries") or []
+        try:
+            baseline_price = float(snapshot.latest_price)
+            baseline_valid = math.isfinite(baseline_price) and baseline_price > 0
+        except (TypeError, ValueError, OverflowError):
+            baseline_price = None
+            baseline_valid = False
+        field = finish_fields.get(snapshot.price_finish)
+
+        for entry in entries:
+            try:
+                period_days = int(entry.get("period_days") or 0)
+                rank = int(entry.get("rank") or 0)
+            except (TypeError, ValueError):
+                continue
+            segment = str(entry.get("segment") or "ordinary")
+            direction = str(entry.get("direction") or "")
+            if period_days not in (7, 30, 90) or direction not in ("gainers", "losers") or rank < 1:
+                continue
+            key = (period_days, segment, direction)
+            group = grouped.setdefault(key, {
+                "period_days": period_days,
+                "segment": segment,
+                "direction": direction,
+                "snapshot_count": 0,
+                "evaluated": 0,
+                "awaiting_maturity": 0,
+                "awaiting_price_observation": 0,
+                "actual_changes": [],
+                "follow_through": 0,
+                "rank_bands": {},
+            })
+            group["snapshot_count"] += 1
+            target_date = snapshot.as_of + timedelta(days=period_days)
+            if today < target_date:
+                group["awaiting_maturity"] += 1
+                awaiting_maturity += 1
+                continue
+            if not baseline_valid or field is None:
+                group["awaiting_price_observation"] += 1
+                awaiting_price_observation += 1
+                continue
+
+            actual_price = None
+            last_allowed = target_date + timedelta(days=7)
+            for history_row in histories.get(snapshot.scryfall_id, []):
+                if history_row.observed_on < target_date or history_row.observed_on > last_allowed:
+                    continue
+                raw_value = getattr(history_row, field, None)
+                try:
+                    candidate_price = float(raw_value) if raw_value is not None else None
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if candidate_price is not None and math.isfinite(candidate_price) and candidate_price > 0:
+                    actual_price = candidate_price
+                    break
+
+            if actual_price is None:
+                group["awaiting_price_observation"] += 1
+                awaiting_price_observation += 1
+                continue
+
+            actual_change = (actual_price / baseline_price - 1.0) * 100.0
+            continued = market_mover_follow_through(direction, actual_change)
+            group["evaluated"] += 1
+            group["actual_changes"].append(actual_change)
+            group["follow_through"] += int(continued)
+            evaluated_total += 1
+
+            band = "1-5" if rank <= 5 else "6-10" if rank <= 10 else "11-15"
+            rank_group = group["rank_bands"].setdefault(band, {
+                "candidate_count": 0,
+                "actual_changes": [],
+                "follow_through": 0,
+            })
+            rank_group["candidate_count"] += 1
+            rank_group["actual_changes"].append(actual_change)
+            rank_group["follow_through"] += int(continued)
+
+    results = []
+    for key, group in sorted(grouped.items()):
+        n = group["evaluated"]
+        rank_outcomes = []
+        for band, values in sorted(group["rank_bands"].items()):
+            count = values["candidate_count"]
+            rank_outcomes.append({
+                "rank_band": band,
+                "candidate_count": count,
+                "mean_actual_change_pct": round(mean(values["actual_changes"]), 3),
+                "follow_through_rate_pct": round(values["follow_through"] / count * 100, 1),
+            })
+        results.append({
+            "period_days": group["period_days"],
+            "segment": group["segment"],
+            "direction": group["direction"],
+            "snapshot_count": group["snapshot_count"],
+            "evaluated": n,
+            "awaiting_maturity": group["awaiting_maturity"],
+            "awaiting_price_observation": group["awaiting_price_observation"],
+            "mean_actual_change_pct": round(mean(group["actual_changes"]), 3) if n else None,
+            "median_actual_change_pct": round(median(group["actual_changes"]), 3) if n else None,
+            "follow_through_rate_pct": round(group["follow_through"] / n * 100, 1) if n else None,
+            "rank_outcomes": rank_outcomes,
+        })
+
+    return {
+        "status": "evaluated" if evaluated_total else "awaiting_outcomes",
+        "matured_runs": len(runs),
+        "snapshot_printings": len(mover_snapshots),
+        "candidate_observations": entries_total,
+        "evaluated": evaluated_total,
+        "awaiting_maturity": awaiting_maturity,
+        "awaiting_price_observation": awaiting_price_observation,
+        "outcome_grace_days": 7,
+        "groups": results,
+        "note": "Each daily Market Movers entry is compared with the first usable same-finish price observation on or within seven days after its own 7-, 30-, or 90-day forward target. Follow-through means a gainer remains positive or a loser remains negative versus the snapshot price. These are realized historical continuation rates, not investment probabilities, executable returns, or proof of liquidity.",
+    }
