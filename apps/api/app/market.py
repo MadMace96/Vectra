@@ -28,7 +28,8 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
-from app.historical_audit import attach_catalyst_evidence, detect_historical_price_moves, summarize_historical_moves
+from app.historical_audit import attach_catalyst_evidence, attach_market_driver_evidence, detect_historical_price_moves, summarize_historical_moves
+from app.market_driver_models import CardMarketDriverObservation
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1623,6 +1624,32 @@ def get_historical_market_move_audit(
         "matched_printings": event.matched_printings if isinstance(event.matched_printings, list) else [],
     } for event in news_events]
     enriched = attach_catalyst_evidence(moves, news_payload)
+    driver_rows = list(db.scalars(
+        select(CardMarketDriverObservation)
+        .where(
+            CardMarketDriverObservation.scryfall_id.in_(printing_ids),
+            CardMarketDriverObservation.observed_at >= datetime.combine(cutoff - timedelta(days=14), datetime.min.time(), tzinfo=timezone.utc),
+            CardMarketDriverObservation.observed_at <= datetime.combine(as_of, datetime.max.time(), tzinfo=timezone.utc),
+        )
+        .order_by(CardMarketDriverObservation.observed_at.desc())
+        .limit(20000)
+    ).all()) if printing_ids else []
+    driver_payload = [{
+        "scryfall_id": row.scryfall_id,
+        "dimension": row.dimension,
+        "signal_type": row.signal_type,
+        "provider": row.provider,
+        "metric_name": row.metric_name,
+        "metric_value": float(row.metric_value) if row.metric_value is not None else None,
+        "metric_unit": row.metric_unit,
+        "normalized_score": float(row.normalized_score) if row.normalized_score is not None else None,
+        "confidence": float(row.confidence) if row.confidence is not None else None,
+        "observed_at": row.observed_at,
+        "retrieved_at": row.retrieved_at,
+        "source_url": row.source_url,
+        "metadata_json": row.metadata_json if isinstance(row.metadata_json, dict) else {},
+    } for row in driver_rows]
+    enriched = attach_market_driver_evidence(enriched, driver_payload)
     report = summarize_historical_moves(
         enriched,
         printings_checked=len(tracked),
@@ -1660,6 +1687,10 @@ def get_historical_market_move_audit(
         "earliest_price_observation": min(all_observation_dates).isoformat() if all_observation_dates else None,
         "latest_price_observation": max(all_observation_dates).isoformat() if all_observation_dates else None,
         "news_events_checked": len(news_events),
+        "market_driver_observations_checked": len(driver_rows),
+        "known_driver_matches": sum(1 for item in enriched if item.get("driver_evidence_status") == "known_before_move"),
+        "retrospective_driver_matches": sum(1 for item in enriched if item.get("driver_evidence_status") == "retrospective_leads_only"),
+        "no_archived_driver_match": sum(1 for item in enriched if item.get("driver_evidence_status") == "no_archived_driver_match"),
         "price_source_policy": "TCGplayer USD retail normal/nonfoil historical series only; foil and etched are excluded from this first pass.",
         "event_list_note": "The event list and spike/dip counts are capped by max_events and represent the largest returned moves, not a census of every movement.",
         "events": enriched,
