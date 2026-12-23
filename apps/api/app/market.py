@@ -134,6 +134,53 @@ def summarize_market_coverage(total_market_printings: int, analyzed_signals: lis
     }
 
 
+def collect_market_mover_snapshot_entries(market_movers: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Index the daily mover shortlist by printing for immutable forward testing."""
+    by_printing: dict[str, dict[str, Any]] = {}
+    lane_map = (
+        ("gainers", "ordinary", "gainers"),
+        ("losers", "ordinary", "losers"),
+        ("premium_gainers", "premium", "gainers"),
+        ("premium_losers", "premium", "losers"),
+    )
+    for period, lanes in market_movers.items():
+        if not isinstance(lanes, dict):
+            continue
+        try:
+            period_days = int(str(period).removesuffix("d"))
+        except (TypeError, ValueError):
+            continue
+        if period_days not in (7, 30, 90):
+            continue
+        for lane_key, segment, direction in lane_map:
+            rows = lanes.get(lane_key) or []
+            for rank, item in enumerate(rows, start=1):
+                printing_id = str(item.get("printing_id") or "")
+                if not printing_id:
+                    continue
+                entry = {
+                    "period_days": period_days,
+                    "segment": segment,
+                    "direction": direction,
+                    "rank": rank,
+                    "change_pct": item.get("mover_change_pct"),
+                    "change_usd": item.get("mover_change_usd"),
+                    "start_price": item.get("mover_start_price"),
+                }
+                record = by_printing.setdefault(printing_id, {"item": item, "entries": []})
+                record["entries"].append(entry)
+    return by_printing
+
+
+def market_mover_follow_through(direction: str, actual_change_pct: float) -> bool:
+    """Whether a realized future return continued the mover's original direction."""
+    if direction == "gainers":
+        return actual_change_pct > 0
+    if direction == "losers":
+        return actual_change_pct < 0
+    return False
+
+
 async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     """
     Discover a bounded, market-wide candidate universe from Scryfall.
@@ -1897,8 +1944,31 @@ def snapshot_market_forecasts(
         item for item in candidate_forecasts
         if not appending_missing or str(item.get("printing_id")) not in existing_ids
     ]
-    watermarks = []
+    mover_snapshots = collect_market_mover_snapshot_entries(payload.get("market_movers") or {})
+    snapshot_items: list[dict[str, Any]] = []
+    forecast_ids = {str(item.get("printing_id")) for item in forecasts}
     for item in forecasts:
+        snapshot_item = dict(item)
+        snapshot_item["snapshot_kind"] = "forecast"
+        snapshot_item["market_mover_entries"] = mover_snapshots.get(str(item.get("printing_id")), {}).get("entries", [])
+        snapshot_items.append(snapshot_item)
+    for printing_id, mover_record in mover_snapshots.items():
+        if printing_id in forecast_ids or (appending_missing and printing_id in existing_ids):
+            continue
+        item = dict(mover_record["item"])
+        if item.get("latest_price") is None or item.get("as_of") is None:
+            continue
+        item["projected_price"] = item.get("latest_price")
+        item["projected_change_pct"] = 0.0
+        item["price_only_projected_change_pct"] = None
+        item["news_catalyst_score"] = None
+        item["confidence_pct"] = 0
+        item["signal"] = "market_mover"
+        item["snapshot_kind"] = "market_mover"
+        item["market_mover_entries"] = mover_record["entries"]
+        snapshot_items.append(item)
+    watermarks = []
+    for item in snapshot_items:
         raw = item.get("input_watermark")
         if raw:
             try:
@@ -1922,8 +1992,8 @@ def snapshot_market_forecasts(
             status="completed",
             tracked_count=int(payload["tracked"]),
             forecast_ready_count=int(payload["forecast_ready"]),
-            snapshot_count=len(forecasts),
-            selection_policy="top_15_upside_and_15_downside_impact_confidence",
+            snapshot_count=len(snapshot_items),
+            selection_policy="forecast_shortlist_plus_7_30_90d_market_movers",
             source_watermark=source_watermark,
         )
         db.add(run)
@@ -1934,12 +2004,12 @@ def snapshot_market_forecasts(
         run.status = "completed"
         run.tracked_count = int(payload["tracked"])
         run.forecast_ready_count = int(payload["forecast_ready"])
-        run.snapshot_count = existing_rows + len(forecasts)
-        run.selection_policy = "top_15_upside_and_15_downside_impact_confidence"
+        run.snapshot_count = existing_rows + len(snapshot_items)
+        run.selection_policy = "forecast_shortlist_plus_7_30_90d_market_movers"
         run.source_watermark = source_watermark
     try:
         db.flush()
-        for item in forecasts:
+        for item in snapshot_items:
             raw_watermark = item.get("input_watermark")
             input_watermark = None
             if raw_watermark:
@@ -1968,6 +2038,8 @@ def snapshot_market_forecasts(
                     "recent_printings_share_pct", "supply_demand_profile",
                 )
             }
+            feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")
+            feature_snapshot["market_mover_entries"] = item.get("market_mover_entries", [])
             db.add(ForecastSnapshot(
                 run_id=run.id,
                 scryfall_id=str(item["printing_id"]),
@@ -1975,8 +2047,8 @@ def snapshot_market_forecasts(
                 as_of=date.fromisoformat(str(item["as_of"])),
                 price_finish=item.get("price_finish"),
                 latest_price=Decimal(str(item["latest_price"])),
-                projected_price=Decimal(str(item["projected_price"])),
-                projected_change_pct=Decimal(str(item["projected_change_pct"])),
+                projected_price=Decimal(str(item.get("projected_price") if item.get("projected_price") is not None else item["latest_price"])),
+                projected_change_pct=Decimal(str(item.get("projected_change_pct") if item.get("projected_change_pct") is not None else 0)),
                 price_only_projected_change_pct=(
                     Decimal(str(item["price_only_projected_change_pct"]))
                     if item.get("price_only_projected_change_pct") is not None else None
@@ -2031,7 +2103,9 @@ def snapshot_market_forecasts(
         "tracked": int(payload["tracked"]),
         "forecast_ready": int(payload["forecast_ready"]),
         "snapshots_saved": run.snapshot_count,
-        "snapshots_added": len(forecasts),
+        "snapshots_added": len(snapshot_items),
+        "forecast_snapshots_added": len(forecasts),
+        "market_mover_printings_added": sum(1 for item in snapshot_items if item.get("market_mover_entries")),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
     }
