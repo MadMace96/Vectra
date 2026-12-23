@@ -381,7 +381,9 @@ class ForecastSnapshotTests(unittest.TestCase):
         )
 
     def test_populated_daily_snapshot_can_append_only_new_candidates(self):
-        started = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        # Snapshot creation keys off the current UTC day; keep the fixture aligned
+        # with the runner date so this test remains valid across midnight UTC.
+        started = datetime.now(timezone.utc)
         existing = ForecastSnapshotRun(
             snapshot_date=started.date(),
             model_version=MARKET_FORECAST_MODEL_VERSION,
