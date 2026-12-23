@@ -1613,6 +1613,47 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     selected_breakouts = breakout_groups["ordinary"]
     selected_premium = breakout_groups["premium"]
     selected_provisional = breakout_groups["provisional"]
+    # Actual market movers are deliberately separate from forecast/opportunity lanes.
+    # Require fresh, adequately covered price history and exclude detected price anomalies.
+    # Premium treatments are shown in their own collector segment so they cannot dominate
+    # ordinary playable-card percentage movers.
+    mover_periods = {"7d": ("change_7d_pct", 3), "30d": ("change_30d_pct", 7), "90d": ("change_90d_pct", 15)}
+    market_movers: dict[str, Any] = {}
+    for period, (change_key, minimum_points) in mover_periods.items():
+        eligible = []
+        for item in forecasts:
+            change = item.get(change_key)
+            if change is None or item.get("latest_price") is None:
+                continue
+            if int(item.get("price_observation_age_days") or 0) > 3:
+                continue
+            if float(item.get("price_data_quality_score") or 0) < 65:
+                continue
+            if item.get("price_spike_anomaly"):
+                continue
+            if int(item.get("price_observations_7d" if period == "7d" else "price_observations_30d") or 0) < minimum_points:
+                continue
+            if period == "90d" and int(item.get("history_days") or 0) < 80:
+                continue
+            latest = float(item["latest_price"])
+            start_price = latest / (1.0 + float(change) / 100.0) if (1.0 + float(change) / 100.0) > 0 else None
+            if start_price is None or not math.isfinite(start_price) or start_price <= 0:
+                continue
+            mover = dict(item)
+            mover["mover_period_days"] = int(period[:-1])
+            mover["mover_change_pct"] = round(float(change), 1)
+            mover["mover_start_price"] = round(start_price, 2)
+            mover["mover_change_usd"] = round(latest - start_price, 2)
+            eligible.append(mover)
+        ordinary = [item for item in eligible if item.get("market_segment") != "premium_collector"]
+        premium = [item for item in eligible if item.get("market_segment") == "premium_collector"]
+        market_movers[period] = {
+            "gainers": sorted((item for item in ordinary if item["mover_change_pct"] > 0), key=lambda item: item["mover_change_pct"], reverse=True)[:15],
+            "losers": sorted((item for item in ordinary if item["mover_change_pct"] < 0), key=lambda item: item["mover_change_pct"])[:15],
+            "premium_gainers": sorted((item for item in premium if item["mover_change_pct"] > 0), key=lambda item: item["mover_change_pct"], reverse=True)[:15],
+            "premium_losers": sorted((item for item in premium if item["mover_change_pct"] < 0), key=lambda item: item["mover_change_pct"])[:15],
+        }
+
     # Keep existing daily snapshot volume unchanged until the historical archive is enabled.
     selected = selected_upside + selected_downside
     return {
@@ -1636,7 +1677,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
         "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, **trade_watchlists},
-        "signals": selected,
+        "signals": selected,\n        "market_movers": market_movers,
     }
 
 
