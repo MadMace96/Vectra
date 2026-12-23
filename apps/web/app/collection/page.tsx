@@ -342,7 +342,7 @@ export default function CollectionPage() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">My decks</a></nav>
+        <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Portfolio</a></nav>
         <span className="status">Collection</span>
       </header>
       <section className="hero"><div className="eyebrow">Your cards / MTG</div><h1>My collection</h1><p className="sub">Filter by color, type, set, and rarity. Select a card to choose the exact printing and compare TCGplayer Market Prices across versions.</p></section>
