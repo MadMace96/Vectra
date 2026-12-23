@@ -129,6 +129,8 @@ def portfolio_positions(db: Session = Depends(get_db)):
         positions.append({
             "lot_id": lot.id, "card_name": lot.card_name, "scryfall_id": lot.scryfall_id,
             "set_code": lot.set_code, "finish": lot.finish, "quantity": lot.quantity_remaining,
+            "acquired_at": lot.acquired_at, "acquisition_type": lot.acquisition_type,
+            "cash_basis": lot.cash_basis, "credit_basis": lot.credit_basis,
             "market_price": price, "market_value": market_value,
             "cash_basis_remaining": lot.cash_basis_remaining,
             "credit_basis_remaining": lot.credit_basis_remaining,
