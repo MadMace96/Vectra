@@ -16,16 +16,26 @@ type MarketSignal = {
   impact_score?: number; opportunity_direction?: "upside" | "downside" | "watch"; dip_type?: string | null; dip_explanation?: string | null;
   printings_count?: number | null; recent_printings_365d?: number | null; edhrec_rank?: number | null; supply_data_fresh?: boolean;
   supply_demand_profile?: string; printing_count_tier?: string; recent_printings_share_pct?: number | null;
+  breakout_potential_score?: number; breakout_tier?: string; breakout_liquidity_status?: string; breakout_reason?: string;
+  breakout_score_note?: string; market_segment?: string; breakout_demand_status?: string;
+  breakout_price_quality_score?: number; breakout_price_quality_status?: string; price_observation_age_days?: number | null;
+  price_observations_7d?: number; price_observations_30d?: number; price_observation_span_30d_days?: number;
+  demand_evidence_count_30d?: number; demand_source_count_30d?: number;
+  breakout_attention_score?: number; breakout_attention_status?: string;
+  cultural_evidence_count_30d?: number; cultural_source_count_30d?: number; cultural_mentions_7d?: number;
+  dip_recovery_score?: number; dip_recovery_eligible?: boolean; dip_recovery_status?: string; dip_recovery_pullback_pct?: number; dip_recovery_reason?: string;
+  spike_exit_score?: number; spike_exit_eligible?: boolean; spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
-type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null };
+type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
+type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null; breakout_backtest?: { status: string; printings_considered: number; printings_evaluated: number; printings_with_90d_outcomes?: number; candidate_observations: number; horizons: Record<"7" | "30" | "90", BreakoutHorizonEvaluation>; method: string } };
 type CatalystEvaluation = { status: string; events_checked: number; events_with_matches: number; summary: Record<string, { samples: number; average_change_pct: number | null; positive_share_pct: number | null }> };
 
 const COLLECTION_KEY = "vectra-collection";
 const money = (value?: number | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const cardArt = (signal: MarketSignal) => signal.printing_id
-  ? "https://api.scryfall.com/cards/" + encodeURIComponent(signal.printing_id) + "?format=image&version=normal"
-  : "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(signal.name) + "&format=image&version=normal";
+  ? "https://api.scryfall.com/cards/" + encodeURIComponent(signal.printing_id) + "?format=image&version=large"
+  : "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(signal.name) + "&format=image&version=large";
 
 function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; owned: boolean; evaluation: ModelEvaluation | null }) {
   const actualUp = (signal.change_7d_pct ?? 0) >= 15;
@@ -33,7 +43,7 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
   const up = actualUp || signal.opportunity_direction === "upside";
   const down = actualDown || signal.opportunity_direction === "downside";
   const movement = signal.projected_change_pct ?? 0;
-  const reason = signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
+  const reason = signal.dip_recovery_reason || signal.spike_exit_reason || signal.breakout_reason || signal.drivers?.[0] || signal.news_catalysts?.[0]?.label;
   const predictedUp = signal.opportunity_direction === "upside";
   const predictedDown = signal.opportunity_direction === "downside";
   const evaluationReady = !!evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20;
@@ -51,6 +61,10 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
     <div className="opportunity-content">
       <div className="opportunity-card-heading"><div><h3>{signal.name}</h3><small>{(signal.set_code || "Printing").toUpperCase()} · {owned ? "Owned" : "Market-wide"}</small></div><span className={"opportunity-change " + (movement >= 0 ? "positive" : "negative")}>{movement > 0 ? "+" : ""}{movement.toFixed(1)}%</span></div>
       <div className="opportunity-prices"><span><small>Now</small><b>{money(signal.latest_price)}</b></span><span><small>30-day estimate</small><b>{money(signal.projected_price)}</b></span></div>
+      <div className="opportunity-prices"><span><small>7-day actual move</small><b>{signal.change_7d_pct == null ? "—" : (signal.change_7d_pct > 0 ? "+" : "") + signal.change_7d_pct.toFixed(1) + "%"}</b></span><span><small>30-day actual move</small><b>{signal.change_30d_pct == null ? "—" : (signal.change_30d_pct > 0 ? "+" : "") + signal.change_30d_pct.toFixed(1) + "%"}</b></span></div>
+      {signal.dip_recovery_score != null && signal.dip_recovery_eligible ? <div className="opportunity-prices"><span><small>Dip recovery rank</small><b>{signal.dip_recovery_score.toFixed(1)} / 100</b></span><span><small>Below 90-day high</small><b>{signal.dip_recovery_pullback_pct?.toFixed(1) ?? "—"}%</b></span></div> : null}
+      {signal.spike_exit_score != null && signal.spike_exit_eligible ? <div className="opportunity-prices"><span><small>Spike exit review rank</small><b>{signal.spike_exit_score.toFixed(1)} / 100</b></span><span><small>Near 90-day high</small><b>{signal.spike_exit_near_90d_high ? "Yes" : "Not confirmed"}</b></span></div> : null}
+      {signal.breakout_potential_score != null ? <><div className="opportunity-prices"><span><small>Breakout potential score</small><b>{signal.breakout_potential_score.toFixed(1)} / 100 · {(signal.breakout_tier || "research").replaceAll("_", " ")}</b></span><span><small>Liquidity evidence</small><b>{(signal.breakout_liquidity_status || "unverified").replaceAll("_", " ")}</b></span></div><p className="helper-text">Sales-demand evidence: {(signal.breakout_demand_status || "unavailable").replaceAll("_", " ")} · Cultural attention: {(signal.breakout_attention_status || "unavailable").replaceAll("_", " ")} ({signal.breakout_attention_score?.toFixed(1) ?? "—"} / 100 · {signal.cultural_evidence_count_30d ?? 0} evidence items / {signal.cultural_source_count_30d ?? 0} sources · {signal.cultural_mentions_7d ?? 0} mentions in 7 days). Price-history quality: {(signal.breakout_price_quality_status || "not measured").replaceAll("_", " ")} ({signal.breakout_price_quality_score?.toFixed(0) ?? "—"} / 100 · {signal.price_observations_30d ?? "—"} observations / 30 days · latest {signal.price_observation_age_days == null ? "—" : signal.price_observation_age_days + "d ago"}).</p></> : null}
       <div className="opportunity-prices forecast-range"><span><small>Historical error guide · 30 days</small><b>{rangeLowPrice == null || rangeHighPrice == null ? "Building history" : money(rangeLowPrice) + " – " + money(rangeHighPrice)}</b><small>{rangeLowChange == null || rangeHighChange == null ? "Not enough reliable backtest data" : (rangeLowChange > 0 ? "+" : "") + rangeLowChange.toFixed(1) + "% to " + (rangeHighChange > 0 ? "+" : "") + rangeHighChange.toFixed(1) + "% · not a probability interval"}</small></span><span><small>Directional predictability</small><b>{predictability == null || predictabilitySamples < 20 ? "Building" : predictability.toFixed(1) + "%"}</b><small>{predictabilitySamples} historical {predictedUp ? "rise" : predictedDown ? "drop" : "direction"} tests</small></span></div>
       {reason || signal.dip_explanation || signal.supply_data_fresh ? <details className="opportunity-details"><summary>Why this signal?</summary>{reason ? <p>{reason}</p> : null}{signal.news_catalysts?.[0] ? <a href={signal.news_catalysts[0].url} target="_blank" rel="noreferrer">{signal.news_catalysts[0].title} ↗</a> : null}{signal.dip_type ? <p><b>Dip type:</b> {signal.dip_type.replaceAll("_", " ")}</p> : null}{signal.dip_explanation ? <p>{signal.dip_explanation}</p> : null}{signal.change_90d_pct != null ? <p>90-day price trend: {signal.change_90d_pct > 0 ? "+" : ""}{signal.change_90d_pct.toFixed(1)}%</p> : null}{signal.price_high_90d != null && signal.price_low_90d != null ? <p>90-day range: {money(signal.price_low_90d)} – {money(signal.price_high_90d)}{signal.drawdown_from_90d_high_pct != null ? " · " + Math.abs(signal.drawdown_from_90d_high_pct).toFixed(1) + "% below high" : ""}{signal.range_position_90d_pct != null ? " · " + signal.range_position_90d_pct.toFixed(1) + "% through range" : ""}</p> : signal.price_range_90d_status === "sparse" || signal.price_range_90d_status === "partial" ? <p>90-day price range is incomplete ({signal.range_observations_90d ?? 0} observations); discount depth is not yet reliable.</p> : null}{signal.supply_data_fresh ? <p>Lifetime printings: {signal.printings_count ?? "—"} · New printings in 12 months: {signal.recent_printings_365d ?? "—"}{signal.edhrec_rank ? " · EDHREC rank: " + signal.edhrec_rank : ""}{signal.supply_demand_profile && signal.supply_demand_profile !== "insufficient_evidence" ? " · " + signal.supply_demand_profile.replaceAll("_", " ") : ""}</p> : <p>Printing supply data is being collected.</p>}</details> : null}
     </div>
@@ -60,6 +74,12 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
 export default function Home() {
   const [ownedNames, setOwnedNames] = useState<Set<string>>(new Set());
   const [signals, setSignals] = useState<MarketSignal[]>([]);
+  const [breakoutSignals, setBreakoutSignals] = useState<MarketSignal[]>([]);
+  const [provisionalBreakouts, setProvisionalBreakouts] = useState<MarketSignal[]>([]);
+  const [premiumCandidates, setPremiumCandidates] = useState<MarketSignal[]>([]);
+  const [dipCandidates, setDipCandidates] = useState<MarketSignal[]>([]);
+  const [spikeExitCandidates, setSpikeExitCandidates] = useState<MarketSignal[]>([]);
+  const [premiumExitCandidates, setPremiumExitCandidates] = useState<MarketSignal[]>([]);
   const [forecastWarmup, setForecastWarmup] = useState("");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
@@ -83,6 +103,13 @@ export default function Home() {
         if (cancelled) return;
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
+        const groups = result.opportunity_groups && typeof result.opportunity_groups === "object" ? result.opportunity_groups : {};
+        setBreakoutSignals(Array.isArray(groups.breakout) ? groups.breakout as MarketSignal[] : []);
+        setProvisionalBreakouts(Array.isArray(groups.breakout_provisional) ? groups.breakout_provisional as MarketSignal[] : []);
+        setPremiumCandidates(Array.isArray(groups.premium_collector) ? groups.premium_collector as MarketSignal[] : []);
+        setDipCandidates(Array.isArray(groups.buy_the_dip) ? groups.buy_the_dip as MarketSignal[] : []);
+        setSpikeExitCandidates(Array.isArray(groups.sell_on_spike) ? groups.sell_on_spike as MarketSignal[] : []);
+        setPremiumExitCandidates(Array.isArray(groups.premium_spike_exit) ? groups.premium_spike_exit as MarketSignal[] : []);
         const analyzed = Number(result.tracked ?? 0);
         const ready = Number(result.forecast_ready ?? 0);
         const reasons = result.insufficient_data_reasons && typeof result.insufficient_data_reasons === "object"
@@ -103,7 +130,7 @@ export default function Home() {
         setResearchStatus(result.research_status || "Research feed checked");
       })
       .catch((error) => { if (!cancelled) setForecastWarmup(error instanceof Error ? error.message : "Market analysis unavailable."); });
-    fetch("/api/market/evaluation?days=183&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
+    fetch("/api/market/evaluation?days=183&limit=200&include_breakout_backtest=true", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Catalyst evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
@@ -137,7 +164,13 @@ export default function Home() {
       <p className="market-scope-note">Candidates come from market-wide MTG discovery across formats and price tiers. Your collection only marks cards you own; it does not decide which cards appear.</p>
       {filtered.length ? <>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Market-wide candidates</h3><span>{filtered.length} cards</span></div><div className="opportunity-grid">{filtered.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div>
-      </> : <div className="dashboard-empty">{ranked.length === 0 ? <><h3>Building a reliable shortlist</h3><p>{forecastWarmup || "No cards currently meet the candidate requirements. Fresh price history is still being evaluated."}</p></> : <><h3>No candidates in this direction</h3><p>There are no current candidates in this category. The other direction may still have opportunities.</p></>}</div>}
+      </> : (breakoutSignals.length || provisionalBreakouts.length || premiumCandidates.length) ? null : <div className="dashboard-empty">{ranked.length === 0 ? <><h3>Building a reliable shortlist</h3><p>{forecastWarmup || "No cards currently meet the candidate requirements. Fresh price history is still being evaluated."}</p></> : <><h3>No candidates in this direction</h3><p>There are no current candidates in this category. The other direction may still have opportunities.</p></>}</div>}
+      {dipCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Buy-the-dip recovery watch</h3><span>{dipCandidates.length} candidates</span></div><p className="market-scope-note">Market-wide pullbacks with positive longer-term trend or an improving 30-day recovery, meaningful distance below the 90-day high, and no detected sustained reprint overhang. These are watchlist candidates—not buy instructions; sales depth is not verified.</p><div className="opportunity-grid">{dipCandidates.map((signal) => <OpportunityCard key={"dip-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : <div className="opportunity-group"><h3>Buy-the-dip recovery watch</h3><p className="helper-text">No cards currently meet the pullback and trend-resilience criteria. This is preferable to filling the list with persistent downtrends.</p></div>}
+      {spikeExitCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Sell-on-spike exit review</h3><span>{spikeExitCandidates.length} candidates</span></div><p className="market-scope-note">Rapidly appreciating ordinary cards flagged for exit review if held. Price momentum is not proof of transaction volume or an executable bid; do not assume the displayed quote is realizable.</p><div className="opportunity-grid">{spikeExitCandidates.map((signal) => <OpportunityCard key={"exit-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : <div className="opportunity-group"><h3>Sell-on-spike exit review</h3><p className="helper-text">No ordinary cards currently meet the rapid-appreciation criteria.</p></div>}
+      {premiumExitCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Premium collector spike exit review</h3><span>{premiumExitCandidates.length} candidates</span></div><p className="market-scope-note">Premium, showcase and special-treatment printings stay separate from ordinary-card opportunities.</p><div className="opportunity-grid">{premiumExitCandidates.map((signal) => <OpportunityCard key={"premium-exit-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : <div className="opportunity-group"><h3>Premium collector spike exit review</h3><p className="helper-text">No premium collector printings currently meet the spike criteria.</p></div>}
+      {breakoutSignals.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Ordinary-card breakout watch</h3><span>{breakoutSignals.length} candidates · printing-level</span></div><p className="market-scope-note">Percentage-upside research among ordinary printings priced from $0.50 to $20. These scores rank evidence; they are not projected returns.</p><div className="opportunity-grid">{breakoutSignals.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
+      {provisionalBreakouts.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Early breakout watch · liquidity unverified</h3><span>{provisionalBreakouts.length} provisional</span></div><p className="market-scope-note">Price momentum is worth monitoring, but transaction depth is not available yet. These are not confirmed liquid opportunities.</p><div className="opportunity-grid">{provisionalBreakouts.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
+      {premiumCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Premium collector market</h3><span>{premiumCandidates.length} printings</span></div><p className="market-scope-note">Special treatments, promotional and premium printings are ranked separately so collector-market volatility does not crowd out ordinary-card breakouts.</p><div className="opportunity-grid">{premiumCandidates.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
     </section>
 
     <section className="dashboard-lower-grid market-lower-grid">
@@ -147,6 +180,15 @@ export default function Home() {
         {evaluation?.mean_absolute_error_pct != null ? <div className="model-score-meta"><span>Average forecast error</span><b>{evaluation.mean_absolute_error_pct.toFixed(2)}%</b></div> : null}
         {evaluation?.model_beats_zero_change_baseline != null ? <div className="model-score-meta"><span>Beats no-change baseline</span><b>{evaluation.model_beats_zero_change_baseline ? "Yes" : "Not yet"}</b></div> : null}
         <p className="helper-text">Historical test results, not a guarantee. Accuracy measures direction, not profit.</p>
+        {evaluation?.breakout_backtest ? <>
+          <div className="eyebrow">Breakout backtest · price-only baseline</div>
+          <p className="model-score-note">{evaluation.breakout_backtest.candidate_observations} non-overlapping candidate windows across {evaluation.breakout_backtest.printings_evaluated} of {evaluation.breakout_backtest.printings_considered} tracked market printings · {evaluation.breakout_backtest.printings_with_90d_outcomes ?? 0} with 90-day outcomes · {evaluation.breakout_backtest.status.replaceAll("_", " ")}</p>
+          {(["7", "30", "90"] as const).map((horizon) => {
+            const result = evaluation.breakout_backtest!.horizons[horizon];
+            return <div className="model-score-meta" key={horizon}><span>{horizon}-day realized outcomes · {result.evaluated} samples</span><b>{result.mean_actual_change_pct == null ? "—" : (result.mean_actual_change_pct > 0 ? "+" : "") + result.mean_actual_change_pct.toFixed(1) + "% avg"} · {result.positive_return_share_pct == null ? "—" : result.positive_return_share_pct.toFixed(0) + "% positive"} · {result.double_return_share_pct == null ? "—" : result.double_return_share_pct.toFixed(0) + "% ≥2×"} · {result.triple_return_share_pct == null ? "—" : result.triple_return_share_pct.toFixed(0) + "% ≥3×"} · {result.five_x_return_share_pct == null ? "—" : result.five_x_return_share_pct.toFixed(0) + "% ≥5×"}</b></div>;
+          })}
+          <p className="helper-text">Walk-forward price-only baseline. These are realized historical returns, not forecasts; sales depth, cultural attention, catalysts and historical supply are not included.</p>
+        </> : null}
       </article>
       <details className="panel research-disclosure"><summary><span><span className="eyebrow">Market context</span><b>News & catalysts</b></span><small>{research.length} updates</small></summary>
         <p className="small">{researchStatus}</p>

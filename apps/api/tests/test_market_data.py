@@ -1,5 +1,5 @@
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import Base
 from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, evaluate_market_model, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
+from app.card_intelligence_models import CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 
 
 class MarketUniverseCoverageTests(unittest.TestCase):
@@ -57,6 +58,26 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
         self.assertEqual(captured["printing_ids"], ["printing-b"])
 
+    def test_market_evaluation_can_include_optional_breakout_backtest(self):
+        fake_breakout = {
+            "candidate_observations": 2,
+            "horizons": {
+                "7": {"evaluated": 1, "mean_actual_change_pct": 5.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                "30": {"evaluated": 1, "mean_actual_change_pct": 15.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                "90": {"evaluated": 1, "mean_actual_change_pct": 25.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+            },
+        }
+        with patch("app.market.load_price_history_by_printing", return_value={"printing-b": []}), patch(
+            "app.market.backtest_price_series", return_value={"evaluated_forecasts": 0}
+        ), patch("app.market.backtest_breakout_series", return_value=fake_breakout) as breakout_backtest, patch(
+            "app.market.summarize_market_evaluations", return_value={"status": "building"}
+        ):
+            result = evaluate_market_model(days=183, limit=200, include_breakout_backtest=True, db=self.session)
+
+        breakout_backtest.assert_called_once()
+        self.assertEqual(result["breakout_backtest"]["candidate_observations"], 2)
+        self.assertEqual(result["breakout_backtest"]["horizons"]["90"]["evaluated"], 1)
+
     def test_signal_builder_keeps_ninety_day_anchor_and_staleness_buffer(self):
         captured = {}
 
@@ -75,7 +96,96 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(captured["printing_ids"], ["printing-b"])
         self.assertEqual(payload["market_universe"], 1)
         self.assertEqual(payload["user_tracked"], 1)
-        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0})
+        self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0, "breakout": 0, "breakout_provisional": 0, "premium_collector": 0, "buy_the_dip": 0, "sell_on_spike": 0, "premium_spike_exit": 0})
+        self.assertEqual(payload["opportunity_groups"]["breakout"], [])
+        self.assertEqual(payload["opportunity_groups"]["breakout_provisional"], [])
+
+
+    def test_recent_cultural_evidence_flows_into_market_breakout_attention_score(self):
+        now = datetime.now(timezone.utc)
+        self.session.add(CardOracleProfile(
+            oracle_id="oracle-beta",
+            name="Beta",
+            edhrec_rank=500,
+            printings_count=2,
+            recent_printings_365d=0,
+            supply_checked_at=now,
+        ))
+        self.session.add(CardPrintingProfile(
+            scryfall_id="printing-b",
+            oracle_id="oracle-beta",
+            set_code="tst",
+            rarity="rare",
+            finishes=["nonfoil"],
+            frame_effects=[],
+            promo=False,
+        ))
+        self.session.add_all([
+            CardCulturalSignal(
+                oracle_id="oracle-beta",
+                source="youtube",
+                source_item_id="video-1",
+                target_key="oracle:oracle-beta",
+                source_url="https://example.com/video-1",
+                category="fandom",
+                headline="Beta card discussion",
+                published_at=now - timedelta(days=1),
+                observed_at=now,
+                engagement_count=150,
+                mention_count=12,
+                sentiment=Decimal("0.8"),
+                evidence_confidence=Decimal("0.9"),
+            ),
+            CardCulturalSignal(
+                oracle_id="oracle-beta",
+                source="reddit",
+                source_item_id="post-1",
+                target_key="oracle:oracle-beta",
+                source_url="https://example.com/post-1",
+                category="collector_interest",
+                headline="Collectors discuss Beta",
+                published_at=now - timedelta(days=2),
+                observed_at=now,
+                engagement_count=100,
+                mention_count=8,
+                sentiment=Decimal("0.7"),
+                evidence_confidence=Decimal("0.8"),
+            ),
+        ])
+        self.session.commit()
+
+        forecast = {
+            "status": "forecast",
+            "name": "Beta",
+            "latest_price": 2.0,
+            "change_7d_pct": 20.0,
+            "change_30d_pct": 40.0,
+            "confidence_pct": 70.0,
+            "projected_change_pct": 10.0,
+        }
+        with patch("app.market.load_price_history_by_printing", return_value={"printing-b": []}), patch(
+            "app.market.measure_price_data_quality",
+            return_value={
+                "price_observation_age_days": 0, "price_observations_7d": 7,
+                "price_observations_30d": 20, "price_observation_span_30d_days": 29,
+                "price_data_quality_score": 95.0, "price_data_quality_status": "strong",
+            },
+        ), patch("app.market.evaluate_price_series", return_value=forecast), patch(
+            "app.market.apply_news_catalysts"
+        ), patch("app.market.classify_market_opportunity"), patch(
+            "app.market.select_market_candidates", return_value={"upside": [], "downside": []}
+        ), patch("app.market.get_market_research", return_value={"articles": [], "feed_errors": []}), patch(
+            "app.market.load_catalyst_category_priors", return_value={}
+        ):
+            payload = build_market_signals_payload(self.session, days=90)
+
+        provisional = payload["opportunity_groups"]["breakout_provisional"]
+        self.assertEqual(len(provisional), 1)
+        self.assertEqual(provisional[0]["cultural_evidence_status"], "verified")
+        self.assertEqual(provisional[0]["cultural_evidence_count_30d"], 2)
+        self.assertGreater(provisional[0]["cultural_attention_score"], 0)
+        self.assertEqual(provisional[0]["breakout_demand_status"], "unavailable")
+        self.assertEqual(provisional[0]["breakout_attention_status"], "verified")
 
     def test_groups_ordered_history_for_multiple_printings(self):
         grouped = load_price_history_by_printing(

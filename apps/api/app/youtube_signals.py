@@ -69,7 +69,7 @@ async def collect_youtube_attention(db: Session, oracle_id: str, days: int = 30)
                 "part": "snippet",
                 "q": f'"{profile.name}" MTG',
                 "type": "video",
-                "maxResults": 25,
+                "maxResults": 10,
                 "order": "date",
                 "publishedAfter": published_after,
                 "relevanceLanguage": "en",
@@ -156,6 +156,96 @@ async def collect_youtube_attention(db: Session, oracle_id: str, days: int = 30)
         "updated": len(candidates) - stored,
         "signals": signals,
         "note": "YouTube attention is a discovery/coverage proxy, not evidence that viewers bought or intend to buy this card.",
+    }
+
+
+
+
+def select_youtube_market_candidates(payload: dict[str, Any], limit: int = 10) -> list[dict[str, Any]]:
+    """Allocate a small daily YouTube search budget across market segments."""
+    limit = max(1, min(int(limit), 15))
+    groups = payload.get("opportunity_groups") or {}
+    ordinary = list(groups.get("breakout") or []) + list(groups.get("breakout_provisional") or [])
+    ordinary.sort(key=lambda item: (bool(item.get("breakout_early_attention")), float(item.get("breakout_attention_score") or 0), float(item.get("breakout_potential_score") or 0)), reverse=True)
+    downside = list(groups.get("downside") or [])
+    premium = list(groups.get("premium_collector") or [])
+    upside = list(groups.get("upside") or [])
+
+    ordinary_target = max(1, int(limit * 0.6))
+    downside_target = max(1, int(limit * 0.2))
+    premium_target = max(1, limit - ordinary_target - downside_target)
+    selected: list[dict[str, Any]] = []
+    seen_oracles: set[str] = set()
+
+    def add_from(rows: list[dict[str, Any]], target: int) -> None:
+        added = 0
+        for row in rows:
+            oracle_id = str(row.get("oracle_id") or "")
+            if not oracle_id or oracle_id in seen_oracles:
+                continue
+            selected.append(row)
+            seen_oracles.add(oracle_id)
+            added += 1
+            if added >= target or len(selected) >= limit:
+                break
+
+    add_from(ordinary, ordinary_target)
+    if len(selected) < ordinary_target:
+        add_from(upside, ordinary_target - len(selected))
+    add_from(downside, downside_target)
+    add_from(premium, premium_target)
+    if len(selected) < limit:
+        for rows in (ordinary, upside, downside, premium):
+            add_from(rows, limit - len(selected))
+            if len(selected) >= limit:
+                break
+    return selected[:limit]
+
+
+@router.post("/youtube/collect-market", dependencies=[Depends(require_intelligence_token)])
+async def collect_market_youtube_signals(
+    limit: int = Query(default=10, ge=1, le=15),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Collect sourced YouTube attention for a small, market-wide daily shortlist."""
+    if not os.getenv("YOUTUBE_API_KEY"):
+        return {"status": "disabled", "reason": "YOUTUBE_API_KEY is not configured.", "candidates_checked": 0}
+    from app.market import build_market_signals_payload
+
+    payload = build_market_signals_payload(db, limit=15, days=90)
+    candidates = select_youtube_market_candidates(payload, limit=limit)
+    results = []
+    errors = []
+    for candidate in candidates:
+        try:
+            collected = await collect_youtube_attention(db, candidate["oracle_id"], days=30)
+            results.append({
+                "oracle_id": candidate["oracle_id"],
+                "name": candidate.get("name"),
+                "matched_videos": int(collected.get("matched_videos") or 0),
+                "stored": int(collected.get("stored") or 0),
+                "updated": int(collected.get("updated") or 0),
+            })
+        except HTTPException as exc:
+            errors.append({"card": candidate.get("name"), "status_code": exc.status_code, "detail": exc.detail})
+            if exc.status_code in {502, 503}:
+                break
+        except httpx.TimeoutException:
+            errors.append({"card": candidate.get("name"), "status_code": 504, "detail": "YouTube request timed out."})
+            break
+        except httpx.RequestError:
+            errors.append({"card": candidate.get("name"), "status_code": 502, "detail": "Could not reach YouTube."})
+            break
+    return {
+        "status": "partial" if errors else "completed",
+        "candidates_checked": len(results) + len(errors),
+        "matched_videos": sum(int(item.get("matched_videos") or 0) for item in results),
+        "stored": sum(int(item.get("stored") or 0) for item in results),
+        "updated": sum(int(item.get("updated") or 0) for item in results),
+        "limit": limit,
+        "search_budget_note": "At most one YouTube search.list request per selected Oracle card; this daily job is capped at 10 cards and 10 results per card, prioritizing ordinary breakouts while reserving slots for downside and premium segments.",
+        "results": results,
+        "errors": errors,
     }
 
 

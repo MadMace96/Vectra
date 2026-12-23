@@ -1,10 +1,35 @@
 import unittest
 from datetime import date, timedelta
 
-from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
+from app.signals import detect_price_spike_anomaly, apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
 
 
 class PriceSignalTests(unittest.TestCase):
+    def test_reversal_spike_detector_flags_one_off_upward_and_downward_moves(self):
+        start = date(2026, 12, 1)
+        upward = [
+            {"date": start, "price": 2.0},
+            {"date": start + timedelta(days=1), "price": 4.2},
+            {"date": start + timedelta(days=2), "price": 3.0},
+        ]
+        downward = [
+            {"date": start, "price": 4.0},
+            {"date": start + timedelta(days=1), "price": 1.8},
+            {"date": start + timedelta(days=2), "price": 2.9},
+        ]
+        self.assertTrue(detect_price_spike_anomaly(upward)["detected"])
+        self.assertTrue(detect_price_spike_anomaly(downward)["detected"])
+
+    def test_reversal_spike_detector_does_not_flag_persistent_breakout(self):
+        start = date(2026, 12, 1)
+        points = [
+            {"date": start, "price": 2.0},
+            {"date": start + timedelta(days=1), "price": 4.2},
+            {"date": start + timedelta(days=2), "price": 4.4},
+            {"date": start + timedelta(days=3), "price": 4.6},
+        ]
+        self.assertFalse(detect_price_spike_anomaly(points)["detected"])
+
     def test_insufficient_history_never_invents_forecast(self):
         today = date(2026, 12, 21)
         points = [{"date": today - timedelta(days=i), "price": 10.0} for i in range(4)][::-1]

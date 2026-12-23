@@ -23,9 +23,11 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
-from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile
+from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
+from app.breakout import backtest_breakout_series, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
+from app.strategy import select_trade_watchlists
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1354,6 +1356,7 @@ def summarize_market_evaluations(
 def evaluate_market_model(
     days: int = Query(default=365, ge=60, le=1825),
     limit: int = Query(default=200, ge=1, le=500),
+    include_breakout_backtest: bool = False,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Retrospective walk-forward evaluation using only earlier dated price observations."""
@@ -1368,16 +1371,24 @@ def evaluate_market_model(
         .limit(limit)
     ).all())
     evaluations = []
+    breakout_evaluations = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
         rows = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(rows)
         result = backtest_price_series(printing.name, series["points"], horizon_days=30)
+        if include_breakout_backtest:
+            breakout_result = backtest_breakout_series(printing.name, series["points"])
+            if breakout_result.get("candidate_observations"):
+                breakout_evaluations.append(breakout_result)
         if result["evaluated_forecasts"]:
             result["printing_id"] = printing.scryfall_id
             result["set_code"] = printing.set_code
             evaluations.append(result)
-    return summarize_market_evaluations(evaluations, len(tracked))
+    summary = summarize_market_evaluations(evaluations, len(tracked))
+    if include_breakout_backtest:
+        summary["breakout_backtest"] = summarize_breakout_backtests(breakout_evaluations, len(tracked))
+    return summary
 
 
 def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str, dict[str, float]]:
@@ -1488,6 +1499,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         observations = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(observations)
         signal = evaluate_price_series(printing.name, series["points"], as_of_date)
+        signal.update(measure_price_data_quality(series["points"], as_of_date))
         signal["price_finish"] = series["finish"]
         signal["input_watermark"] = series["input_watermark"]
         signal["printing_id"] = printing.scryfall_id
@@ -1503,16 +1515,54 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         select(
             CardPrintingProfile.scryfall_id,
             CardPrintingProfile.oracle_id,
+            CardPrintingProfile.rarity,
+            CardPrintingProfile.finishes,
+            CardPrintingProfile.frame_effects,
+            CardPrintingProfile.promo,
             CardOracleProfile.edhrec_rank,
             CardOracleProfile.printings_count,
             CardOracleProfile.recent_printings_365d,
             CardOracleProfile.supply_checked_at,
+            CardCollectibleProfile.full_art,
+            CardCollectibleProfile.textless,
+            CardCollectibleProfile.variation,
+            CardCollectibleProfile.security_stamp,
+            CardCollectibleProfile.promo_types,
         )
         .outerjoin(CardOracleProfile, CardOracleProfile.oracle_id == CardPrintingProfile.oracle_id)
+        .outerjoin(CardCollectibleProfile, CardCollectibleProfile.scryfall_id == CardPrintingProfile.scryfall_id)
         .where(CardPrintingProfile.scryfall_id.in_(printing_ids))
     ).all() if printing_ids else []
     supply_by_printing = {row.scryfall_id: row for row in supply_rows}
     now = utc_now()
+    oracle_ids = {row.oracle_id for row in supply_rows if row.oracle_id}
+    cultural_by_oracle: dict[str, list[dict[str, Any]]] = {}
+    if oracle_ids:
+        cultural_rows = db.execute(
+            select(
+                CardCulturalSignal.oracle_id,
+                CardCulturalSignal.source,
+                CardCulturalSignal.published_at,
+                CardCulturalSignal.observed_at,
+                CardCulturalSignal.engagement_count,
+                CardCulturalSignal.mention_count,
+                CardCulturalSignal.sentiment,
+                CardCulturalSignal.evidence_confidence,
+            ).where(
+                CardCulturalSignal.oracle_id.in_(oracle_ids),
+                func.coalesce(CardCulturalSignal.published_at, CardCulturalSignal.observed_at) >= now - timedelta(days=30),
+            )
+        ).all()
+        for row in cultural_rows:
+            cultural_by_oracle.setdefault(row.oracle_id, []).append({
+                "source": row.source,
+                "published_at": row.published_at,
+                "observed_at": row.observed_at,
+                "engagement_count": row.engagement_count,
+                "mention_count": row.mention_count,
+                "sentiment": row.sentiment,
+                "evidence_confidence": row.evidence_confidence,
+            })
     for item in signals:
         supply = supply_by_printing.get(item.get("printing_id"))
         checked_at = supply.supply_checked_at if supply is not None else None
@@ -1520,11 +1570,21 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             checked_at = checked_at.replace(tzinfo=timezone.utc)
         fresh = checked_at is not None and checked_at >= now - timedelta(days=30)
         item["oracle_id"] = supply.oracle_id if supply is not None else None
+        item["printing_rarity"] = supply.rarity if supply is not None else None
+        item["printing_finishes"] = supply.finishes if supply is not None else []
+        item["printing_frame_effects"] = supply.frame_effects if supply is not None else []
+        item["printing_promo"] = bool(supply.promo) if supply is not None else False
+        item["collectible_full_art"] = bool(supply.full_art) if supply is not None else False
+        item["collectible_textless"] = bool(supply.textless) if supply is not None else False
+        item["collectible_variation"] = bool(supply.variation) if supply is not None else False
+        item["collectible_security_stamp"] = supply.security_stamp if supply is not None else None
+        item["collectible_promo_types"] = supply.promo_types if supply is not None else []
         item["edhrec_rank"] = supply.edhrec_rank if supply is not None else None
         item["printings_count"] = supply.printings_count if fresh else None
         item["recent_printings_365d"] = supply.recent_printings_365d if fresh else None
         item["supply_checked_at"] = checked_at.isoformat() if checked_at is not None else None
         item["supply_data_fresh"] = bool(fresh)
+        item.update(score_cultural_evidence(cultural_by_oracle.get(item.get("oracle_id"), []), now))
 
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
@@ -1548,6 +1608,12 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     selected_groups = select_market_candidates(forecasts, per_direction=limit)
     selected_upside = selected_groups["upside"]
     selected_downside = selected_groups["downside"]
+    breakout_groups = select_breakout_candidates(forecasts, per_segment=limit)
+    trade_watchlists = select_trade_watchlists(forecasts, limit=limit)
+    selected_breakouts = breakout_groups["ordinary"]
+    selected_premium = breakout_groups["premium"]
+    selected_provisional = breakout_groups["provisional"]
+    # Keep existing daily snapshot volume unchanged until the historical archive is enabled.
     selected = selected_upside + selected_downside
     return {
         "provider": "MTGJSON TCGplayer history + Scryfall daily snapshots; Cardbase fallback where MTGJSON is unavailable",
@@ -1559,17 +1625,17 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "user_tracked": user_tracked_count,
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
-        "candidate_policy": "up to 15 upside and 15 downside candidates; at least 4% projected move; ranked by projected impact multiplied by model confidence",
-        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
+        "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout, premium-collector, buy-the-dip recovery, and sell-on-spike exit-review lanes; all strategy scores are watchlist heuristics, not trade instructions or return forecasts",
+        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium), "buy_the_dip": len(trade_watchlists["buy_the_dip"]), "sell_on_spike": len(trade_watchlists["sell_on_spike"]), "premium_spike_exit": len(trade_watchlists["premium_spike_exit"])},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
-        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
+        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory, verified per-printing transaction counts, or executable bid depth is included; dip and spike lanes are watchlists only, and news matches are leads, not proof of causation.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
-        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside},
+        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, **trade_watchlists},
         "signals": selected,
     }
 
