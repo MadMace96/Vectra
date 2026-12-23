@@ -30,10 +30,10 @@ jobs:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \\
-            --retry 2 --retry-delay 10 \\
-            -X POST "${API_URL%/}/api/v1/market/ingest/daily" \\
-            -H "X-Vectra-Token: $API_TOKEN" \\
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/ingest/daily" \
+            -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
 
       - name: Rebuild forecast shortlist snapshots
@@ -41,8 +41,8 @@ jobs:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \\
-            --retry 2 --retry-delay 10 \\
-            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \\
-            -H "X-Vectra-Token: $API_TOKEN" \\
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
+            -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
