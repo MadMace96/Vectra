@@ -161,6 +161,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         and recent_printings <= 1
         and reprint_risk <= 25
         and confidence >= 45
+        and price_quality >= 65
         and momentum_score < 35
     )
     tier = "early_attention" if early_attention else "strong" if score >= 65 else "developing" if score >= 45 else "emerging" if score >= 25 else "low_evidence"
