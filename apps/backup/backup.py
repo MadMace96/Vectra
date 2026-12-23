@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -101,7 +102,7 @@ def run() -> dict[str, object]:
     bucket = required_env("BACKUP_BUCKET")
     client = make_s3_client()
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    key = f"database-backups/{timestamp[:4]}/{timestamp[4:6]}/{timestamp[6:8]}/vectra-postgres-{timestamp}.dump"
+    key = f"database-backups/{timestamp[:4]}/{timestamp[4:6]}/{timestamp[6:8]}/vectra-postgres-{timestamp}-{uuid4().hex[:8]}.dump"
     manifest_key = key + ".manifest.json"
 
     with tempfile.TemporaryDirectory(prefix="vectra-db-backup-") as temporary:
