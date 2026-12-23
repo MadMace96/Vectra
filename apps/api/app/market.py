@@ -2145,8 +2145,14 @@ def get_forecast_snapshot_evaluation(
         .where(ForecastSnapshot.run_id.in_(list(run_by_id)))
         .order_by(ForecastSnapshot.snapshot_at.desc())
     ).all())
-    eligible = [
+    # Market-mover-only rows share the immutable snapshot table but are not
+    # forecasts; keep them out of prediction-error and directional-accuracy stats.
+    forecast_snapshots = [
         snapshot for snapshot in snapshots
+        if (snapshot.feature_snapshot or {}).get("snapshot_kind") != "market_mover"
+    ]
+    eligible = [
+        snapshot for snapshot in forecast_snapshots
         if today >= snapshot.as_of + timedelta(days=run_by_id[snapshot.run_id].horizon_days)
     ]
     if not eligible:
@@ -2154,7 +2160,7 @@ def get_forecast_snapshot_evaluation(
             "status": "warming_up",
             "model_version": MARKET_FORECAST_MODEL_VERSION,
             "matured_runs": len(runs),
-            "snapshots_considered": len(snapshots),
+            "snapshots_considered": len(forecast_snapshots),
             "evaluated": 0,
             "awaiting_price_observation": 0,
             "groups": [],
