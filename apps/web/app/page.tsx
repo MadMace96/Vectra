@@ -85,7 +85,6 @@ export default function Home() {
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
   const [evaluation, setEvaluation] = useState<ModelEvaluation | null>(null);
   const [catalystEvaluation, setCatalystEvaluation] = useState<CatalystEvaluation | null>(null);
-  const [filter, setFilter] = useState<"all" | "spikes" | "drops">("all");
 
   useEffect(() => {
     try {
@@ -136,7 +135,6 @@ export default function Home() {
   }, []);
 
   const ranked = useMemo(() => [...signals].sort((a, b) => (b.impact_score ?? Math.abs(b.projected_change_pct || 0)) - (a.impact_score ?? Math.abs(a.projected_change_pct || 0))), [signals]);
-  const filtered = ranked.filter((item) => filter === "all" || (filter === "spikes" ? item.opportunity_direction === "upside" : item.opportunity_direction === "downside"));
   const spikes = ranked.filter((item) => item.opportunity_direction === "upside").length;
   const drops = ranked.filter((item) => item.opportunity_direction === "downside").length;
 
@@ -159,7 +157,6 @@ export default function Home() {
     </section>
     <section className="market-opportunities">
       <div className="dashboard-section-head"><div><div className="eyebrow">Predictions</div><h2>Market signals</h2></div>
-        <div className="opportunity-filters"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All</button><button className={filter === "spikes" ? "active" : ""} onClick={() => setFilter("spikes")}>Potential spikes</button><button className={filter === "drops" ? "active" : ""} onClick={() => setFilter("drops")}>Potential drops</button></div>
       </div>
       <p className="market-scope-note">Candidates come from market-wide MTG discovery across formats and price tiers. Your collection only marks cards you own; it does not decide which cards appear.</p>
       <p className="market-scope-note">Candidates come from market-wide MTG discovery across formats and price tiers. Your collection only marks cards you own; it does not decide which cards appear. Each lane ranks a different type of opportunity; a falling price is not automatically a buy signal.</p>
