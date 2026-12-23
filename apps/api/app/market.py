@@ -1677,7 +1677,8 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
         "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, **trade_watchlists},
-        "signals": selected,\n        "market_movers": market_movers,
+        "signals": selected,
+        "market_movers": market_movers,
     }
 
 
