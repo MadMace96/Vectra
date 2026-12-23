@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
-type Summary = { open_lots: number; cards_remaining: number; cash_basis_remaining: number; credit_basis_remaining: number; store_credit_balance: number; accounting_note: string };
+type Summary = { open_lots: number; cards_remaining: number; cash_basis_remaining: number; credit_basis_remaining: number; store_credit_balance: number; realized_cash_pnl?: number; realized_credit_pnl?: number; accounting_note: string };
 type Lot = { id: number; card_name: string; set_code?: string | null; finish: string; quantity_acquired: number; quantity_remaining: number; acquired_at: string; acquisition_type: string; cash_basis: number; credit_basis: number; status: string };
 type Quote = { gross_market_value: number; online_net_cash: number; lgs_store_credit: number; credit_buying_power: number; promo_applied: boolean; online_minus_credit_face: number; online_minus_credit_buying_power: number };
 const money = (v?: number | null) => v == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(v);
@@ -40,6 +40,28 @@ export default function PortfolioPage() {
     finally { setBusy(false); }
   }
 
+  async function recordExit(lot: Lot, mode: "online_sale" | "trade_in") {
+    const quantityText = window.prompt(`Quantity to ${mode === "online_sale" ? "sell online" : "trade in"} (up to ${lot.quantity_remaining})`, String(lot.quantity_remaining));
+    if (quantityText == null) return;
+    const quantity = Number(quantityText);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > lot.quantity_remaining) { setError("Enter a valid quantity within the remaining lot."); return; }
+    const priceText = window.prompt("Current agreed market price per card ($)", "");
+    if (priceText == null) return;
+    const marketPrice = Number(priceText);
+    if (!Number.isFinite(marketPrice) || marketPrice <= 0) { setError("Enter a valid positive market price."); return; }
+    const feeText = mode === "online_sale" ? window.prompt("Total marketplace/payment/shipping costs ($)", "0") : "0";
+    if (feeText == null) return;
+    const tradePct = mode === "trade_in" ? window.prompt("LGS trade-in percentage", "60") : "60";
+    if (tradePct == null) return;
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/portfolio/lots/${lot.id}/exit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, quantity, market_price_per_card: marketPrice, fee_amount: Number(feeText), trade_in_pct: Number(tradePct), notes: "" }) });
+      const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Could not record exit.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not record exit."); }
+    finally { setBusy(false); }
+  }
+
   async function calculateExit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -60,7 +82,7 @@ export default function PortfolioPage() {
         <div className="collection-value-metric"><span>Open lots</span><strong>{summary?.open_lots ?? "—"}</strong></div>
         <div className="collection-value-metric"><span>Cards remaining</span><strong>{summary?.cards_remaining ?? "—"}</strong></div>
         <div className="collection-value-metric"><span>Cash basis remaining</span><strong>{money(summary?.cash_basis_remaining)}</strong></div>
-        <div className="collection-value-metric"><span>Credit basis remaining</span><strong>{money(summary?.credit_basis_remaining)}</strong></div>
+        <div className="collection-value-metric"><span>Credit basis remaining</span><strong>{money(summary?.credit_basis_remaining)}</strong></div><div className="collection-value-metric"><span>Realized cash P&amp;L</span><strong>{money(summary?.realized_cash_pnl)}</strong></div><div className="collection-value-metric"><span>Realized trade-credit P&amp;L</span><strong>{money(summary?.realized_credit_pnl)}</strong></div>
       </div>
       <div className="market-lanes-grid">
         <section className="market-lane"><div className="market-lane-heading"><div><h3>Record an acquisition</h3><p>Each purchase or trade-in lot keeps its own quantity and assigned basis.</p></div></div>
@@ -90,7 +112,7 @@ export default function PortfolioPage() {
         </section>
       </div>
       <section className="market-lane"><div className="market-lane-heading"><div><h3>Acquisition lots</h3><p>Positions are tracked by lot so separate entry prices are not blended away.</p></div><span>{lots.length} lots</span></div>
-        {lots.length ? <div className="portfolio-lots">{lots.map(lot=><article key={lot.id}><div><b>{lot.card_name}</b><small>{lot.set_code || "Set unknown"} · {lot.finish} · {lot.acquisition_type.replaceAll("_"," ")}</small></div><strong>{lot.quantity_remaining}/{lot.quantity_acquired}</strong><span>Cash basis {money(lot.cash_basis)} · Credit basis {money(lot.credit_basis)}</span><small>Acquired {new Date(lot.acquired_at).toLocaleDateString()}</small></article>)}</div> : <p className="helper-text">No acquisition lots recorded yet. Add your first speculation to begin tracking its full lifecycle.</p>}
+        {lots.length ? <div className="portfolio-lots">{lots.map(lot=><article key={lot.id}><div><b>{lot.card_name}</b><small>{lot.set_code || "Set unknown"} · {lot.finish} · {lot.acquisition_type.replaceAll("_"," ")}</small></div><strong>{lot.quantity_remaining}/{lot.quantity_acquired}</strong><span>Cash basis {money(lot.cash_basis)} · Credit basis {money(lot.credit_basis)}</span><small>Acquired {new Date(lot.acquired_at).toLocaleDateString()}</small><div className="portfolio-lot-actions"><button type="button" className="secondary-button" disabled={busy || !lot.quantity_remaining} onClick={()=>void recordExit(lot,"online_sale")}>Record online sale</button><button type="button" className="secondary-button" disabled={busy || !lot.quantity_remaining} onClick={()=>void recordExit(lot,"trade_in")}>Record LGS trade-in</button></div></article>)}</div> : <p className="helper-text">No acquisition lots recorded yet. Add your first speculation to begin tracking its full lifecycle.</p>}
       </section>
       <p className="helper-text">{summary?.accounting_note || "Ledger accounting initializes when the API is connected."}</p>
     </section>
