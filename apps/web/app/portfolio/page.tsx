@@ -144,7 +144,7 @@ export default function PortfolioPage() {
             <label>Scryfall printing ID<input value={form.scryfall_id} onChange={e=>setForm({...form,scryfall_id:e.target.value})} placeholder="Optional UUID"/></label>
             <label>Set code<input value={form.set_code} onChange={e=>setForm({...form,set_code:e.target.value})} placeholder="ONS"/></label>
             <label>Quantity<input type="number" min="1" max="10000" required value={form.quantity} onChange={e=>setForm({...form,quantity:e.target.value})}/></label>
-            <label>Acquired with<select value={form.acquisition_type} onChange={e=>setForm({...form,acquisition_type:e.target.value})}><option value="cash">Cash</option><option value="store_credit">Store credit</option><option value="trade">Card-for-card trade</option></select></label>
+            <label>Acquired with<select value={form.acquisition_type} onChange={e=>setForm({...form,acquisition_type:e.target.value})}><option value="cash">Cash</option><option value="store_credit">Store credit</option><option value="mixed">Cash + store credit</option><option value="trade">Card-for-card trade</option></select></label>
             <label>Cash basis ($)<input type="number" min="0" step="0.01" value={form.cash_basis} onChange={e=>setForm({...form,cash_basis:e.target.value})}/></label>
             <label>Credit basis ($)<input type="number" min="0" step="0.01" value={form.credit_basis} onChange={e=>setForm({...form,credit_basis:e.target.value})}/></label>
             <label>Finish<select value={form.finish} onChange={e=>setForm({...form,finish:e.target.value})}><option value="nonfoil">Nonfoil</option><option value="foil">Foil</option><option value="etched">Etched</option></select></label>
