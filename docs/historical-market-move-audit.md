@@ -32,8 +32,9 @@ Parameters are bounded by the API:
 - Calls an event knowable by Vectra only if its `first_seen_at` timestamp and
   publication timestamp predate the UTC start of the move's daily price date.
   Same-day items are treated as retrospective because intraday ordering is unknown.
-- Reports earliest/latest observed dates and counts of printings whose imported
-  history spans at least 90, 180, or 365 days.
+- Reports the total active market universe, sampled-universe percentage,
+  earliest/latest observed dates, and counts of printings whose imported history
+  spans at least 90, 180, or 365 days. Coverage uses distinct observation dates.
 - Streams price rows from the database to avoid materializing the full ORM result set.
 
 ## Important limitations
