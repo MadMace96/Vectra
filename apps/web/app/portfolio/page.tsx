@@ -3,16 +3,18 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 type Summary = { open_lots: number; cards_remaining: number; cash_basis_remaining: number; credit_basis_remaining: number; store_credit_balance: number; realized_cash_pnl?: number; realized_credit_pnl?: number; accounting_note: string };
-type Lot = { id?: number; lot_id: number; card_name: string; set_code?: string | null; finish: string; quantity: number; acquired_at?: string; acquisition_type?: string; cash_basis?: number; credit_basis?: number; cash_basis_remaining?: number; credit_basis_remaining?: number; market_price?: number | null; market_value?: number | null; unrealized_market_delta?: number | null; price_as_of?: string | null; price_status?: string; status?: string };
+type Lot = { id?: number; lot_id: number; scryfall_id?: string | null; card_name: string; set_code?: string | null; finish: string; quantity: number; acquired_at?: string; acquisition_type?: string; cash_basis?: number; credit_basis?: number; cash_basis_remaining?: number; credit_basis_remaining?: number; market_price?: number | null; market_value?: number | null; unrealized_market_delta?: number | null; price_as_of?: string | null; price_status?: string; status?: string };
 type LedgerRow = { id: number; type: string; card_name?: string; quantity?: number; amount?: number; cash_amount?: number; credit_amount?: number; occurred_at: string; description?: string };
-type SellSignal = { name: string; printing_id?: string; latest_price?: number; spike_exit_score?: number; spike_exit_status?: string; spike_exit_reason?: string; spike_exit_eligible?: boolean };\ntype Quote = { gross_market_value: number; online_net_cash: number; lgs_store_credit: number; credit_buying_power: number; promo_applied: boolean; online_minus_credit_face: number; online_minus_credit_buying_power: number };
+type SellSignal = { name: string; printing_id?: string; latest_price?: number; spike_exit_score?: number; spike_exit_status?: string; spike_exit_reason?: string; spike_exit_eligible?: boolean };
+type Quote = { gross_market_value: number; online_net_cash: number; lgs_store_credit: number; credit_buying_power: number; promo_applied: boolean; online_minus_credit_face: number; online_minus_credit_buying_power: number };
 const money = (v?: number | null) => v == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(v);
 
 export default function PortfolioPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [lots, setLots] = useState<Lot[]>([]);
   const [transactions, setTransactions] = useState<LedgerRow[]>([]);
-  const [creditLedger, setCreditLedger] = useState<LedgerRow[]>([]);\n  const [sellSignals, setSellSignals] = useState<SellSignal[]>([]);
+  const [creditLedger, setCreditLedger] = useState<LedgerRow[]>([]);
+  const [sellSignals, setSellSignals] = useState<SellSignal[]>([]);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");
   const [error, setError] = useState("");
