@@ -34,8 +34,8 @@ type CatalystEvaluation = { status: string; events_checked: number; events_with_
 const COLLECTION_KEY = "vectra-collection";
 const money = (value?: number | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const cardArt = (signal: MarketSignal) => signal.printing_id
-  ? "https://api.scryfall.com/cards/" + encodeURIComponent(signal.printing_id) + "?format=image&version=normal"
-  : "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(signal.name) + "&format=image&version=normal";
+  ? "https://api.scryfall.com/cards/" + encodeURIComponent(signal.printing_id) + "?format=image&version=large"
+  : "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(signal.name) + "&format=image&version=large";
 
 function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; owned: boolean; evaluation: ModelEvaluation | null }) {
   const actualUp = (signal.change_7d_pct ?? 0) >= 15;
