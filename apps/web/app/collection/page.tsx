@@ -15,6 +15,7 @@ type PricePoint = { date: string; usd: number | null; foil: number | null; etche
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
 const STORAGE_KEY = "vectra-collection";
 const PRICE_HISTORY_KEY = "vectra-price-history";
+const PRICE_REFRESH_DAY_KEY = "vectra-market-price-refresh-day";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
 const marketPriceOf = (card: Card) => card.printing?.prices?.usd ?? card.printing?.prices?.usd_foil ?? card.printing?.prices?.usd_etched ?? null;
 const priceOf = (card: Card) => Number(marketPriceOf(card) ?? 0);
@@ -39,6 +40,7 @@ export default function CollectionPage() {
   const [ready, setReady] = useState(false);
   const [priceHistory, setPriceHistory] = useState<Record<string, PricePoint[]>>({});
   const lastTrackedSignature = useRef("");
+  const lastPriceRefreshDay = useRef("");
 
   useEffect(() => {
     try {
@@ -67,6 +69,49 @@ export default function CollectionPage() {
       localStorage.setItem(PRICE_HISTORY_KEY, JSON.stringify(priceHistory));
     }
   }, [cards, priceHistory, ready]);
+
+  useEffect(() => {
+    if (!ready || loading || !cards.length || cards.some((card) => !card.metadataLoaded)) return;
+    const today = new Date().toISOString().slice(0, 10);
+    if (localStorage.getItem(PRICE_REFRESH_DAY_KEY) === today || lastPriceRefreshDay.current === today) return;
+    lastPriceRefreshDay.current = today;
+    let cancelled = false;
+
+    // Refresh quotes quietly once per day. The collection value stays current
+    // without requiring a manual refresh button or exposing sync internals.
+    (async () => {
+      try {
+        for (let offset = 0; offset < cards.length; offset += 75) {
+          const batch = cards.slice(offset, offset + 75);
+          const ids = batch.map((card) => card.printing?.id).filter((id): id is string => !!id);
+          const names = batch.map((card) => card.name);
+          const response = await fetch("/api/scryfall/collection", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids, names }),
+            cache: "no-store",
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Market quote refresh failed.");
+          if (cancelled) return;
+          const rows = Array.isArray(result.cards) ? result.cards as Printing[] : [];
+          const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
+          const byName = new Map(rows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
+          setCards((current) => current.map((card) => {
+            if (!batch.some((item) => item.name === card.name)) return card;
+            const updated = card.printing?.id ? byId.get(card.printing.id) : undefined;
+            return { ...card, printing: updated || byName.get(card.name) || card.printing, metadataLoaded: true };
+          }));
+        }
+        if (!cancelled) localStorage.setItem(PRICE_REFRESH_DAY_KEY, today);
+      } catch {
+        // No blocking UI: a later visit retries because the daily marker is not written.
+        lastPriceRefreshDay.current = "";
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [cards, ready, loading]);
 
   useEffect(() => {
     if (!ready || loading) return;
