@@ -371,7 +371,7 @@ def summarize_breakout_backtests(results: list[dict[str, Any]], printings_consid
         "printings_evaluated": printings_evaluated,
         "candidate_observations": candidate_observations,
         "horizons": horizon_results,
-        "method": "Market-wide, printing-level walk-forward baseline. Scores use only prior prices; future prices are used only for realized 7/30/90-day outcomes. This baseline excludes transaction depth, cultural attention, catalysts and historical supply.",
+        "method": "Tracked market-cohort, printing-level walk-forward baseline. Scores use only prior prices; future prices are used only for realized 7/30/90-day outcomes. This baseline excludes transaction depth, cultural attention, catalysts and historical supply.",
     }
 
 
