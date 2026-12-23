@@ -14,6 +14,16 @@ on:
           - "365"
         default: "365"
         required: true
+      confirm_storage_capacity:
+        description: Confirm database storage headroom has been checked
+        type: boolean
+        default: false
+        required: true
+      confirm_cardbase_quota:
+        description: Confirm Cardbase API quota for the selected window
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -27,11 +37,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - name: Validate configuration
+      - name: Validate configuration and explicit safeguards
         env:
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+          CONFIRM_STORAGE: ${{ inputs.confirm_storage_capacity }}
+          CONFIRM_QUOTA: ${{ inputs.confirm_cardbase_quota }}
         run: |
+          set -euo pipefail
           test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+          test "$CONFIRM_STORAGE" = "true" || (echo "::error::Confirm database storage headroom before starting the historical import." && exit 1)
+          test "$CONFIRM_QUOTA" = "true" || (echo "::error::Confirm Cardbase API quota before starting the historical import." && exit 1)
 
       - name: Check existing Cardbase worker
         env:
