@@ -1,0 +1,98 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+
+type Summary = { open_lots: number; cards_remaining: number; cash_basis_remaining: number; credit_basis_remaining: number; store_credit_balance: number; accounting_note: string };
+type Lot = { id: number; card_name: string; set_code?: string | null; finish: string; quantity_acquired: number; quantity_remaining: number; acquired_at: string; acquisition_type: string; cash_basis: number; credit_basis: number; status: string };
+type Quote = { gross_market_value: number; online_net_cash: number; lgs_store_credit: number; credit_buying_power: number; promo_applied: boolean; online_minus_credit_face: number; online_minus_credit_buying_power: number };
+const money = (v?: number | null) => v == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(v);
+
+export default function PortfolioPage() {
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [lots, setLots] = useState<Lot[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [form, setForm] = useState({ card_name: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
+  const [exit, setExit] = useState({ market_price: "", quantity: "1", online_fee_pct: "15", shipping_cost: "1", lgs_trade_pct: "60", promo_discount_pct: "15", promo_eligible: false });
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const [s, l] = await Promise.all([fetch("/api/portfolio/summary", { cache: "no-store" }), fetch("/api/portfolio/lots", { cache: "no-store" })]);
+      const sj = await s.json(), lj = await l.json();
+      if (!s.ok) throw new Error(sj.detail || sj.error || "Portfolio summary unavailable.");
+      if (!l.ok) throw new Error(lj.detail || lj.error || "Portfolio lots unavailable.");
+      setSummary(sj); setLots(lj);
+    } catch (e) { setError(e instanceof Error ? e.message : "Portfolio unavailable."); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function addLot(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      const response = await fetch("/api/portfolio/lots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, quantity: Number(form.quantity), cash_basis: Number(form.cash_basis || 0), credit_basis: Number(form.credit_basis || 0), set_code: form.set_code || null }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Could not save acquisition.");
+      setForm({ card_name: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save acquisition."); }
+    finally { setBusy(false); }
+  }
+
+  async function calculateExit(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      const response = await fetch("/api/portfolio/exit-quote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...exit, market_price: Number(exit.market_price), quantity: Number(exit.quantity), online_fee_pct: Number(exit.online_fee_pct), shipping_cost: Number(exit.shipping_cost), lgs_trade_pct: Number(exit.lgs_trade_pct), promo_discount_pct: Number(exit.promo_discount_pct) }) });
+      const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Could not calculate exit.");
+      setQuote(result);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not calculate exit."); }
+    finally { setBusy(false); }
+  }
+
+  return <main className="page-shell">
+    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio" aria-current="page">Speculation portfolio</a></nav></header>
+    <section className="dashboard-section">
+      <div className="dashboard-section-head"><div><span className="eyebrow">CAPITAL COMPOUNDING</span><h1>Speculation portfolio</h1><p className="helper-text">Track every acquisition lot, preserve cost basis, and compare cash exits with deferred store-credit purchasing power.</p></div></div>
+      {error ? <p role="alert" className="error-message">{error}</p> : null}
+      <div className="collection-value-overview">
+        <div className="collection-value-total"><span>Store credit balance</span><strong>{money(summary?.store_credit_balance)}</strong></div>
+        <div className="collection-value-metric"><span>Open lots</span><strong>{summary?.open_lots ?? "—"}</strong></div>
+        <div className="collection-value-metric"><span>Cards remaining</span><strong>{summary?.cards_remaining ?? "—"}</strong></div>
+        <div className="collection-value-metric"><span>Cash basis remaining</span><strong>{money(summary?.cash_basis_remaining)}</strong></div>
+        <div className="collection-value-metric"><span>Credit basis remaining</span><strong>{money(summary?.credit_basis_remaining)}</strong></div>
+      </div>
+      <div className="market-lanes-grid">
+        <section className="market-lane"><div className="market-lane-heading"><div><h3>Record an acquisition</h3><p>Each purchase or trade-in lot keeps its own quantity and assigned basis.</p></div></div>
+          <form className="portfolio-form" onSubmit={addLot}>
+            <label>Card name<input required value={form.card_name} onChange={e=>setForm({...form,card_name:e.target.value})} placeholder="e.g. Biorhythm"/></label>
+            <label>Set code<input value={form.set_code} onChange={e=>setForm({...form,set_code:e.target.value})} placeholder="ONS"/></label>
+            <label>Quantity<input type="number" min="1" max="10000" required value={form.quantity} onChange={e=>setForm({...form,quantity:e.target.value})}/></label>
+            <label>Acquired with<select value={form.acquisition_type} onChange={e=>setForm({...form,acquisition_type:e.target.value})}><option value="cash">Cash</option><option value="store_credit">Store credit</option><option value="trade">Card-for-card trade</option></select></label>
+            <label>Cash basis ($)<input type="number" min="0" step="0.01" value={form.cash_basis} onChange={e=>setForm({...form,cash_basis:e.target.value})}/></label>
+            <label>Credit basis ($)<input type="number" min="0" step="0.01" value={form.credit_basis} onChange={e=>setForm({...form,credit_basis:e.target.value})}/></label>
+            <label>Finish<select value={form.finish} onChange={e=>setForm({...form,finish:e.target.value})}><option value="nonfoil">Nonfoil</option><option value="foil">Foil</option><option value="etched">Etched</option></select></label>
+            <label>Notes<input value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/></label>
+            <button className="primary-button" disabled={busy}>Save acquisition lot</button>
+          </form>
+        </section>
+        <section className="market-lane"><div className="market-lane-heading"><div><h3>Exit optimizer</h3><p>Compare estimated online proceeds with LGS credit and its future sale purchasing power.</p></div></div>
+          <form className="portfolio-form" onSubmit={calculateExit}>
+            <label>Market price per card ($)<input required type="number" min="0.01" step="0.01" value={exit.market_price} onChange={e=>setExit({...exit,market_price:e.target.value})}/></label>
+            <label>Quantity<input type="number" min="1" value={exit.quantity} onChange={e=>setExit({...exit,quantity:e.target.value})}/></label>
+            <label>Online fees (%)<input type="number" min="0" max="100" step="0.1" value={exit.online_fee_pct} onChange={e=>setExit({...exit,online_fee_pct:e.target.value})}/></label>
+            <label>Shipping total ($)<input type="number" min="0" step="0.01" value={exit.shipping_cost} onChange={e=>setExit({...exit,shipping_cost:e.target.value})}/></label>
+            <label>LGS trade-in (%)<select value={exit.lgs_trade_pct} onChange={e=>setExit({...exit,lgs_trade_pct:e.target.value})}><option value="60">60% typical</option><option value="70">70% offer</option></select></label>
+            <label className="portfolio-checkbox"><input type="checkbox" checked={exit.promo_eligible} onChange={e=>setExit({...exit,promo_eligible:e.target.checked})}/> 15% singles promotion is active and eligible</label>
+            <button className="primary-button" disabled={busy}>Compare exits</button>
+          </form>
+          {quote ? <div className="portfolio-quote"><div><span>Online estimated cash</span><b>{money(quote.online_net_cash)}</b></div><div><span>LGS store credit</span><b>{money(quote.lgs_store_credit)}</b></div><div><span>Credit purchasing power</span><b>{money(quote.credit_buying_power)}</b></div><div><span>Cash less credit purchasing power</span><b>{money(quote.online_minus_credit_buying_power)}</b></div><p>Credit purchasing power is not cash. Promotion value applies only when eligibility is confirmed. Adjust online fees and shipping to match your actual selling channel.</p></div> : null}
+        </section>
+      </div>
+      <section className="market-lane"><div className="market-lane-heading"><div><h3>Acquisition lots</h3><p>Positions are tracked by lot so separate entry prices are not blended away.</p></div><span>{lots.length} lots</span></div>
+        {lots.length ? <div className="portfolio-lots">{lots.map(lot=><article key={lot.id}><div><b>{lot.card_name}</b><small>{lot.set_code || "Set unknown"} · {lot.finish} · {lot.acquisition_type.replaceAll("_"," ")}</small></div><strong>{lot.quantity_remaining}/{lot.quantity_acquired}</strong><span>Cash basis {money(lot.cash_basis)} · Credit basis {money(lot.credit_basis)}</span><small>Acquired {new Date(lot.acquired_at).toLocaleDateString()}</small></article>)}</div> : <p className="helper-text">No acquisition lots recorded yet. Add your first speculation to begin tracking its full lifecycle.</p>}
+      </section>
+      <p className="helper-text">{summary?.accounting_note || "Ledger accounting initializes when the API is connected."}</p>
+    </section>
+  </main>;
+}
