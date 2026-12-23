@@ -13,6 +13,7 @@ from app.market_drivers import router as market_drivers_router
 from app.youtube_signals import router as youtube_signals_router
 from app.x_signals import router as x_signals_router
 from app.evidence_coverage import router as evidence_coverage_router
+from app.portfolio import router as portfolio_router
 
 
 origins = [origin.strip() for origin in os.getenv("VECTRA_WEB_ORIGIN", "http://localhost:3000").split(",") if origin.strip()]
@@ -37,6 +38,7 @@ app.include_router(market_drivers_router)
 app.include_router(youtube_signals_router)
 app.include_router(x_signals_router)
 app.include_router(evidence_coverage_router)
+app.include_router(portfolio_router)
 
 
 @app.on_event("startup")
@@ -63,5 +65,5 @@ async def api_root() -> dict[str, str]:
         "name": "Vectra Optima",
         "version": "0.2.0",
         "market": "Magic: The Gathering",
-        "status": "market-history",
+        "status": "speculation-portfolio-and-market-intelligence",
     }
