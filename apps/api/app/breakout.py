@@ -68,7 +68,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     acceleration = change7 - change30 / 4.0
     momentum_score = max(0.0, min(100.0, 1.8 * max(change7, 0.0) + 0.55 * max(change30, 0.0) + 0.8 * max(acceleration, 0.0)))
     demand_score = _number(result.get("demand_acceleration_score"))
-    demand_status = "available" if demand_score is not None else "unavailable"
+    demand_status = result.get("demand_evidence_status") or ("available" if demand_score is not None else "unavailable")
     demand_score = max(0.0, min(100.0, demand_score)) if demand_score is not None else 0.0
 
     recent_printings = _number(result.get("recent_printings_365d"))
@@ -121,6 +121,8 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         reason = "Ranked on percentage momentum, acceleration, supply context, confidence, liquidity, and reprint risk."
         if demand_status == "unavailable":
             reason += " Demand-acceleration evidence is not connected yet, so it is not credited."
+        elif demand_status == "limited":
+            reason += " Cultural attention evidence is limited and receives a confidence discount."
 
     result.update({
         "breakout_potential_score": round(score, 2),
