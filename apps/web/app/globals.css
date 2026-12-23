@@ -632,3 +632,25 @@
 .mover-expanded-note{line-height:1.4}
 @media(max-width:700px){.mover-card-expanded{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(94vw,540px);min-width:0;max-height:88vh;overflow:auto;grid-template-columns:112px minmax(0,1fr);padding:12px;box-shadow:0 0 0 100vmax #000a,0 20px 70px #000}.mover-card-expanded .mover-expanded-art{width:112px;max-height:190px}.mover-expanded-heading b{font-size:14px}.mover-expanded-heading>strong{font-size:18px}.mover-expanded-current>b{font-size:21px}.mover-expanded-metrics b{font-size:12px}}
 @media(max-width:390px){.mover-card-expanded{grid-template-columns:86px minmax(0,1fr);gap:9px}.mover-card-expanded .mover-expanded-art{width:86px}.mover-expanded-metrics{gap:5px}.mover-expanded-metrics>div{padding:6px}}
+
+
+/* Speculation portfolio workspace */
+.portfolio-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.portfolio-form label{display:grid;gap:5px;color:var(--muted);font-size:10px}
+.portfolio-form input,.portfolio-form select{width:100%;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:#0b1524;color:var(--text);font:inherit;font-size:12px}
+.portfolio-form button{grid-column:1/-1;justify-self:start}
+.portfolio-checkbox{display:flex!important;align-items:center;gap:8px}
+.portfolio-checkbox input{width:auto}
+.portfolio-quote{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:14px}
+.portfolio-quote>div{display:grid;gap:5px;padding:10px;border:1px solid var(--line);border-radius:9px}
+.portfolio-quote span,.portfolio-quote p{font-size:10px;color:var(--muted)}
+.portfolio-quote b{font-size:17px;font-variant-numeric:tabular-nums}
+.portfolio-quote p{grid-column:1/-1;line-height:1.5}
+.portfolio-lots{display:grid;gap:8px}
+.portfolio-lots article{display:grid;grid-template-columns:minmax(0,1.4fr) auto minmax(0,1.4fr) auto;align-items:center;gap:12px;padding:11px;border:1px solid var(--line);border-radius:9px;background:#0b1524}
+.portfolio-lots article>div{display:grid;gap:4px;min-width:0}
+.portfolio-lots b{font-size:12px;overflow-wrap:anywhere}
+.portfolio-lots small,.portfolio-lots span{font-size:10px;color:var(--muted)}
+.portfolio-lots strong{font-size:13px;font-variant-numeric:tabular-nums}
+.error-message{padding:10px;border:1px solid #8d4545;border-radius:8px;color:#ffaaa4;background:#4a202022}
+@media(max-width:700px){.portfolio-form{grid-template-columns:1fr}.portfolio-lots article{grid-template-columns:minmax(0,1fr) auto}.portfolio-lots article>span,.portfolio-lots article>small{grid-column:1/-1}.portfolio-quote{grid-template-columns:1fr}}
