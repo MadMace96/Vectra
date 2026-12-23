@@ -51,6 +51,15 @@ class ExitQuoteRequest(BaseModel):
     promo_eligible: bool = False
 
 
+class LotExit(BaseModel):
+    mode: str = Field(pattern="^(online_sale|trade_in)$")
+    quantity: int = Field(gt=0, le=10000)
+    market_price_per_card: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    fee_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    trade_in_pct: Decimal = Field(default=Decimal("60"), ge=0, le=100)
+    notes: str = Field(default="", max_length=2000)
+
+
 class CreditAdjustment(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     description: str = Field(min_length=1, max_length=500)
@@ -70,6 +79,8 @@ class LotRead(BaseModel):
     acquisition_type: str
     cash_basis: Decimal
     credit_basis: Decimal
+    cash_basis_remaining: Decimal
+    credit_basis_remaining: Decimal
     notes: str
     status: str
 
@@ -78,15 +89,20 @@ class LotRead(BaseModel):
 def portfolio_summary(db: Session = Depends(get_db)):
     lots = db.scalars(select(PortfolioLot).where(PortfolioLot.quantity_remaining > 0)).all()
     credit = db.scalar(select(func.coalesce(func.sum(StoreCreditEntry.amount), 0))) or Decimal("0")
-    cash_basis = sum((lot.cash_basis for lot in lots), Decimal("0"))
-    credit_basis = sum((lot.credit_basis for lot in lots), Decimal("0"))
+    cash_basis = sum((lot.cash_basis_remaining for lot in lots), Decimal("0"))
+    credit_basis = sum((lot.credit_basis_remaining for lot in lots), Decimal("0"))
+    realized = db.scalars(select(PortfolioTransaction)).all()
+    realized_cash = sum((tx.cash_amount - tx.fee_amount - tx.basis_cash for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
+    realized_credit = sum((tx.credit_amount - tx.basis_credit for tx in realized if tx.transaction_type == "trade_in"), Decimal("0"))
     return {
         "open_lots": len(lots),
         "cards_remaining": sum(lot.quantity_remaining for lot in lots),
         "cash_basis_remaining": money(cash_basis),
         "credit_basis_remaining": money(credit_basis),
         "store_credit_balance": money(credit),
-        "accounting_note": "Market value and unrealized P&L require current printing-level prices; basis and credit are ledger-derived.",
+        "realized_cash_pnl": money(realized_cash),
+        "realized_credit_pnl": money(realized_credit),
+        "accounting_note": "Realized cash and credit results are separate. Current unrealized P&L requires current printing-level prices.",
     }
 
 
@@ -110,7 +126,8 @@ def create_lot(payload: LotCreate, db: Session = Depends(get_db)):
         quantity_remaining=payload.quantity,
         acquired_at=payload.acquired_at or datetime.now(timezone.utc),
         acquisition_type=payload.acquisition_type, cash_basis=money(payload.cash_basis),
-        credit_basis=money(payload.credit_basis), notes=payload.notes,
+        credit_basis=money(payload.credit_basis), cash_basis_remaining=money(payload.cash_basis),
+        credit_basis_remaining=money(payload.credit_basis), notes=payload.notes,
     )
     db.add(lot)
     db.flush()
@@ -124,6 +141,52 @@ def create_lot(payload: LotCreate, db: Session = Depends(get_db)):
     return lot
 
 
+@router.post("/lots/{lot_id}/exit", dependencies=[Depends(require_portfolio_token)])
+def exit_lot(lot_id: int, payload: LotExit, db: Session = Depends(get_db)):
+    lot = db.scalar(select(PortfolioLot).where(PortfolioLot.id == lot_id).with_for_update())
+    if lot is None:
+        raise HTTPException(status_code=404, detail="Acquisition lot not found.")
+    if payload.quantity > lot.quantity_remaining:
+        raise HTTPException(status_code=422, detail="Exit quantity exceeds the remaining lot quantity.")
+    ratio = Decimal(payload.quantity) / Decimal(lot.quantity_remaining)
+    cash_basis = money(lot.cash_basis_remaining * ratio)
+    credit_basis = money(lot.credit_basis_remaining * ratio)
+    market_value = money(payload.market_price_per_card * payload.quantity)
+    if payload.mode == "online_sale":
+        proceeds = max(Decimal("0"), market_value - payload.fee_amount)
+        credit_proceeds = Decimal("0")
+        transaction_type = "online_sale"
+    else:
+        proceeds = Decimal("0")
+        credit_proceeds = money(market_value * payload.trade_in_pct / 100)
+        transaction_type = "trade_in"
+    tx = PortfolioTransaction(
+        transaction_type=transaction_type, card_name=lot.card_name, quantity=payload.quantity,
+        lot_id=lot.id, cash_amount=proceeds, credit_amount=credit_proceeds,
+        market_value=market_value, fee_amount=payload.fee_amount,
+        basis_cash=cash_basis, basis_credit=credit_basis, notes=payload.notes,
+    )
+    db.add(tx)
+    db.flush()
+    if payload.mode == "trade_in":
+        db.add(StoreCreditEntry(entry_type="credit", amount=credit_proceeds,
+                                description=f"{payload.quantity} x {lot.card_name} trade-in", transaction_id=tx.id))
+    lot.quantity_remaining -= payload.quantity
+    lot.cash_basis_remaining = money(lot.cash_basis_remaining - cash_basis)
+    lot.credit_basis_remaining = money(lot.credit_basis_remaining - credit_basis)
+    if lot.quantity_remaining == 0:
+        lot.status = "closed"
+    db.commit()
+    return {
+        "transaction_id": tx.id, "card_name": lot.card_name, "quantity_exited": payload.quantity,
+        "remaining_quantity": lot.quantity_remaining, "market_value": market_value,
+        "cash_proceeds": proceeds, "store_credit_proceeds": credit_proceeds,
+        "allocated_cash_basis": cash_basis, "allocated_credit_basis": credit_basis,
+        "realized_cash_pnl": money(proceeds - cash_basis) if payload.mode == "online_sale" else None,
+        "realized_credit_pnl": money(credit_proceeds - credit_basis) if payload.mode == "trade_in" else None,
+    }
+
+
 @router.post("/exit-quote", dependencies=[Depends(require_portfolio_token)])
 def exit_quote(payload: ExitQuoteRequest):
     gross = payload.market_price * payload.quantity
@@ -132,29 +195,22 @@ def exit_quote(payload: ExitQuoteRequest):
     promo_factor = Decimal("1") / (Decimal("1") - payload.promo_discount_pct / 100) if payload.promo_eligible and payload.promo_discount_pct < 100 else Decimal("1")
     buying_power = credit * promo_factor
     return {
-        "gross_market_value": money(gross),
-        "online_net_cash": money(online_net),
-        "lgs_store_credit": money(credit),
-        "credit_buying_power": money(buying_power),
+        "gross_market_value": money(gross), "online_net_cash": money(online_net),
+        "lgs_store_credit": money(credit), "credit_buying_power": money(buying_power),
         "promo_applied": payload.promo_eligible,
         "promo_discount_pct": payload.promo_discount_pct if payload.promo_eligible else Decimal("0"),
         "online_minus_credit_face": money(online_net - credit),
         "online_minus_credit_buying_power": money(online_net - buying_power),
-        "assumptions": {
-            "online_fee_pct": payload.online_fee_pct,
-            "shipping_cost": payload.shipping_cost,
-            "lgs_trade_pct": payload.lgs_trade_pct,
-            "promo_requires_confirmed_eligibility": True,
-        },
+        "assumptions": {"online_fee_pct": payload.online_fee_pct, "shipping_cost": payload.shipping_cost,
+                        "lgs_trade_pct": payload.lgs_trade_pct, "promo_requires_confirmed_eligibility": True},
     }
 
 
 @router.post("/store-credit/adjustments", dependencies=[Depends(require_portfolio_token)])
 def add_credit_adjustment(payload: CreditAdjustment, db: Session = Depends(get_db)):
-    # Positive adjustments represent credit added. Spending is recorded as a negative
-    # ledger entry by the corresponding future redemption workflow.
     entry = StoreCreditEntry(entry_type="credit", amount=money(payload.amount), description=payload.description)
     db.add(entry)
     db.commit()
     db.refresh(entry)
-    return {"id": entry.id, "balance": money(db.scalar(select(func.coalesce(func.sum(StoreCreditEntry.amount), 0))) or Decimal("0"))}
+    balance = db.scalar(select(func.coalesce(func.sum(StoreCreditEntry.amount), 0))) or Decimal("0")
+    return {"id": entry.id, "balance": money(balance)}
