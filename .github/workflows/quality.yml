@@ -28,7 +28,7 @@ jobs:
         run: npm run build
 
   api:
-    name: Python API syntax check
+    name: Python API tests and migration checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
         run: python -m compileall -q apps/api/app
       - name: Compile operational scripts
         run: python -m py_compile scripts/import_mtgjson_history.py apps/backup/backup.py
-      - name: Test market signal evaluator
+      - name: Test API, portfolio accounting, and migration behavior
         run: PYTHONPATH=apps/api python -m unittest discover -s apps/api/tests
       - name: Test backup worker
         run: PYTHONPATH=apps/backup python -m unittest discover -s apps/backup

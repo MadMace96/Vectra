@@ -15,6 +15,7 @@ import app.models  # noqa: F401,E402
 import app.competitive_models  # noqa: F401,E402
 import app.card_intelligence_models  # noqa: F401,E402
 import app.market_driver_models  # noqa: F401,E402
+import app.portfolio_models  # noqa: F401,E402
 
 config = context.config
 target_metadata = Base.metadata
