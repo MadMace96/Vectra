@@ -28,6 +28,7 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
+from app.historical_audit import attach_catalyst_evidence, detect_historical_price_moves, summarize_historical_moves
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1524,6 +1525,120 @@ def evaluate_market_model(
     if include_breakout_backtest:
         summary["breakout_backtest"] = summarize_breakout_backtests(breakout_evaluations, len(tracked))
     return summary
+
+
+
+@router.get("/historical-audit")
+def get_historical_market_move_audit(
+    days: int = Query(default=365, ge=30, le=730),
+    limit: int = Query(default=500, ge=1, le=2000),
+    window_days: int = Query(default=7, ge=3, le=30),
+    min_move_pct: float = Query(default=30.0, ge=10.0, le=500.0),
+    min_start_price: float = Query(default=0.25, ge=0.0, le=10000.0),
+    max_events: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Read-only retrospective scan for large TCGplayer price moves and cautious catalyst leads."""
+    as_of = utc_now().date()
+    cutoff = as_of - timedelta(days=days - 1)
+    tracked_query = (
+        select(TrackedPrinting)
+        .where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "market")
+        .order_by(TrackedPrinting.last_seen_at.desc(), TrackedPrinting.scryfall_id.asc())
+        .limit(limit)
+    )
+    tracked = list(db.scalars(tracked_query).all())
+    printing_ids = [item.scryfall_id for item in tracked]
+    series_by_printing: dict[str, dict[str, Any]] = {
+        item.scryfall_id: {
+            "name": item.name,
+            "set_code": item.set_code,
+            "points": [],
+        }
+        for item in tracked
+    }
+    price_points_loaded = 0
+    if printing_ids:
+        price_rows = db.scalars(
+            select(ExternalPriceObservation)
+            .where(
+                ExternalPriceObservation.scryfall_id.in_(printing_ids),
+                ExternalPriceObservation.vendor == "tcgplayer",
+                ExternalPriceObservation.price_type == "retail",
+                ExternalPriceObservation.currency == "USD",
+                ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil")),
+                ExternalPriceObservation.observed_on >= cutoff,
+                ExternalPriceObservation.observed_on <= as_of,
+                ExternalPriceObservation.raw_price > 0,
+            )
+            .order_by(
+                ExternalPriceObservation.scryfall_id.asc(),
+                ExternalPriceObservation.observed_on.asc(),
+                ExternalPriceObservation.finish.asc(),
+            )
+        ).all()
+        for row in price_rows:
+            series_by_printing[row.scryfall_id]["points"].append({
+                "date": row.observed_on,
+                "price": row.raw_price,
+                "finish": row.finish,
+                "provider": row.provider,
+            })
+        price_points_loaded = len(price_rows)
+
+    moves = detect_historical_price_moves(
+        series_by_printing,
+        cutoff=cutoff,
+        as_of=as_of,
+        window_days=window_days,
+        min_move_pct=min_move_pct,
+        min_start_price=min_start_price,
+        max_events=max_events,
+    )
+    news_events = list(db.scalars(
+        select(NewsEvent)
+        .where(
+            or_(
+                NewsEvent.first_seen_at >= datetime.combine(cutoff - timedelta(days=14), datetime.min.time(), tzinfo=timezone.utc),
+                NewsEvent.published_at >= datetime.combine(cutoff - timedelta(days=14), datetime.min.time(), tzinfo=timezone.utc),
+            )
+        )
+        .order_by(NewsEvent.first_seen_at.desc())
+        .limit(5000)
+    ).all())
+    news_payload = [{
+        "url": event.url,
+        "title": event.title,
+        "source": event.source,
+        "category": event.category,
+        "published_at": event.published_at,
+        "first_seen_at": event.first_seen_at,
+        "matched_printings": event.matched_printings if isinstance(event.matched_printings, list) else [],
+    } for event in news_events]
+    enriched = attach_catalyst_evidence(moves, news_payload)
+    report = summarize_historical_moves(
+        enriched,
+        printings_checked=len(tracked),
+        price_points_loaded=price_points_loaded,
+        cutoff=cutoff,
+        as_of=as_of,
+        window_days=window_days,
+        min_move_pct=min_move_pct,
+    )
+    report.update({
+        "universe_scope": "active tracked market printings only",
+        "requested_printing_limit": limit,
+        "printings_with_price_history": sum(
+            1 for item in series_by_printing.values() if len(item["points"]) >= 2
+        ),
+        "printings_without_usable_history": sum(
+            1 for item in series_by_printing.values() if len(item["points"]) < 2
+        ),
+        "news_events_checked": len(news_events),
+        "price_source_policy": "TCGplayer USD retail normal/nonfoil historical series only; foil and etched are excluded from this first pass.",
+        "events": enriched,
+    })
+    return report
 
 
 def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str, dict[str, float]]:
