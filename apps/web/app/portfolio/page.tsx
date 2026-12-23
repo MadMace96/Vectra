@@ -18,10 +18,6 @@ export default function PortfolioPage() {
   const [creditAmount, setCreditAmount] = useState("");
   const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");
   const [walletPromoEligible, setWalletPromoEligible] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
-  const [accessKey, setAccessKey] = useState("");
-  const [authError, setAuthError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
