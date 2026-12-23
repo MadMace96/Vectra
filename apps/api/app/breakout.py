@@ -104,7 +104,8 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         segment == "ordinary"
         and ORDINARY_BREAKOUT_MIN_PRICE <= price <= ORDINARY_BREAKOUT_MAX_PRICE
         and not anomalous
-        and (sales_count is None or sales_count >= 3)
+        and sales_count is not None
+        and sales_count >= 3
         and score >= 25
     )
     if anomalous:
