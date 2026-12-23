@@ -70,6 +70,8 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     demand_score = _number(result.get("demand_acceleration_score"))
     demand_status = result.get("demand_evidence_status") or ("available" if demand_score is not None else "unavailable")
     demand_score = max(0.0, min(100.0, demand_score)) if demand_score is not None else 0.0
+    attention_score = max(0.0, min(100.0, _number(result.get("cultural_attention_score"), 0.0) or 0.0))
+    attention_status = result.get("cultural_evidence_status") or "unavailable"
 
     recent_printings = _number(result.get("recent_printings_365d"))
     supply_fresh = bool(result.get("supply_data_fresh"))
@@ -79,7 +81,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         supply_score = 35.0
 
     confidence = max(0.0, min(100.0, _number(result.get("confidence_pct"), 0.0) or 0.0))
-    raw_score = 0.50 * momentum_score + 0.20 * demand_score + 0.15 * supply_score + 0.15 * confidence
+    raw_score = 0.45 * momentum_score + 0.15 * demand_score + 0.10 * attention_score + 0.15 * supply_score + 0.15 * confidence
 
     sales_count = _number(result.get("sales_count_30d"))
     if sales_count is None:
@@ -122,7 +124,11 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         if demand_status == "unavailable":
             reason += " Demand-acceleration evidence is not connected yet, so it is not credited."
         elif demand_status == "limited":
-            reason += " Cultural attention evidence is limited and receives a confidence discount."
+            reason += " Sales-demand evidence is limited and receives a confidence discount."
+        if attention_status == "limited":
+            reason += " Cultural attention evidence is limited."
+        elif attention_status == "unavailable":
+            reason += " No sourced cultural-attention evidence is currently available."
 
     result.update({
         "breakout_potential_score": round(score, 2),
@@ -133,6 +139,8 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         "breakout_momentum_score": round(momentum_score, 1),
         "breakout_demand_score": round(demand_score, 1),
         "breakout_demand_status": demand_status,
+        "breakout_attention_score": round(attention_score, 1),
+        "breakout_attention_status": attention_status,
         "breakout_supply_score": round(supply_score, 1),
         "breakout_reason": reason,
         "breakout_score_note": "Heuristic ranking score only; not a percentage-return forecast or probability of profit.",
@@ -336,14 +344,14 @@ def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
     )
     if evidence_count == 0:
         return {
-            "demand_acceleration_score": None,
-            "demand_evidence_status": "unavailable",
-            "demand_evidence_count_30d": 0,
-            "demand_source_count_30d": 0,
-            "demand_mentions_7d": 0,
-            "demand_engagement_7d": 0,
-            "demand_acceleration_pct": None,
-            "demand_sentiment": None,
+            "cultural_attention_score": None,
+            "cultural_evidence_status": "unavailable",
+            "cultural_evidence_count_30d": 0,
+            "cultural_source_count_30d": 0,
+            "cultural_mentions_7d": 0,
+            "cultural_engagement_7d": 0,
+            "cultural_acceleration_pct": None,
+            "cultural_sentiment": None,
         }
 
     prior_daily_rate = prior_mentions / 23.0
@@ -370,12 +378,12 @@ def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
 
     status = "verified" if evidence_count >= 2 and len(sources) >= 2 else "limited"
     return {
-        "demand_acceleration_score": round(score, 2),
-        "demand_evidence_status": status,
-        "demand_evidence_count_30d": evidence_count,
-        "demand_source_count_30d": len(sources),
-        "demand_mentions_7d": recent_mentions,
-        "demand_engagement_7d": recent_engagement,
-        "demand_acceleration_pct": round(acceleration_pct, 1) if acceleration_pct is not None else None,
-        "demand_sentiment": round(weighted_sentiment, 3) if sentiments else None,
+        "cultural_attention_score": round(score, 2),
+        "cultural_evidence_status": status,
+        "cultural_evidence_count_30d": evidence_count,
+        "cultural_source_count_30d": len(sources),
+        "cultural_mentions_7d": recent_mentions,
+        "cultural_engagement_7d": recent_engagement,
+        "cultural_acceleration_pct": round(acceleration_pct, 1) if acceleration_pct is not None else None,
+        "cultural_sentiment": round(weighted_sentiment, 3) if sentiments else None,
     }
