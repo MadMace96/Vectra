@@ -141,12 +141,14 @@ def portfolio_positions(db: Session = Depends(get_db)):
     positions = []
     for lot in lots:
         latest = None
-        if lot.scryfall_id:
+        price_field = {"nonfoil": "market_usd", "foil": "foil_usd", "etched": "etched_usd"}.get(lot.finish)
+        price_column = getattr(PriceObservation, price_field) if price_field else None
+        if lot.scryfall_id and price_column is not None:
             latest = db.scalar(select(PriceObservation).where(
                 PriceObservation.scryfall_id == lot.scryfall_id,
-                PriceObservation.market_usd.is_not(None),
+                price_column.is_not(None),
             ).order_by(PriceObservation.observed_on.desc(), PriceObservation.captured_at.desc()).limit(1))
-        price = latest.market_usd if latest else None
+        price = getattr(latest, price_field) if latest and price_field else None
         market_value = money(price * lot.quantity_remaining) if price is not None else None
         total_basis = lot.cash_basis_remaining + lot.credit_basis_remaining
         positions.append({
