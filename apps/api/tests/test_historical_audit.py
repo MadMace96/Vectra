@@ -1,0 +1,154 @@
+import unittest
+from datetime import date, datetime, timedelta, timezone
+
+from app.historical_audit import (
+    attach_catalyst_evidence,
+    detect_historical_price_moves,
+    price_segment,
+    summarize_historical_moves,
+)
+
+
+class HistoricalAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.as_of = date(2026, 12, 23)
+        self.cutoff = date(2026, 1, 1)
+
+    def test_detects_spike_and_dip_and_segments_by_starting_price(self):
+        series = {
+            "cheap": {
+                "name": "Cheap Breakout",
+                "points": [
+                    {"date": "2026-03-01", "price": 0.50, "finish": "normal"},
+                    {"date": "2026-03-08", "price": 1.00, "finish": "normal"},
+                    {"date": "2026-04-01", "price": 1.00, "finish": "normal"},
+                    {"date": "2026-04-08", "price": 0.60, "finish": "normal"},
+                ],
+            }
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30, min_start_price=0.25,
+        )
+        self.assertEqual({item["direction"] for item in moves}, {"spike", "dip"})
+        self.assertEqual({item["price_segment"] for item in moves}, {"under_1"})
+        self.assertEqual(sorted(item["change_pct"] for item in moves), [-40.0, 100.0])
+
+    def test_suppresses_overlapping_windows_for_same_printing(self):
+        series = {
+            "card": {
+                "name": "One sustained move",
+                "points": [
+                    {"date": "2026-01-01", "price": 1},
+                    {"date": "2026-01-02", "price": 1.1},
+                    {"date": "2026-01-08", "price": 2},
+                    {"date": "2026-01-09", "price": 2.1},
+                ],
+            }
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30,
+        )
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["start_date"], "2026-01-01")
+
+    def test_ignores_future_prices_and_tiny_starting_prices(self):
+        series = {
+            "card": {
+                "name": "Thin micro-price",
+                "points": [
+                    {"date": "2026-12-01", "price": 0.01},
+                    {"date": "2026-12-08", "price": 1.00},
+                    {"date": "2027-01-01", "price": 5.00},
+                ],
+            }
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30, min_start_price=0.25,
+        )
+        self.assertEqual(moves, [])
+
+    def test_same_day_finish_alias_prefers_normal(self):
+        series = {
+            "card": {
+                "name": "Finish aliases",
+                "points": [
+                    {"date": "2026-01-01", "price": 10, "finish": "foil"},
+                    {"date": "2026-01-01", "price": 5, "finish": "normal"},
+                    {"date": "2026-01-08", "price": 7, "finish": "normal"},
+                ],
+            }
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30,
+        )
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["start_price"], 5)
+        self.assertEqual(moves[0]["finish"], "normal")
+
+    def test_catalyst_is_known_only_if_first_seen_before_move(self):
+        move = {
+            "printing_id": "card-1",
+            "start_date": "2026-06-10",
+            "end_date": "2026-06-17",
+            "direction": "spike",
+            "change_pct": 80,
+            "price_segment": "1_to_5",
+        }
+        events = [
+            {
+                "title": "Known catalyst",
+                "source": "test",
+                "category": "new_commander",
+                "published_at": "2026-06-08T12:00:00+00:00",
+                "first_seen_at": "2026-06-09T12:00:00+00:00",
+                "matched_printings": [{"scryfall_id": "card-1"}],
+            },
+            {
+                "title": "Discovered too late",
+                "source": "test",
+                "category": "market_commentary",
+                "published_at": "2026-06-08T12:00:00+00:00",
+                "first_seen_at": "2026-06-12T12:00:00+00:00",
+                "matched_printings": [{"scryfall_id": "card-1"}],
+            },
+        ]
+        enriched = attach_catalyst_evidence([move], events)
+        self.assertEqual(enriched[0]["catalyst_status"], "known_before_move")
+        statuses = {item["title"]: item["evidence_status"] for item in enriched[0]["catalyst_leads"]}
+        self.assertEqual(statuses["Known catalyst"], "known_before_move")
+        self.assertEqual(statuses["Discovered too late"], "retrospective_only_not_known_to_vectra")
+
+    def test_no_matched_event_is_not_claimed_as_no_catalyst(self):
+        move = {
+            "printing_id": "missing",
+            "start_date": "2026-06-10",
+            "end_date": "2026-06-17",
+            "direction": "dip",
+            "change_pct": -40,
+            "price_segment": "5_to_20",
+        }
+        enriched = attach_catalyst_evidence([move], [])
+        self.assertEqual(enriched[0]["catalyst_status"], "no_archived_match")
+        self.assertIn("does not mean no catalyst existed", enriched[0]["causation_warning"])
+
+    def test_summary_keeps_spikes_and_dips_separate(self):
+        moves = [
+            {"direction": "spike", "price_segment": "under_1", "change_pct": 100, "catalyst_status": "known_before_move"},
+            {"direction": "dip", "price_segment": "under_1", "change_pct": -40, "catalyst_status": "no_archived_match"},
+        ]
+        result = summarize_historical_moves(
+            moves, printings_checked=10, price_points_loaded=500,
+            cutoff=self.cutoff, as_of=self.as_of, window_days=7, min_move_pct=30,
+        )
+        self.assertEqual(result["spikes"], 1)
+        self.assertEqual(result["dips"], 1)
+        self.assertEqual(len(result["segment_direction_breakdown"]), 2)
+        self.assertEqual(price_segment(10), "5_to_20")
+
+
+if __name__ == "__main__":
+    unittest.main()
