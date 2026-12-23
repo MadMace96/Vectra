@@ -26,7 +26,8 @@ type MarketSignal = {
   dip_recovery_score?: number; dip_recovery_eligible?: boolean; dip_recovery_status?: string; dip_recovery_pullback_pct?: number; dip_recovery_reason?: string;
   spike_exit_score?: number; spike_exit_eligible?: boolean;
   mover_period_days?: number; mover_change_pct?: number; mover_start_price?: number; mover_change_usd?: number;
-  price_data_quality_score?: number; price_spike_anomaly?: boolean;; spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
+  price_data_quality_score?: number; price_spike_anomaly?: boolean;
+  spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
