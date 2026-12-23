@@ -23,7 +23,8 @@ type MarketSignal = {
   cultural_evidence_count_30d?: number; cultural_source_count_30d?: number; cultural_mentions_7d?: number;
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
-type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null };
+type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
+type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null; breakout_backtest?: { status: string; printings_considered: number; printings_evaluated: number; candidate_observations: number; horizons: Record<"7" | "30" | "90", BreakoutHorizonEvaluation>; method: string } };
 type CatalystEvaluation = { status: string; events_checked: number; events_with_matches: number; summary: Record<string, { samples: number; average_change_pct: number | null; positive_share_pct: number | null }> };
 
 const COLLECTION_KEY = "vectra-collection";
@@ -116,7 +117,7 @@ export default function Home() {
         setResearchStatus(result.research_status || "Research feed checked");
       })
       .catch((error) => { if (!cancelled) setForecastWarmup(error instanceof Error ? error.message : "Market analysis unavailable."); });
-    fetch("/api/market/evaluation?days=183&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
+    fetch("/api/market/evaluation?days=183&limit=200&include_breakout_backtest=true", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Catalyst evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
@@ -163,6 +164,15 @@ export default function Home() {
         {evaluation?.mean_absolute_error_pct != null ? <div className="model-score-meta"><span>Average forecast error</span><b>{evaluation.mean_absolute_error_pct.toFixed(2)}%</b></div> : null}
         {evaluation?.model_beats_zero_change_baseline != null ? <div className="model-score-meta"><span>Beats no-change baseline</span><b>{evaluation.model_beats_zero_change_baseline ? "Yes" : "Not yet"}</b></div> : null}
         <p className="helper-text">Historical test results, not a guarantee. Accuracy measures direction, not profit.</p>
+        {evaluation?.breakout_backtest ? <>
+          <div className="eyebrow">Breakout backtest · price-only baseline</div>
+          <p className="model-score-note">{evaluation.breakout_backtest.candidate_observations} candidate windows across {evaluation.breakout_backtest.printings_evaluated} of {evaluation.breakout_backtest.printings_considered} market printings · {evaluation.breakout_backtest.status.replaceAll("_", " ")}</p>
+          {(["7", "30", "90"] as const).map((horizon) => {
+            const result = evaluation.breakout_backtest!.horizons[horizon];
+            return <div className="model-score-meta" key={horizon}><span>{horizon}-day realized outcomes · {result.evaluated} samples</span><b>{result.mean_actual_change_pct == null ? "—" : (result.mean_actual_change_pct > 0 ? "+" : "") + result.mean_actual_change_pct.toFixed(1) + "% avg"} · {result.positive_return_share_pct == null ? "—" : result.positive_return_share_pct.toFixed(0) + "% positive"} · {result.double_return_share_pct == null ? "—" : result.double_return_share_pct.toFixed(0) + "% ≥2×"} · {result.five_x_return_share_pct == null ? "—" : result.five_x_return_share_pct.toFixed(0) + "% ≥5×"}</b></div>;
+          })}
+          <p className="helper-text">Walk-forward price-only baseline. These are realized historical returns, not forecasts; sales depth, cultural attention, catalysts and historical supply are not included.</p>
+        </> : null}
       </article>
       <details className="panel research-disclosure"><summary><span><span className="eyebrow">Market context</span><b>News & catalysts</b></span><small>{research.length} updates</small></summary>
         <p className="small">{researchStatus}</p>
