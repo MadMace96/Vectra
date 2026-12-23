@@ -80,6 +80,25 @@ class PortfolioApiTests(unittest.TestCase):
         self.assertEqual(Decimal(str(summary["store_credit_balance"])), Decimal("64.00"))
         self.assertEqual(summary["cards_remaining"], 0)
 
+    def test_mixed_acquisition_debits_only_the_credit_portion(self):
+        self.client.post(
+            "/api/v1/portfolio/store-credit/adjustments",
+            headers=self.headers,
+            json={"amount": "50.00", "description": "Starting credit"},
+        )
+        response = self.client.post(
+            "/api/v1/portfolio/lots",
+            headers=self.headers,
+            json={
+                "card_name": "Mixed Payment Card", "quantity": 2,
+                "acquisition_type": "mixed", "cash_basis": "10.00", "credit_basis": "40.00",
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        summary = self.client.get("/api/v1/portfolio/summary", headers=self.headers).json()
+        self.assertEqual(Decimal(str(summary["store_credit_balance"])), Decimal("10.00"))
+        self.assertEqual(Decimal(str(summary["original_cash_invested"])), Decimal("10.00"))
+
     def test_online_exit_records_net_cash_and_allocates_basis_once(self):
         acquisition = self.client.post(
             "/api/v1/portfolio/lots",
