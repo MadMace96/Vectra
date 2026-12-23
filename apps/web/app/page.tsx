@@ -29,6 +29,21 @@ type MarketSignal = {
   price_data_quality_score?: number; price_spike_anomaly?: boolean;
   spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
 };
+type MarketCoverage = {
+  total_active_market_printings: number;
+  analyzed_printings: number;
+  not_yet_analyzed_printings: number;
+  universe_coverage_pct: number;
+  printings_with_price_history: number;
+  printings_with_fresh_price: number;
+  printings_passing_quality_floor: number;
+  printings_without_spike_anomaly: number;
+  forecast_ready_printings: number;
+  market_mover_eligible_by_period: Record<"7d" | "30d" | "90d", number>;
+  analysis_limit: number;
+  price_observation_granularity: string;
+  hourly_refresh_explanation: string;
+};
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
 type ModelEvaluation = { status: string; reliability_status?: string; evaluated_forecasts: number; directional_samples?: number; directional_accuracy_pct: number | null; mean_absolute_error_pct: number | null; printings_with_backtest: number; up_directional_samples?: number; up_directional_accuracy_pct?: number | null; down_directional_samples?: number; down_directional_accuracy_pct?: number | null; forecast_error_p80_pct?: number | null; model_beats_zero_change_baseline?: boolean | null; breakout_backtest?: { status: string; printings_considered: number; printings_evaluated: number; printings_with_90d_outcomes?: number; candidate_observations: number; horizons: Record<"7" | "30" | "90", BreakoutHorizonEvaluation>; method: string } };
@@ -84,6 +99,7 @@ export default function Home() {
   const [spikeExitCandidates, setSpikeExitCandidates] = useState<MarketSignal[]>([]);
   const [premiumExitCandidates, setPremiumExitCandidates] = useState<MarketSignal[]>([]);
   const [marketMovers, setMarketMovers] = useState<Record<string, { gainers: MarketSignal[]; losers: MarketSignal[]; premium_gainers: MarketSignal[]; premium_losers: MarketSignal[] }>>({});
+  const [marketCoverage, setMarketCoverage] = useState<MarketCoverage | null>(null);
   const [moverPeriod, setMoverPeriod] = useState<"7d" | "30d" | "90d">("7d");
   const [moverDirection, setMoverDirection] = useState<"gainers" | "losers">("gainers");
   const [showPremiumMovers, setShowPremiumMovers] = useState(false);
@@ -110,6 +126,7 @@ export default function Home() {
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
         setMarketMovers(result.market_movers && typeof result.market_movers === "object" ? result.market_movers : {});
+        setMarketCoverage(result.market_coverage && typeof result.market_coverage === "object" ? result.market_coverage as MarketCoverage : null);
         const groups = result.opportunity_groups && typeof result.opportunity_groups === "object" ? result.opportunity_groups : {};
         setBreakoutSignals(Array.isArray(groups.breakout) ? groups.breakout as MarketSignal[] : []);
         setProvisionalBreakouts(Array.isArray(groups.breakout_provisional) ? groups.breakout_provisional as MarketSignal[] : []);
@@ -168,6 +185,13 @@ export default function Home() {
     <section className="market-movers-section">
       <div className="dashboard-section-head"><div><div className="eyebrow">What actually moved</div><h2>Market movers</h2></div></div>
       <p className="market-scope-note">Realized TCGplayer market-price changes, not predictions. Ranked by percentage movement; dollar change and start/end prices are shown for context. Thin, stale or anomalous price histories are filtered out. Premium treatments are kept separate.</p>
+      {marketCoverage ? <div className="market-coverage-strip" aria-label="Market data coverage">
+        <div><small>Universe analyzed</small><b>{marketCoverage.analyzed_printings.toLocaleString()} / {marketCoverage.total_active_market_printings.toLocaleString()}</b><span>{marketCoverage.universe_coverage_pct.toFixed(1)}% of active market printings · {marketCoverage.not_yet_analyzed_printings.toLocaleString()} outside the current analysis window</span></div>
+        <div><small>With usable price history</small><b>{marketCoverage.printings_with_price_history.toLocaleString()}</b><span>{marketCoverage.printings_with_fresh_price.toLocaleString()} with a price no more than 3 days old</span></div>
+        <div><small>Forecast-ready</small><b>{marketCoverage.forecast_ready_printings.toLocaleString()}</b><span>Pass the minimum history requirement</span></div>
+        <div><small>Eligible movers · {moverPeriod}</small><b>{marketCoverage.market_mover_eligible_by_period[moverPeriod].toLocaleString()}</b><span>Before top-15 gainers / losers are selected</span></div>
+      </div> : null}
+      {marketCoverage ? <p className="helper-text market-refresh-note">{marketCoverage.hourly_refresh_explanation}</p> : null}
       <div className="mover-controls">
         <div className="mover-periods" role="group" aria-label="Mover period">
           {(["7d", "30d", "90d"] as const).map((period) => <button key={period} className={moverPeriod === period ? "mover-control active" : "mover-control"} onClick={() => setMoverPeriod(period)}>{period === "7d" ? "Weekly" : period === "30d" ? "Monthly" : "3 months"}</button>)}
