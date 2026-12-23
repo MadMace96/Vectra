@@ -1547,6 +1547,12 @@ def get_historical_market_move_audit(
         .order_by(TrackedPrinting.last_seen_at.desc(), TrackedPrinting.scryfall_id.asc())
         .limit(limit)
     )
+    total_active_market_printings = int(db.scalar(
+        select(func.count()).select_from(TrackedPrinting).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "market",
+        )
+    ) or 0)
     tracked = list(db.scalars(tracked_query).all())
     printing_ids = [item.scryfall_id for item in tracked]
     series_by_printing: dict[str, dict[str, Any]] = {
@@ -1631,20 +1637,23 @@ def get_historical_market_move_audit(
         for item in series_by_printing.values()
         for point in item["points"]
     ]
+    unique_history_dates = {
+        printing_id: sorted({point["date"] for point in item["points"]})
+        for printing_id, item in series_by_printing.items()
+    }
     history_spans = [
-        (max(point["date"] for point in item["points"]) - min(point["date"] for point in item["points"])).days
-        for item in series_by_printing.values()
-        if len(item["points"]) >= 2
+        (dates[-1] - dates[0]).days
+        for dates in unique_history_dates.values()
+        if len(dates) >= 2
     ]
+    printings_with_history = sum(1 for dates in unique_history_dates.values() if len(dates) >= 2)
     report.update({
         "universe_scope": "active tracked market printings only",
+        "total_active_market_printings": total_active_market_printings,
         "requested_printing_limit": limit,
-        "printings_with_price_history": sum(
-            1 for item in series_by_printing.values() if len(item["points"]) >= 2
-        ),
-        "printings_without_usable_history": sum(
-            1 for item in series_by_printing.values() if len(item["points"]) < 2
-        ),
+        "sampled_market_universe_pct": round(len(tracked) / total_active_market_printings * 100, 1) if total_active_market_printings else 100.0,
+        "printings_with_price_history": printings_with_history,
+        "printings_without_usable_history": max(0, len(tracked) - printings_with_history),
         "printings_with_90d_history_span": sum(1 for span in history_spans if span >= 90),
         "printings_with_180d_history_span": sum(1 for span in history_spans if span >= 180),
         "printings_with_365d_history_span": sum(1 for span in history_spans if span >= 365),
