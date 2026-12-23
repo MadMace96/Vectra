@@ -1571,6 +1571,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     breakout_groups = select_breakout_candidates(forecasts, per_segment=limit)
     selected_breakouts = breakout_groups["ordinary"]
     selected_premium = breakout_groups["premium"]
+    selected_provisional = breakout_groups["provisional"]
     # Keep existing daily snapshot volume unchanged until the historical archive is enabled.
     selected = selected_upside + selected_downside
     return {
@@ -1584,7 +1585,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
         "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout and premium-collector research lanes; breakout score is a heuristic, not a return forecast",
-        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "premium_collector": len(selected_premium)},
+        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium)},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
         "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
@@ -1593,7 +1594,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
-        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "premium_collector": selected_premium},
+        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium},
         "signals": selected,
     }
 
