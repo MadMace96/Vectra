@@ -77,6 +77,30 @@ export default function PortfolioPage() {
     finally { setBusy(false); }
   }
 
+  async function recordDirectTrade(lot: Lot) {
+    const incomingName = window.prompt("Name of the card(s) received");
+    if (!incomingName) return;
+    const outgoingQtyText = window.prompt("Quantity of this card traded", String(lot.quantity));
+    if (outgoingQtyText == null) return;
+    const outgoingQty = Number(outgoingQtyText);
+    if (!Number.isInteger(outgoingQty) || outgoingQty < 1 || outgoingQty > lot.quantity) { setError("Enter a valid outgoing quantity."); return; }
+    const incomingQtyText = window.prompt("Quantity of the incoming card", String(outgoingQty));
+    if (incomingQtyText == null) return;
+    const incomingQty = Number(incomingQtyText);
+    if (!Number.isInteger(incomingQty) || incomingQty < 1) { setError("Enter a valid incoming quantity."); return; }
+    const valueText = window.prompt("Agreed market value per outgoing card ($)", lot.market_price == null ? "" : String(lot.market_price));
+    if (valueText == null) return;
+    const value = Number(valueText);
+    if (!Number.isFinite(value) || value <= 0) { setError("Enter a valid agreed market value."); return; }
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/portfolio/lots/${lot.lot_id}/direct-trade`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ outgoing_quantity: outgoingQty, incoming_card_name: incomingName, incoming_quantity: incomingQty, outgoing_market_value_per_card: value, notes: "" }) });
+      const result = await response.json(); if (!response.ok) throw new Error(result.detail || "Could not record direct trade.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not record direct trade."); }
+    finally { setBusy(false); }
+  }
+
   async function calculateExit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -129,7 +153,7 @@ export default function PortfolioPage() {
         </section>
       </div>
       <section className="market-lane"><div className="market-lane-heading"><div><h3>Acquisition lots</h3><p>Positions are tracked by lot so separate entry prices are not blended away.</p></div><span>{lots.length} lots</span></div>
-        {lots.length ? <div className="portfolio-lots">{lots.map(lot=><article key={lot.lot_id}><div><b>{lot.card_name}</b><small>{lot.set_code || "Set unknown"} · {lot.finish} · {(lot.acquisition_type || "acquisition").replaceAll("_"," ")}</small></div><strong>{lot.quantity} copies</strong><span>Market value {money(lot.market_value)} · Price {money(lot.market_price)} · Basis {money((lot.cash_basis_remaining || 0)+(lot.credit_basis_remaining || 0))}</span><small>{lot.price_status === "priced" ? "Price as of " + lot.price_as_of : "No linked printing price"} · Market delta {money(lot.unrealized_market_delta)}</small><div className="portfolio-lot-actions"><button type="button" className="secondary-button" disabled={busy || !lot.quantity} onClick={()=>void recordExit(lot,"online_sale")}>Record online sale</button><button type="button" className="secondary-button" disabled={busy || !lot.quantity} onClick={()=>void recordExit(lot,"trade_in")}>Record LGS trade-in</button></div></article>)}</div> : <p className="helper-text">No acquisition lots recorded yet. Add your first speculation to begin tracking its full lifecycle.</p>}
+        {lots.length ? <div className="portfolio-lots">{lots.map(lot=><article key={lot.lot_id}><div><b>{lot.card_name}</b><small>{lot.set_code || "Set unknown"} · {lot.finish} · {(lot.acquisition_type || "acquisition").replaceAll("_"," ")}</small></div><strong>{lot.quantity} copies</strong><span>Market value {money(lot.market_value)} · Price {money(lot.market_price)} · Basis {money((lot.cash_basis_remaining || 0)+(lot.credit_basis_remaining || 0))}</span><small>{lot.price_status === "priced" ? "Price as of " + lot.price_as_of : "No linked printing price"} · Market delta {money(lot.unrealized_market_delta)}</small><div className="portfolio-lot-actions"><button type="button" className="secondary-button" disabled={busy || !lot.quantity} onClick={()=>void recordExit(lot,"online_sale")}>Record online sale</button><button type="button" className="secondary-button" disabled={busy || !lot.quantity} onClick={()=>void recordExit(lot,"trade_in")}>Record LGS trade-in</button><button type="button" className="secondary-button" disabled={busy || !lot.quantity} onClick={()=>void recordDirectTrade(lot)}>Trade for cards</button></div></article>)}</div> : <p className="helper-text">No acquisition lots recorded yet. Add your first speculation to begin tracking its full lifecycle.</p>}
       </section>
       <div className="market-lanes-grid">
         <section className="market-lane"><div className="market-lane-heading"><div><h3>Transaction history</h3><p>Acquisitions and exits, with cash and credit recorded separately.</p></div></div>
