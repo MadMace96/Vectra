@@ -64,3 +64,15 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+
+
+      - name: Collect bounded YouTube attention for market shortlist
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 1 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/intelligence/youtube/collect-market?limit=10" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
