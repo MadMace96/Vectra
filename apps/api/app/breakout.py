@@ -221,10 +221,26 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
 
 
 def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int = MAX_BREAKOUT_CANDIDATES) -> dict[str, list[dict[str, Any]]]:
-    """Return separate printing-level ordinary breakout and premium collector lanes."""
+    """Return card-level ordinary opportunities and printing-level premium collector lanes.
+
+    Ordinary market opportunities are card-level: alternate printings of one
+    Oracle card must not occupy multiple shortlist slots or split one card
+    between verified and provisional lanes. Keep the strongest eligible
+    printing for that card. Premium collector opportunities remain
+    printing-level because finish and treatment materially change value.
+    """
     limit = max(1, min(int(per_segment), MAX_BREAKOUT_CANDIDATES))
     buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": [], "provisional": []}
-    seen: dict[str, set[str]] = {"ordinary": set(), "premium": set(), "provisional": set()}
+    best_ordinary: dict[str, tuple[str, dict[str, Any]]] = {}
+    best_premium: dict[str, dict[str, Any]] = {}
+
+    def rank(item: dict[str, Any]) -> tuple[float, float, float]:
+        return (
+            float(item.get("breakout_potential_score") or 0),
+            float(item.get("confidence_pct") or 0),
+            float(item.get("price_data_quality_score") or 0),
+        )
+
     for signal in signals:
         scored = score_breakout_potential(signal)
         if scored.get("status") != "forecast":
@@ -232,16 +248,36 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
         segment = scored.get("market_segment")
         if segment not in {"ordinary", "premium_collector"}:
             continue
-        lane = "premium" if segment == "premium_collector" else "ordinary"
-        if segment == "ordinary" and not scored.get("breakout_eligible"):
-            if scored.get("breakout_liquidity_status") != "unverified" or (scored.get("breakout_potential_score", 0) < 25 and not scored.get("breakout_early_attention")):
+
+        if segment == "premium_collector":
+            identity = str(scored.get("printing_id") or scored.get("name") or "")
+            if not identity:
+                continue
+            current = best_premium.get(identity)
+            if current is None or rank(scored) > rank(current):
+                best_premium[identity] = scored
+            continue
+
+        if not scored.get("breakout_eligible"):
+            if scored.get("breakout_liquidity_status") != "unverified" or (
+                scored.get("breakout_potential_score", 0) < 25 and not scored.get("breakout_early_attention")
+            ):
                 continue
             lane = "provisional"
-        identity = str(scored.get("printing_id") or scored.get("name") or "")
-        if not identity or identity in seen[lane]:
+        else:
+            lane = "ordinary"
+
+        identity = str(scored.get("oracle_id") or scored.get("printing_id") or scored.get("name") or "")
+        if not identity:
             continue
-        seen[lane].add(identity)
-        buckets[lane].append(scored)
+        current = best_ordinary.get(identity)
+        if current is None or rank(scored) > rank(current[1]):
+            best_ordinary[identity] = (lane, scored)
+
+    for lane, item in best_ordinary.values():
+        buckets[lane].append(item)
+    buckets["premium"] = list(best_premium.values())
+
     for lane in buckets:
         buckets[lane].sort(
             key=lambda item: (float(item.get("breakout_potential_score") or 0), float(item.get("confidence_pct") or 0)),
