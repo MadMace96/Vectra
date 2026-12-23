@@ -248,6 +248,79 @@ def attach_catalyst_evidence(
     return enriched
 
 
+
+def attach_market_driver_evidence(
+    moves: list[dict[str, Any]],
+    driver_observations: list[dict[str, Any]],
+    *,
+    lookback_days: int = 14,
+    after_move_days: int = 3,
+) -> list[dict[str, Any]]:
+    """Attach timestamped driver observations without leaking late retrievals."""
+    by_printing: dict[str, list[dict[str, Any]]] = {}
+    for observation in driver_observations:
+        printing_id = observation.get("scryfall_id")
+        observed_at = observation.get("observed_at")
+        retrieved_at = observation.get("retrieved_at")
+        if not printing_id or not isinstance(observed_at, datetime) or not isinstance(retrieved_at, datetime):
+            continue
+        by_printing.setdefault(str(printing_id), []).append({
+            **observation,
+            "_observed_at": _utc(observed_at),
+            "_retrieved_at": _utc(retrieved_at),
+        })
+
+    enriched: list[dict[str, Any]] = []
+    for move in moves:
+        start_day = date.fromisoformat(move["start_date"])
+        start_boundary = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
+        earliest = start_boundary - timedelta(days=lookback_days)
+        latest = start_boundary + timedelta(days=after_move_days)
+        evidence = []
+        for observation in by_printing.get(str(move["printing_id"]), []):
+            observed_at = observation["_observed_at"]
+            retrieved_at = observation["_retrieved_at"]
+            if observed_at < earliest or observed_at > latest:
+                continue
+            if observed_at.date() > start_day:
+                status = "observed_after_move"
+            elif observed_at > start_boundary or retrieved_at > start_boundary:
+                status = "retrospective_only_not_known_to_vectra"
+            else:
+                status = "known_before_move"
+            evidence.append({
+                "dimension": str(observation.get("dimension") or "unknown"),
+                "signal_type": str(observation.get("signal_type") or "unknown"),
+                "provider": str(observation.get("provider") or "unknown"),
+                "metric_name": str(observation.get("metric_name") or "unknown"),
+                "metric_value": observation.get("metric_value"),
+                "metric_unit": observation.get("metric_unit"),
+                "normalized_score": observation.get("normalized_score"),
+                "confidence": observation.get("confidence"),
+                "observed_at": observed_at.isoformat(),
+                "retrieved_at": retrieved_at.isoformat(),
+                "evidence_status": status,
+                "source_url": observation.get("source_url"),
+                "metadata": observation.get("metadata_json") if isinstance(observation.get("metadata_json"), dict) else {},
+            })
+        evidence.sort(key=lambda item: (
+            0 if item["evidence_status"] == "known_before_move" else 1,
+            -(float(item["confidence"]) if item["confidence"] is not None else 0.0),
+            item["observed_at"],
+        ))
+        enriched.append({
+            **move,
+            "driver_evidence_status": (
+                "known_before_move" if any(x["evidence_status"] == "known_before_move" for x in evidence)
+                else "retrospective_leads_only" if evidence
+                else "no_archived_driver_match"
+            ),
+            "driver_evidence": evidence[:5],
+            "driver_evidence_warning": "Driver observations are contextual evidence, not proof of causation. Late retrievals are excluded from what Vectra could have known at the time.",
+        })
+    return enriched
+
+
 def summarize_historical_moves(
     moves: list[dict[str, Any]],
     *,
