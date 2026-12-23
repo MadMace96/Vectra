@@ -214,7 +214,7 @@ export default function CollectionPage() {
         }
       } catch (error) {
         lastTrackedSignature.current = "";
-        setStatus("Collection is saved in this browser, but market tracking did not sync: " + (error instanceof Error ? error.message : "Unknown tracking error."));
+        setStatus("Collection is saved in this browser, but background price tracking could not be updated: " + (error instanceof Error ? error.message : "Unknown tracking error."));
       }
     })();
   }, [cards, ready]);
