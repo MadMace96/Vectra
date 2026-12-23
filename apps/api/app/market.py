@@ -23,8 +23,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
-from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile
+from app.card_intelligence_models import CardCollectibleProfile, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
+from app.breakout import select_breakout_candidates
 from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -1503,12 +1504,22 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         select(
             CardPrintingProfile.scryfall_id,
             CardPrintingProfile.oracle_id,
+            CardPrintingProfile.rarity,
+            CardPrintingProfile.finishes,
+            CardPrintingProfile.frame_effects,
+            CardPrintingProfile.promo,
             CardOracleProfile.edhrec_rank,
             CardOracleProfile.printings_count,
             CardOracleProfile.recent_printings_365d,
             CardOracleProfile.supply_checked_at,
+            CardCollectibleProfile.full_art,
+            CardCollectibleProfile.textless,
+            CardCollectibleProfile.variation,
+            CardCollectibleProfile.security_stamp,
+            CardCollectibleProfile.promo_types,
         )
         .outerjoin(CardOracleProfile, CardOracleProfile.oracle_id == CardPrintingProfile.oracle_id)
+        .outerjoin(CardCollectibleProfile, CardCollectibleProfile.scryfall_id == CardPrintingProfile.scryfall_id)
         .where(CardPrintingProfile.scryfall_id.in_(printing_ids))
     ).all() if printing_ids else []
     supply_by_printing = {row.scryfall_id: row for row in supply_rows}
@@ -1520,6 +1531,15 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             checked_at = checked_at.replace(tzinfo=timezone.utc)
         fresh = checked_at is not None and checked_at >= now - timedelta(days=30)
         item["oracle_id"] = supply.oracle_id if supply is not None else None
+        item["printing_rarity"] = supply.rarity if supply is not None else None
+        item["printing_finishes"] = supply.finishes if supply is not None else []
+        item["printing_frame_effects"] = supply.frame_effects if supply is not None else []
+        item["printing_promo"] = bool(supply.promo) if supply is not None else False
+        item["collectible_full_art"] = bool(supply.full_art) if supply is not None else False
+        item["collectible_textless"] = bool(supply.textless) if supply is not None else False
+        item["collectible_variation"] = bool(supply.variation) if supply is not None else False
+        item["collectible_security_stamp"] = supply.security_stamp if supply is not None else None
+        item["collectible_promo_types"] = supply.promo_types if supply is not None else []
         item["edhrec_rank"] = supply.edhrec_rank if supply is not None else None
         item["printings_count"] = supply.printings_count if fresh else None
         item["recent_printings_365d"] = supply.recent_printings_365d if fresh else None
@@ -1548,6 +1568,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     selected_groups = select_market_candidates(forecasts, per_direction=limit)
     selected_upside = selected_groups["upside"]
     selected_downside = selected_groups["downside"]
+    breakout_groups = select_breakout_candidates(forecasts, per_segment=limit)
+    selected_breakouts = breakout_groups["ordinary"]
+    selected_premium = breakout_groups["premium"]
+    # Keep existing daily snapshot volume unchanged until the historical archive is enabled.
     selected = selected_upside + selected_downside
     return {
         "provider": "MTGJSON TCGplayer history + Scryfall daily snapshots; Cardbase fallback where MTGJSON is unavailable",
@@ -1559,8 +1583,8 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "user_tracked": user_tracked_count,
         "market_universe": sum(1 for item in tracked if item.scope == "market"),
         "forecast_ready": len(forecasts),
-        "candidate_policy": "up to 15 upside and 15 downside candidates; at least 4% projected move; ranked by projected impact multiplied by model confidence",
-        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside)},
+        "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout and premium-collector research lanes; breakout score is a heuristic, not a return forecast",
+        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "premium_collector": len(selected_premium)},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
         "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory or sales-volume data is included; news matches are leads, not proof of causation.",
@@ -1569,7 +1593,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
-        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside},
+        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "premium_collector": selected_premium},
         "signals": selected,
     }
 
