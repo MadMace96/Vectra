@@ -87,8 +87,8 @@ class BreakoutScoringTests(unittest.TestCase):
 
     def test_no_cultural_evidence_does_not_invent_demand_score(self):
         result = score_cultural_evidence([], date(2026, 12, 22))
-        self.assertIsNone(result["demand_acceleration_score"])
-        self.assertEqual(result["demand_evidence_status"], "unavailable")
+        self.assertIsNone(result["cultural_attention_score"])
+        self.assertEqual(result["cultural_evidence_status"], "unavailable")
 
     def test_walk_forward_breakout_backtest_reports_7_30_90_day_realized_returns(self):
         start = date(2026, 1, 1)
