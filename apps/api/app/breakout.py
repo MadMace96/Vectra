@@ -290,3 +290,90 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
         "recent_samples": recent_samples[-10:],
         "method": "Walk-forward price-only breakout heuristic. Each score uses only price observations available on or before its as-of date. Returns are realized 7/30/90-day outcomes, not predictions. Sales depth, catalysts and supply history are not reconstructed unless present in historical inputs.",
     }
+
+
+
+def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | datetime | None = None) -> dict[str, Any]:
+    """Turn timestamped, sourced fandom/collector mentions into a cautious demand proxy."""
+    now = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
+    cutoff_7 = now - timedelta(days=7)
+    cutoff_30 = now - timedelta(days=30)
+    recent_mentions = prior_mentions = recent_engagement = 0
+    sources: set[str] = set()
+    sentiments: list[tuple[float, float]] = []
+    recent_count = 0
+    total_confidence = 0.0
+    confidence_count = 0
+
+    for row in evidence:
+        timestamp = _parse_day(row.get("published_at") or row.get("observed_at"))
+        if timestamp is None or timestamp < cutoff_30 or timestamp > now:
+            continue
+        mention_count = max(0, int(_number(row.get("mention_count"), 1) or 0))
+        engagement = max(0, int(_number(row.get("engagement_count"), 0) or 0))
+        source = str(row.get("source") or "").strip().lower()
+        if source:
+            sources.add(source)
+        confidence = max(0.0, min(1.0, _number(row.get("evidence_confidence"), 0.5) or 0.0))
+        total_confidence += confidence
+        confidence_count += 1
+        sentiment = _number(row.get("sentiment"))
+        if sentiment is not None:
+            sentiments.append((max(-1.0, min(1.0, sentiment)), max(1, mention_count) * max(0.1, confidence)))
+        if timestamp >= cutoff_7:
+            recent_count += 1
+            recent_mentions += mention_count
+            recent_engagement += engagement
+        else:
+            prior_mentions += mention_count
+
+    evidence_count = recent_count + sum(
+        1 for row in evidence
+        if (day := _parse_day(row.get("published_at") or row.get("observed_at"))) is not None
+        and cutoff_30 <= day < cutoff_7
+    )
+    if evidence_count == 0:
+        return {
+            "demand_acceleration_score": None,
+            "demand_evidence_status": "unavailable",
+            "demand_evidence_count_30d": 0,
+            "demand_source_count_30d": 0,
+            "demand_mentions_7d": 0,
+            "demand_engagement_7d": 0,
+            "demand_acceleration_pct": None,
+            "demand_sentiment": None,
+        }
+
+    prior_daily_rate = prior_mentions / 23.0
+    recent_daily_rate = recent_mentions / 7.0
+    acceleration_pct = (
+        (recent_daily_rate / prior_daily_rate - 1.0) * 100.0
+        if prior_daily_rate > 0 else None
+    )
+    volume_score = min(30.0, math.log1p(recent_mentions) * 8.0)
+    engagement_score = min(25.0, math.log1p(recent_engagement) * 4.0)
+    source_score = min(20.0, len(sources) * 6.0)
+    if acceleration_pct is not None:
+        acceleration_score = min(15.0, max(0.0, acceleration_pct) * 0.05)
+    else:
+        acceleration_score = min(8.0, recent_mentions * 2.0) if recent_mentions else 0.0
+    weighted_sentiment = (
+        sum(value * weight for value, weight in sentiments) / sum(weight for _, weight in sentiments)
+        if sentiments else 0.0
+    )
+    sentiment_score = 5.0 + 5.0 * weighted_sentiment
+    average_confidence = total_confidence / confidence_count if confidence_count else 0.5
+    quality_score = 10.0 * average_confidence
+    score = min(100.0, (volume_score + engagement_score + source_score + acceleration_score + sentiment_score + quality_score) * average_confidence)
+
+    status = "verified" if evidence_count >= 2 and len(sources) >= 2 else "limited"
+    return {
+        "demand_acceleration_score": round(score, 2),
+        "demand_evidence_status": status,
+        "demand_evidence_count_30d": evidence_count,
+        "demand_source_count_30d": len(sources),
+        "demand_mentions_7d": recent_mentions,
+        "demand_engagement_7d": recent_engagement,
+        "demand_acceleration_pct": round(acceleration_pct, 1) if acceleration_pct is not None else None,
+        "demand_sentiment": round(weighted_sentiment, 3) if sentiments else None,
+    }
