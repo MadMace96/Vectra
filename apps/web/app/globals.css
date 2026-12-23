@@ -585,3 +585,24 @@
 .market-lane-empty{padding:18px 12px;border:1px dashed #52637e88;border-radius:10px;color:var(--muted);font-size:11px;line-height:1.6}
 @media(max-width:900px){.market-lanes-grid{grid-template-columns:1fr}}
 @media(max-width:620px){.market-lanes-grid{gap:11px;margin-top:14px}.market-lane{padding:11px}.market-lane-heading h3{font-size:14px}.market-lane .opportunity-card{grid-template-columns:94px minmax(0,1fr)}}
+
+
+/* Actual market movers: distinct from forecast lanes, with clear horizon and direction controls. */
+.market-movers-section{margin:8px 0 30px;padding:18px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(155deg,#111e30d9,#0c1523ef)}
+.mover-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
+.mover-periods{display:flex;gap:6px;flex-wrap:wrap}
+.mover-control{border:1px solid var(--line);border-radius:999px;padding:8px 13px;background:#111d2d;color:var(--muted);font-size:11px;cursor:pointer}
+.mover-control.active{border-color:#ffbd8a;color:#ffbd8a;background:#ffbd8a12}
+.mover-premium-toggle{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px}
+.mover-premium-toggle input{accent-color:#ffbd8a}
+.mover-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mover-card{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:11px;background:#0b1524}
+.mover-card>img{width:76px;aspect-ratio:5/7;object-fit:contain;border-radius:5px;background:#18253a}
+.mover-card-body{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.mover-card-body>b{font-size:12px;line-height:1.3;overflow-wrap:anywhere}
+.mover-card-set,.mover-card-body>small{font-size:9px;color:var(--muted)}
+.mover-card-body>strong{font-size:19px;font-variant-numeric:tabular-nums}
+.mover-card-body>span{font-size:10px;color:var(--muted)}
+.mover-positive{color:#76d6a2}.mover-negative{color:#ff8e8e}
+@media(max-width:1000px){.mover-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.market-movers-section{padding:12px}.mover-grid{grid-template-columns:1fr}.mover-controls{align-items:flex-start;flex-direction:column}.mover-card{grid-template-columns:88px minmax(0,1fr)}.mover-card>img{width:88px}}
