@@ -1359,8 +1359,13 @@ def evaluate_market_model(
     """Retrospective walk-forward evaluation using only earlier dated price observations."""
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
     tracked = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
-        .order_by(TrackedPrinting.last_seen_at.desc()).limit(limit)
+        select(TrackedPrinting)
+        .where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "market",
+        )
+        .order_by(TrackedPrinting.last_seen_at.desc())
+        .limit(limit)
     ).all())
     evaluations = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)

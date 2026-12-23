@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, evaluate_market_model, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 
 
@@ -44,6 +44,18 @@ class BatchedPriceHistoryTests(unittest.TestCase):
     def tearDown(self):
         self.session.close()
         self.engine.dispose()
+
+    def test_model_evaluation_uses_market_universe_not_user_only_collection_rows(self):
+        captured = {}
+
+        def fake_history(db, printing_ids, cutoff):
+            captured["printing_ids"] = printing_ids
+            return {}
+
+        with patch("app.market.load_price_history_by_printing", side_effect=fake_history):
+            evaluate_market_model(days=90, limit=200, db=self.session)
+
+        self.assertEqual(captured["printing_ids"], ["printing-b"])
 
     def test_signal_builder_keeps_ninety_day_anchor_and_staleness_buffer(self):
         captured = {}
