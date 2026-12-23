@@ -98,7 +98,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(payload["user_tracked"], 1)
         self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0, "breakout": 0, "breakout_provisional": 0, "premium_collector": 0})
 
-    def test_recent_cultural_evidence_flows_into_market_breakout_demand_score(self):
+    def test_recent_cultural_evidence_flows_into_market_breakout_attention_score(self):
         now = datetime.now(timezone.utc)
         self.session.add(CardOracleProfile(
             oracle_id="oracle-beta",
