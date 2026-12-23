@@ -122,7 +122,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     else:
         reason = "Ranked on percentage momentum, acceleration, supply context, confidence, liquidity, and reprint risk."
         if demand_status == "unavailable":
-            reason += " Demand-acceleration evidence is not connected yet, so it is not credited."
+            reason += " Verified sales-demand evidence is not connected yet, so it is not credited."
         elif demand_status == "limited":
             reason += " Sales-demand evidence is limited and receives a confidence discount."
         if attention_status == "limited":
@@ -304,7 +304,7 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
 
 
 def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | datetime | None = None) -> dict[str, Any]:
-    """Turn timestamped, sourced fandom/collector mentions into a cautious demand proxy."""
+    """Score sourced cultural attention separately from verified purchase-demand evidence."""
     now = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
     cutoff_7 = now - timedelta(days=7)
     cutoff_30 = now - timedelta(days=30)
