@@ -142,9 +142,10 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             db.add(row)
             added += 1
         else:
-            # Never demote a user's explicitly tracked printing to market-only.
-            if row.scope != "user":
-                row.scope = "market"
+            # A printing returned by the global market search is a market candidate
+            # even if the user also happens to own it. User ownership is a UI
+            # annotation sourced from the collection, not a forecast-universe gate.
+            row.scope = "market"
             row.name = str(card.get("name") or row.name)[:300]
             row.set_code = str(card.get("set") or row.set_code or "")[:20] or None
             row.collector_number = str(card.get("collector_number") or row.collector_number or "")[:40] or None
@@ -1468,11 +1469,13 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     # silently disable that comparison.
     cutoff = as_of_date - timedelta(days=max(int(days), 90) + 7)
     tracked = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True))
-        .order_by(
-            case((TrackedPrinting.scope == "market", 0), else_=1),
-            TrackedPrinting.last_seen_at.desc(),
-        ).limit(2000)
+        select(TrackedPrinting)
+        .where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "market",
+        )
+        .order_by(TrackedPrinting.last_seen_at.desc())
+        .limit(2000)
     ).all())
     signals = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
