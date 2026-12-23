@@ -50,7 +50,7 @@ A modular monolith: responsive Next.js PWA, FastAPI service, PostgreSQL, and sch
 - `docs` — product, architecture, evidence, and development decisions
 - PostgreSQL — persistent market observations, tracked printings, evidence, and (as implemented) portfolio/trading records
 
-Production infrastructure currently uses Railway for the API and database. The web app is hosted separately on Vercel. The Vercel deployment pipeline is intentionally held until its prior deployment/quota history is diagnosed; do not trigger deployments as part of routine development. The portfolio workspace is protected by a separate signed session and requires server-only Vercel variables `VECTRA_PORTFOLIO_ACCESS_KEY` and `VECTRA_PORTFOLIO_SESSION_SECRET` in addition to the existing API proxy configuration.
+Production infrastructure currently uses Railway for the API and database. The web app is hosted separately on Vercel. The Vercel deployment pipeline is intentionally held until its prior deployment/quota history is diagnosed; do not trigger deployments as part of routine development. The portfolio workspace is currently unlisted and has no app-level login; the browser talks only to same-origin server routes, which keep the existing API token server-side. Anyone with the URL may access the portfolio, so do not treat it as private.
 
 ## Implemented capabilities
 
