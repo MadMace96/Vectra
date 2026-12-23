@@ -21,6 +21,12 @@ export default function PortfolioPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [cardQuery, setCardQuery] = useState("");
+  const [cardSuggestions, setCardSuggestions] = useState<string[]>([]);
+  const [printings, setPrintings] = useState<any[]>([]);
+  const [selectedPrinting, setSelectedPrinting] = useState<any | null>(null);
+  const [searchingCards, setSearchingCards] = useState(false);
+  const [loadingPrintings, setLoadingPrintings] = useState(false);
   const [form, setForm] = useState({ card_name: "", scryfall_id: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
   const [exit, setExit] = useState({ market_price: "", quantity: "1", online_fee_pct: "15", shipping_cost: "1", lgs_trade_pct: "60", promo_discount_pct: "15", promo_eligible: false });
 
@@ -46,6 +52,44 @@ export default function PortfolioPage() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    const query = cardQuery.trim();
+    if (query.length < 2 || (selectedPrinting && query === selectedPrinting.name)) { setCardSuggestions([]); return; }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearchingCards(true);
+      try {
+        const response = await fetch("/api/scryfall/search?q=" + encodeURIComponent(query), { cache: "no-store", signal: controller.signal });
+        const data = await response.json();
+        setCardSuggestions(Array.isArray(data.cards) ? data.cards.slice(0, 10) : []);
+      } catch { if (!controller.signal.aborted) setCardSuggestions([]); }
+      finally { if (!controller.signal.aborted) setSearchingCards(false); }
+    }, 250);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [cardQuery, selectedPrinting]);
+
+  async function chooseCard(name: string) {
+    setCardQuery(name); setCardSuggestions([]); setSelectedPrinting(null); setPrintings([]);
+    setForm(current => ({ ...current, card_name: name, scryfall_id: "", set_code: "", finish: "nonfoil" }));
+    setLoadingPrintings(true); setError("");
+    try {
+      const response = await fetch("/api/scryfall/printings?name=" + encodeURIComponent(name), { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load printings.");
+      const rows = Array.isArray(data.printings) ? data.printings : [];
+      setPrintings(rows);
+      if (rows.length) choosePrinting(rows[0]);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not load printings."); }
+    finally { setLoadingPrintings(false); }
+  }
+
+  function choosePrinting(card: any) {
+    const finishes: string[] = Array.isArray(card.finishes) ? card.finishes : ["nonfoil"];
+    const finish = finishes.includes("nonfoil") ? "nonfoil" : finishes.includes("foil") ? "foil" : "etched";
+    setSelectedPrinting(card);
+    setForm(current => ({ ...current, card_name: card.name || current.card_name, scryfall_id: card.id || "", set_code: card.set || "", finish }));
+  }
+
   async function addLot(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -53,6 +97,7 @@ export default function PortfolioPage() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Could not save acquisition.");
       setForm({ card_name: "", scryfall_id: "", set_code: "", quantity: "1", acquisition_type: "cash", cash_basis: "", credit_basis: "", finish: "nonfoil", notes: "" });
+      setCardQuery(""); setSelectedPrinting(null); setPrintings([]);
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save acquisition."); }
     finally { setBusy(false); }
@@ -140,14 +185,24 @@ export default function PortfolioPage() {
       <div className="market-lanes-grid">
         <section className="market-lane"><div className="market-lane-heading"><div><h3>Record an acquisition</h3><p>Each purchase or trade-in lot keeps its own quantity, printing identity, and assigned basis.</p></div></div>
           <form className="portfolio-form" onSubmit={addLot}>
-            <label>Card name<input required value={form.card_name} onChange={e=>setForm({...form,card_name:e.target.value})} placeholder="e.g. Biorhythm"/></label>
-            <label>Scryfall printing ID<input value={form.scryfall_id} onChange={e=>setForm({...form,scryfall_id:e.target.value})} placeholder="Optional UUID"/></label>
-            <label>Set code<input value={form.set_code} onChange={e=>setForm({...form,set_code:e.target.value})} placeholder="ONS"/></label>
+            <div className="portfolio-card-picker">
+              <label>Search card<input required autoComplete="off" value={cardQuery} onChange={e=>{setCardQuery(e.target.value);setSelectedPrinting(null);setForm(current=>({...current,card_name:e.target.value,scryfall_id:"",set_code:""}));}} placeholder="Start typing a card name…"/></label>
+              {cardSuggestions.length > 0 ? <div className="portfolio-card-suggestions" role="listbox">{cardSuggestions.map(name=><button type="button" key={name} onClick={()=>void chooseCard(name)}>{name}</button>)}</div> : null}
+              {searchingCards ? <small>Searching cards…</small> : null}
+              <label>Printing<select required value={selectedPrinting?.id || ""} disabled={!printings.length || loadingPrintings} onChange={e=>{const card=printings.find(item=>item.id===e.target.value);if(card)choosePrinting(card);}}>
+                <option value="">{loadingPrintings ? "Loading printings…" : printings.length ? "Choose a printing" : "Search and select a card first"}</option>
+                {printings.map(card=><option key={card.id} value={card.id}>{(card.set_name || card.set || "Unknown set")} · #{card.collector_number || "?"} · {(card.finishes || []).join("/")}</option>)}
+              </select></label>
+              {selectedPrinting ? <div className="portfolio-selected-printing">
+                {selectedPrinting.image_uris?.small || selectedPrinting.card_faces?.[0]?.image_uris?.small ? <img src={selectedPrinting.image_uris?.small || selectedPrinting.card_faces?.[0]?.image_uris?.small} alt={selectedPrinting.name} /> : null}
+                <div><b>{selectedPrinting.name}</b><small>{selectedPrinting.set_name} · {selectedPrinting.set?.toUpperCase()} · #{selectedPrinting.collector_number}</small><small>TCGplayer market: {money(Number(selectedPrinting.prices?.usd ?? selectedPrinting.prices?.usd_foil ?? 0) || null)}</small></div>
+              </div> : null}
+            </div>
             <label>Quantity<input type="number" min="1" max="10000" required value={form.quantity} onChange={e=>setForm({...form,quantity:e.target.value})}/></label>
             <label>Acquired with<select value={form.acquisition_type} onChange={e=>setForm({...form,acquisition_type:e.target.value})}><option value="cash">Cash</option><option value="store_credit">Store credit</option><option value="mixed">Cash + store credit</option><option value="trade">Card-for-card trade</option></select></label>
             <label>Cash basis ($)<input type="number" min="0" step="0.01" value={form.cash_basis} onChange={e=>setForm({...form,cash_basis:e.target.value})}/></label>
             <label>Credit basis ($)<input type="number" min="0" step="0.01" value={form.credit_basis} onChange={e=>setForm({...form,credit_basis:e.target.value})}/></label>
-            <label>Finish<select value={form.finish} onChange={e=>setForm({...form,finish:e.target.value})}><option value="nonfoil">Nonfoil</option><option value="foil">Foil</option><option value="etched">Etched</option></select></label>
+            <label>Finish<select value={form.finish} onChange={e=>setForm({...form,finish:e.target.value})}>{(selectedPrinting?.finishes || ["nonfoil","foil","etched"]).map((finish:string)=><option key={finish} value={finish}>{finish === "nonfoil" ? "Nonfoil" : finish === "foil" ? "Foil" : "Etched"}</option>)}</select></label>
             <label>Notes<input value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/></label>
             <button className="primary-button" disabled={busy}>Save acquisition lot</button>
           </form>
