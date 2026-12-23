@@ -198,9 +198,9 @@ def attach_catalyst_evidence(
             anchor = published or first_seen
             if anchor < earliest or anchor > latest:
                 continue
-            if published and published > start_boundary:
+            if published and published.date() > start_day:
                 status = "published_after_move"
-            elif first_seen > start_boundary:
+            elif first_seen > start_boundary or (published and published > start_boundary):
                 status = "retrospective_only_not_known_to_vectra"
             else:
                 status = "known_before_move"
