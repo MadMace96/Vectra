@@ -1,4 +1,5 @@
 import unittest
+from datetime import date, timedelta
 
 from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, select_breakout_candidates
 
@@ -77,13 +78,13 @@ class BreakoutScoringTests(unittest.TestCase):
                 price = 1.0 * (1.025 ** index)
             else:
                 price = 1.0 * (1.025 ** 45) * (0.985 ** (index - 45))
-            points.append({"date": start + __import__("datetime").timedelta(days=index), "price": price})
+            points.append({"date": start + timedelta(days=index), "price": price})
         result = backtest_breakout_series("Walk Forward Card", points)
         self.assertIn(result["status"], ("evaluated", "awaiting_outcomes"))
         self.assertGreater(result["candidate_observations"], 0)
         self.assertEqual(set(result["horizons"]), {"7", "30", "90"})
         self.assertGreater(result["horizons"]["7"]["evaluated"], 0)
-        sample = next(item for item in result["recent_samples"] if item["as_of"] == (start + __import__("datetime").timedelta(days=45)).isoformat())
+        sample = next(item for item in result["recent_samples"] if item["as_of"] == (start + timedelta(days=45)).isoformat())
         self.assertIn("7", sample["actual_changes"])
         self.assertLess(sample["actual_changes"]["7"], 0)
 
