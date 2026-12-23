@@ -330,12 +330,6 @@
 .signal-catalyst{color:#ffad70!important;line-height:1.45}
 .signal-catalyst a{color:#ffcfaa;text-decoration:underline;text-decoration-color:#765238;text-underline-offset:2px}
 
-.market-sync-status{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:12px 0 18px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
-.market-sync-status>div:first-child{display:grid;gap:4px;min-width:150px}
-.market-sync-status strong{font-size:12px;font-weight:650}
-.market-sync-metrics{display:flex;flex-wrap:wrap;gap:7px 14px;color:var(--muted);font-size:10px}
-@media(max-width:640px){.market-sync-status{align-items:flex-start;flex-wrap:wrap}.market-sync-status>div:first-child{width:100%}.market-sync-metrics{width:100%}}
-
 
 /* Persistent collection summary dock */
 .collection-summary-sticky{
@@ -498,3 +492,16 @@
 @media(max-width:1100px){.collection-controls-rich{grid-template-columns:repeat(3,minmax(0,1fr));}.collection-controls-rich .collection-search{grid-column:1/-1;}}
 @media(max-width:560px){.collection-controls-rich{grid-template-columns:repeat(2,minmax(0,1fr));}.collection-controls-rich .collection-search{grid-column:1/-1;}}
 @media(max-width:380px){.collection-controls-rich{grid-template-columns:1fr;}.collection-controls-rich .collection-search{grid-column:auto;}}
+
+
+/* Collection page: show a clean market-value breakdown without sync controls. */
+.collection-value-overview{display:grid;grid-template-columns:minmax(220px,1.7fr) repeat(3,minmax(130px,1fr)) auto;align-items:center;gap:14px;margin:12px 0 18px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.collection-value-total,.collection-value-metric{display:grid;gap:5px;min-width:0}
+.collection-value-total>span,.collection-value-metric>span{font-size:10px;color:var(--muted);line-height:1.4}
+.collection-value-total>strong{font-size:25px;color:#ffbd8a;font-variant-numeric:tabular-nums}
+.collection-value-metric>strong{font-size:18px;font-variant-numeric:tabular-nums}
+.collection-value-actions{display:flex;justify-content:flex-end}
+@media(max-width:900px){.collection-value-overview{grid-template-columns:repeat(3,minmax(0,1fr))}.collection-value-total{grid-column:span 2}.collection-value-actions{justify-content:flex-start}}
+@media(max-width:560px){.collection-value-overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.collection-value-total{grid-column:1/-1}.collection-value-total>strong{font-size:23px}.collection-value-actions{grid-column:1/-1}}
+
+.market-scope-note{margin:-10px 0 16px;color:var(--muted);font-size:11px;line-height:1.5}

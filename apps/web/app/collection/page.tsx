@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type Printing = {
   id: string; name: string; set: string; set_name: string; collector_number: string;
@@ -13,9 +13,9 @@ type Printing = {
 type Card = { name: string; quantity: number; printing?: Printing; metadataLoaded?: boolean };
 type PricePoint = { date: string; usd: number | null; foil: number | null; etched: number | null };
 type SortBy = "name-asc" | "name-desc" | "quantity-desc" | "quantity-asc" | "price-desc" | "price-asc" | "set-asc" | "set-desc";
-type MarketStatus = { tracked_printings: number; printings_with_history: number; price_observations: number; latest_ingestion: null | { status: string; started_at: string; finished_at: string | null; tracked: number; updated: number; missing_prices: number; error: string | null } };
 const STORAGE_KEY = "vectra-collection";
 const PRICE_HISTORY_KEY = "vectra-price-history";
+const PRICE_REFRESH_DAY_KEY = "vectra-market-price-refresh-day";
 const colors = [{key:"W",label:"White"},{key:"U",label:"Blue"},{key:"B",label:"Black"},{key:"R",label:"Red"},{key:"G",label:"Green"},{key:"C",label:"Colorless"}];
 const marketPriceOf = (card: Card) => card.printing?.prices?.usd ?? card.printing?.prices?.usd_foil ?? card.printing?.prices?.usd_etched ?? null;
 const priceOf = (card: Card) => Number(marketPriceOf(card) ?? 0);
@@ -39,26 +39,8 @@ export default function CollectionPage() {
   const [printingLoading, setPrintingLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [priceHistory, setPriceHistory] = useState<Record<string, PricePoint[]>>({});
-  const [refreshingPrices, setRefreshingPrices] = useState(false);
-  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
-  const [marketStatusError, setMarketStatusError] = useState("");
   const lastTrackedSignature = useRef("");
-
-  const refreshMarketStatus = useCallback(async () => {
-    try {
-      const response = await fetch("/api/market/status", { cache: "no-store" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Market sync status unavailable.");
-      setMarketStatus(result as MarketStatus);
-      setMarketStatusError("");
-    } catch (error) {
-      setMarketStatusError(error instanceof Error ? error.message : "Market sync status unavailable.");
-    }
-  }, []);
-
-  useEffect(() => {
-    if (ready) void refreshMarketStatus();
-  }, [ready, refreshMarketStatus]);
+  const lastPriceRefreshDay = useRef("");
 
   useEffect(() => {
     try {
@@ -87,6 +69,56 @@ export default function CollectionPage() {
       localStorage.setItem(PRICE_HISTORY_KEY, JSON.stringify(priceHistory));
     }
   }, [cards, priceHistory, ready]);
+
+  useEffect(() => {
+    if (!ready || loading || !cards.length || cards.some((card) => !card.metadataLoaded)) return;
+    const today = new Date().toISOString().slice(0, 10);
+    if (localStorage.getItem(PRICE_REFRESH_DAY_KEY) === today || lastPriceRefreshDay.current === today) return;
+    lastPriceRefreshDay.current = today;
+    let cancelled = false;
+    let completed = false;
+
+    // Refresh quotes quietly once per day. The collection value stays current
+    // without requiring a manual refresh button or exposing sync internals.
+    (async () => {
+      try {
+        const refreshedRows: Printing[] = [];
+        for (let offset = 0; offset < cards.length; offset += 75) {
+          const batch = cards.slice(offset, offset + 75);
+          const ids = batch.map((card) => card.printing?.id).filter((id): id is string => !!id);
+          const names = batch.map((card) => card.name);
+          const response = await fetch("/api/scryfall/collection", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids, names }),
+            cache: "no-store",
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Market quote refresh failed.");
+          if (cancelled) return;
+          if (Array.isArray(result.cards)) refreshedRows.push(...result.cards as Printing[]);
+        }
+        if (!cancelled) {
+          const byId = new Map(refreshedRows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
+          const byName = new Map(refreshedRows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
+          localStorage.setItem(PRICE_REFRESH_DAY_KEY, today);
+          completed = true;
+          setCards((current) => current.map((card) => {
+            const updated = card.printing?.id ? byId.get(card.printing.id) : undefined;
+            return { ...card, printing: updated || byName.get(card.name) || card.printing, metadataLoaded: true };
+          }));
+        }
+      } catch {
+        // No blocking UI: a later visit retries because the daily marker is not written.
+        lastPriceRefreshDay.current = "";
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (!completed) lastPriceRefreshDay.current = "";
+    };
+  }, [cards, ready, loading]);
 
   useEffect(() => {
     if (!ready || loading) return;
@@ -185,14 +217,12 @@ export default function CollectionPage() {
           const result = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(result.error || "Persistent price tracking unavailable.");
         }
-        setStatus("Market tracking connected for " + printings.length + " printings. Daily price history will build as snapshots arrive.");
-        await refreshMarketStatus();
       } catch (error) {
         lastTrackedSignature.current = "";
-        setStatus("Collection is saved in this browser, but market tracking did not sync: " + (error instanceof Error ? error.message : "Unknown tracking error."));
+        setStatus("Collection is saved in this browser, but background price tracking could not be updated: " + (error instanceof Error ? error.message : "Unknown tracking error."));
       }
     })();
-  }, [cards, ready, refreshMarketStatus]);
+  }, [cards, ready]);
   useEffect(() => {
     if (!selected) { setPrintings([]); return; }
     let cancelled = false;
@@ -249,6 +279,8 @@ export default function CollectionPage() {
 
   const totalCards = cards.reduce((sum, card) => sum + card.quantity, 0);
   const collectionValue = cards.reduce((sum, card) => sum + priceOf(card) * card.quantity, 0);
+  const pricedNames = cards.filter((card) => marketPriceOf(card) != null).length;
+  const unpricedNames = cards.length - pricedNames;
   const displayedValue = filtered.reduce((sum, card) => sum + priceOf(card) * card.quantity, 0);
 
   async function enrich(names: string[]) {
@@ -285,51 +317,12 @@ export default function CollectionPage() {
         // Keep failed lookups retryable. Marking these rows as loaded would
         // permanently skip metadata enrichment and therefore market tracking.
         setCards(imported.map((card) => ({ ...card, metadataLoaded: false })));
-        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names, but card matching is still pending: " + (metadataError instanceof Error ? metadataError.message : "Scryfall lookup unavailable.") + " Vectra Optima will retry in smaller batches; use Refresh market prices if needed.");
+        setStatus("Imported " + result.totalCards + " cards across " + result.totalUnique + " unique names, but card matching is still pending: " + (metadataError instanceof Error ? metadataError.message : "Scryfall lookup unavailable.") + " Vectra Optima will retry in smaller batches automatically.");
       }
     } catch (error) { setStatus(error instanceof Error ? error.message : "Collection import failed."); }
     finally { setLoading(false); }
   }
 
-  async function refreshPrices() {
-    if (!cards.length || refreshingPrices) return;
-    setRefreshingPrices(true);
-    setStatus("Refreshing TCGplayer-reported market prices…");
-    try {
-      const ids = cards.map((card) => card.printing?.id).filter((id): id is string => !!id);
-      const names = cards.map((card) => card.name);
-      const rows: Printing[] = [];
-      for (let offset = 0; offset < cards.length; offset += 75) {
-        const batch = cards.slice(offset, offset + 75);
-        const batchIds = batch.map((card) => card.printing?.id).filter((id): id is string => !!id);
-        const batchNames = batch.map((card) => card.name);
-        const response = await fetch("/api/scryfall/collection", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: batchIds, names: batchNames }), cache: "no-store",
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Market price refresh failed.");
-        if (Array.isArray(result.cards)) rows.push(...result.cards as Printing[]);
-        setStatus("Refreshing market prices… " + Math.min(offset + batch.length, cards.length) + " / " + cards.length);
-      }
-      const byId = new Map(rows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
-      const byName = new Map(rows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
-      const hasMarketPrice = (printing?: Printing) => printing?.prices?.usd != null || printing?.prices?.usd_foil != null || printing?.prices?.usd_etched != null;
-      setCards((current) => current.map((card) => {
-        const exactPrinting = card.printing?.id ? byId.get(card.printing.id) : undefined;
-        const namedFallback = byName.get(card.name);
-        return {
-          ...card,
-          printing: exactPrinting || namedFallback || card.printing,
-          metadataLoaded: true,
-        };
-      }));
-      const priced = rows.filter((printing) => printing?.prices?.usd != null || printing?.prices?.usd_foil != null || printing?.prices?.usd_etched != null).length;
-      setStatus("Refreshed " + rows.length + " printing records; " + priced + " include a TCGplayer quote. A daily price point is saved in this browser.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Market price refresh failed.");
-    } finally { setRefreshingPrices(false); }
-  }
   function choosePrinting(printing: Printing) {
     setPendingPrinting(printing);
   }
@@ -371,12 +364,13 @@ export default function CollectionPage() {
         </div>
       )}
 
-      <section className="market-sync-status" aria-live="polite">
-        <div><span className="eyebrow">Persistent market sync</span><strong>{marketStatus ? marketStatus.tracked_printings.toLocaleString() + " printings tracked" : marketStatusError || "Checking market sync…"}</strong></div>
-        {marketStatus ? <div className="market-sync-metrics"><span>{marketStatus.price_observations.toLocaleString()} price observations</span><span>{marketStatus.printings_with_history.toLocaleString()} with history</span><span>{marketStatus.latest_ingestion ? "Last ingestion: " + marketStatus.latest_ingestion.status : "No daily ingestion yet"}</span></div> : null}
-        <button className="text-button" type="button" onClick={() => void refreshMarketStatus()}>Check sync</button>
+      <section className="collection-value-overview" aria-label="Collection market value breakdown">
+        <div className="collection-value-total"><span>Estimated total market value</span><strong>${collectionValue.toFixed(2)}</strong></div>
+        <div className="collection-value-metric"><strong>{totalCards.toLocaleString()}</strong><span>Cards owned</span></div>
+        <div className="collection-value-metric"><strong>{cards.length.toLocaleString()}</strong><span>Unique names</span></div>
+        <div className="collection-value-metric"><strong>{pricedNames.toLocaleString()} / {cards.length.toLocaleString()}</strong><span>Names with market quotes · {unpricedNames.toLocaleString()} without</span></div>
+        <div className="collection-value-actions">{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div>
       </section>
-      <div className="collection-toolbar collection-summary-sticky"><div><h2>{totalCards.toLocaleString()} cards</h2><p className="small">{cards.length.toLocaleString()} unique names · TCGplayer Market Price total: ${collectionValue.toFixed(2)}</p></div><div className="collection-toolbar-actions">{cards.length>0 && <button className="text-button" type="button" onClick={refreshPrices} disabled={refreshingPrices}>{refreshingPrices ? "Refreshing prices…" : "Refresh market prices"}</button>}{cards.length>0 && <button className="text-button" type="button" onClick={clearCollection}>Clear collection</button>}</div></div>
       {cards.length>0 ? <>
         <section className="collection-controls collection-controls-rich" aria-label="Collection filters and sorting">
           <input className="search-input collection-search" aria-label="Search collection" placeholder="Search card name…" value={query} onChange={(event)=>setQuery(event.target.value)} />
@@ -417,7 +411,7 @@ export default function CollectionPage() {
         return <div className="price-history-bar-wrap" key={point.date} title={point.date + ": " + (value == null ? "unavailable" : "$" + value.toFixed(2))}><i style={{height: height + "%"}} /></div>;
       })}</div>
       <div className="price-history-summary"><span>{points[0].date} · ${first?.toFixed(2) || "—"}</span><b className={change == null ? "" : change >= 0 ? "price-up" : "price-down"}>{change == null ? "Not enough data" : (change >= 0 ? "+" : "") + change.toFixed(1) + "% over sampled period"}</b><span>{points[points.length - 1].date} · ${last?.toFixed(2) || "—"}</span></div>
-    </> : <p className="helper-text">No history yet. Refresh market prices to save today’s first price point. Vectra records one point per day when this collection is opened or refreshed.</p>;
+    </> : <p className="helper-text">No history yet. Daily market history will appear as new observations are collected.</p>;
   })()}
 </section></div></div>
         <div className="printing-list-head"><h3>Available printings</h3><span>{printingLoading?"Loading versions…":`${printings.length} versions`}</span></div>

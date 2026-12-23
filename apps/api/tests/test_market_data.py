@@ -60,7 +60,9 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
         today = datetime.now(timezone.utc).date()
         self.assertEqual((today - captured["cutoff"]).days, 97)
-        self.assertEqual(captured["printing_ids"], ["printing-b", "printing-a"])
+        self.assertEqual(captured["printing_ids"], ["printing-b"])
+        self.assertEqual(payload["market_universe"], 1)
+        self.assertEqual(payload["user_tracked"], 1)
         self.assertEqual(payload["candidate_counts"], {"upside": 0, "downside": 0})
 
     def test_groups_ordered_history_for_multiple_printings(self):
