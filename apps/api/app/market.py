@@ -25,7 +25,7 @@ from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import score_cultural_evidence, select_breakout_candidates
+from app.breakout import backtest_breakout_series, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -1355,6 +1355,7 @@ def summarize_market_evaluations(
 def evaluate_market_model(
     days: int = Query(default=365, ge=60, le=1825),
     limit: int = Query(default=200, ge=1, le=500),
+    include_breakout_backtest: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Retrospective walk-forward evaluation using only earlier dated price observations."""
@@ -1369,16 +1370,24 @@ def evaluate_market_model(
         .limit(limit)
     ).all())
     evaluations = []
+    breakout_evaluations = []
     histories = load_price_history_by_printing(db, [item.scryfall_id for item in tracked], cutoff)
     for printing in tracked:
         rows = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(rows)
         result = backtest_price_series(printing.name, series["points"], horizon_days=30)
+        if include_breakout_backtest:
+            breakout_result = backtest_breakout_series(printing.name, series["points"])
+            if breakout_result.get("candidate_observations"):
+                breakout_evaluations.append(breakout_result)
         if result["evaluated_forecasts"]:
             result["printing_id"] = printing.scryfall_id
             result["set_code"] = printing.set_code
             evaluations.append(result)
-    return summarize_market_evaluations(evaluations, len(tracked))
+    summary = summarize_market_evaluations(evaluations, len(tracked))
+    if include_breakout_backtest:
+        summary["breakout_backtest"] = summarize_breakout_backtests(breakout_evaluations, len(tracked))
+    return summary
 
 
 def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str, dict[str, float]]:
