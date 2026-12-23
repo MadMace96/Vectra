@@ -24,7 +24,7 @@ class YouTubeSignalMatchingTests(unittest.TestCase):
 
     def test_market_candidate_selector_balances_breakout_downside_and_premium_lanes(self):
         groups = {
-            "breakout_provisional": [{"oracle_id": f"ordinary-{i}", "name": f"Ordinary {i}", "breakout_potential_score": 90-i} for i in range(8)],
+            "breakout_provisional": [{"oracle_id": "early", "name": "Early Attention", "breakout_potential_score": 15, "breakout_attention_score": 80, "breakout_early_attention": True}] + [{"oracle_id": f"ordinary-{i}", "name": f"Ordinary {i}", "breakout_potential_score": 90-i} for i in range(8)],
             "downside": [{"oracle_id": f"down-{i}", "name": f"Down {i}"} for i in range(4)],
             "premium_collector": [{"oracle_id": f"premium-{i}", "name": f"Premium {i}"} for i in range(4)],
             "upside": [{"oracle_id": f"up-{i}", "name": f"Up {i}"} for i in range(4)],
@@ -32,7 +32,8 @@ class YouTubeSignalMatchingTests(unittest.TestCase):
         selected = select_youtube_market_candidates({"opportunity_groups": groups}, limit=10)
         self.assertEqual(len(selected), 10)
         self.assertEqual(len({item["oracle_id"] for item in selected}), 10)
-        self.assertGreaterEqual(sum(item["oracle_id"].startswith("ordinary-") for item in selected), 6)
+        self.assertGreaterEqual(sum(item["oracle_id"].startswith("ordinary-") or item["oracle_id"] == "early" for item in selected), 6)
+        self.assertEqual(selected[0]["oracle_id"], "early")
         self.assertGreaterEqual(sum(item["oracle_id"].startswith("down-") for item in selected), 2)
         self.assertGreaterEqual(sum(item["oracle_id"].startswith("premium-") for item in selected), 2)
 
