@@ -74,7 +74,8 @@ def detect_historical_price_moves(
         raise ValueError("window_days and min_move_pct must be positive; min_start_price cannot be negative")
 
     candidates: list[dict[str, Any]] = []
-    for printing_id, item in series_by_printing.items():
+    for series_key, item in series_by_printing.items():
+        printing_id = str(item.get("printing_id") or series_key)
         points_by_day: dict[date, dict[str, Any]] = {}
         for raw in item.get("points", []):
             observed_on = _date(raw.get("date") or raw.get("observed_on"))
@@ -124,7 +125,7 @@ def detect_historical_price_moves(
                 "change_pct": round(change_pct, 2),
                 "change_usd": round(end_price - start_price, 4),
                 "price_segment": price_segment(start_price),
-                "finish": str(start.get("finish") or "unknown"),
+                "finish": str(item.get("finish") or start.get("finish") or "unknown"),
                 "source": str(start.get("provider") or "tcgplayer_historical"),
             })
 
@@ -148,7 +149,7 @@ def detect_historical_price_moves(
     # one volatile lane cannot crowd out every other market segment.
     buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for candidate in candidates:
-        key = (candidate["price_segment"], candidate["direction"])
+        key = (candidate["price_segment"], candidate["direction"], candidate["finish"])
         buckets.setdefault(key, []).append(candidate)
     for rows in buckets.values():
         rows.sort(key=lambda row: (-abs(row["change_pct"]), row["start_date"], row["card_name"]))
@@ -332,13 +333,14 @@ def summarize_historical_moves(
     min_move_pct: float,
 ) -> dict[str, Any]:
     """Return compact segment/direction and evidence coverage summaries."""
-    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for move in moves:
-        grouped.setdefault((move["price_segment"], move["direction"]), []).append(move)
+        grouped.setdefault((move["price_segment"], move["direction"], move.get("finish", "unknown")), []).append(move)
     breakdown = [
         {
             "price_segment": segment,
             "direction": direction,
+            "finish": finish,
             "events": len(rows),
             "median_change_pct": round(median([row["change_pct"] for row in rows]), 2),
             "mean_change_pct": round(sum(row["change_pct"] for row in rows) / len(rows), 2),
@@ -346,7 +348,7 @@ def summarize_historical_moves(
                 sum(1 for row in rows if row.get("catalyst_status") == "known_before_move") / len(rows) * 100, 1
             ),
         }
-        for (segment, direction), rows in sorted(grouped.items())
+        for (segment, direction, finish), rows in sorted(grouped.items())
     ]
     return {
         "status": "observations_available" if moves else "insufficient_historical_moves",
