@@ -70,6 +70,23 @@ class HistoricalAuditTests(unittest.TestCase):
         )
         self.assertEqual(moves, [])
 
+    def test_adjacent_spike_and_reversal_are_both_preserved(self):
+        series = {
+            "card": {
+                "name": "Spike then reversal",
+                "points": [
+                    {"date": "2026-01-01", "price": 1},
+                    {"date": "2026-01-08", "price": 2},
+                    {"date": "2026-01-15", "price": 1},
+                ],
+            }
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30,
+        )
+        self.assertEqual({item["direction"] for item in moves}, {"spike", "dip"})
+
     def test_same_day_finish_alias_prefers_normal(self):
         series = {
             "card": {
