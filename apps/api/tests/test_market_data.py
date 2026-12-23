@@ -164,8 +164,15 @@ class BatchedPriceHistoryTests(unittest.TestCase):
             "projected_change_pct": 10.0,
         }
         with patch("app.market.load_price_history_by_printing", return_value={"printing-b": []}), patch(
-            "app.market.evaluate_price_series", return_value=forecast
-        ), patch("app.market.apply_news_catalysts"), patch("app.market.classify_market_opportunity"), patch(
+            "app.market.measure_price_data_quality",
+            return_value={
+                "price_observation_age_days": 0, "price_observations_7d": 7,
+                "price_observations_30d": 20, "price_observation_span_30d_days": 29,
+                "price_data_quality_score": 95.0, "price_data_quality_status": "strong",
+            },
+        ), patch("app.market.evaluate_price_series", return_value=forecast), patch(
+            "app.market.apply_news_catalysts"
+        ), patch("app.market.classify_market_opportunity"), patch(
             "app.market.select_market_candidates", return_value={"upside": [], "downside": []}
         ), patch("app.market.get_market_research", return_value={"articles": [], "feed_errors": []}), patch(
             "app.market.load_catalyst_category_priors", return_value={}
