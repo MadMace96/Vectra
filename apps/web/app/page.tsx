@@ -23,6 +23,8 @@ type MarketSignal = {
   demand_evidence_count_30d?: number; demand_source_count_30d?: number;
   breakout_attention_score?: number; breakout_attention_status?: string;
   cultural_evidence_count_30d?: number; cultural_source_count_30d?: number; cultural_mentions_7d?: number;
+  dip_recovery_score?: number; dip_recovery_eligible?: boolean; dip_recovery_status?: string; dip_recovery_pullback_pct?: number; dip_recovery_reason?: string;
+  spike_exit_score?: number; spike_exit_eligible?: boolean; spike_exit_status?: string; spike_exit_near_90d_high?: boolean; spike_exit_reason?: string;
 };
 type ResearchArticle = { title: string; url: string; source: string; published_at?: string | null; summary: string; category: string; matched_cards: string[]; match_type: string; catalyst_label: string };
 type BreakoutHorizonEvaluation = { evaluated: number; mean_actual_change_pct: number | null; positive_return_share_pct: number | null; double_return_share_pct: number | null; triple_return_share_pct: number | null; five_x_return_share_pct: number | null };
@@ -72,6 +74,9 @@ export default function Home() {
   const [breakoutSignals, setBreakoutSignals] = useState<MarketSignal[]>([]);
   const [provisionalBreakouts, setProvisionalBreakouts] = useState<MarketSignal[]>([]);
   const [premiumCandidates, setPremiumCandidates] = useState<MarketSignal[]>([]);
+  const [dipCandidates, setDipCandidates] = useState<MarketSignal[]>([]);
+  const [spikeExitCandidates, setSpikeExitCandidates] = useState<MarketSignal[]>([]);
+  const [premiumExitCandidates, setPremiumExitCandidates] = useState<MarketSignal[]>([]);
   const [forecastWarmup, setForecastWarmup] = useState("");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
@@ -99,6 +104,9 @@ export default function Home() {
         setBreakoutSignals(Array.isArray(groups.breakout) ? groups.breakout as MarketSignal[] : []);
         setProvisionalBreakouts(Array.isArray(groups.breakout_provisional) ? groups.breakout_provisional as MarketSignal[] : []);
         setPremiumCandidates(Array.isArray(groups.premium_collector) ? groups.premium_collector as MarketSignal[] : []);
+        setDipCandidates(Array.isArray(groups.buy_the_dip) ? groups.buy_the_dip as MarketSignal[] : []);
+        setSpikeExitCandidates(Array.isArray(groups.sell_on_spike) ? groups.sell_on_spike as MarketSignal[] : []);
+        setPremiumExitCandidates(Array.isArray(groups.premium_spike_exit) ? groups.premium_spike_exit as MarketSignal[] : []);
         const analyzed = Number(result.tracked ?? 0);
         const ready = Number(result.forecast_ready ?? 0);
         const reasons = result.insufficient_data_reasons && typeof result.insufficient_data_reasons === "object"
@@ -154,6 +162,9 @@ export default function Home() {
       {filtered.length ? <>
         <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Market-wide candidates</h3><span>{filtered.length} cards</span></div><div className="opportunity-grid">{filtered.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div>
       </> : (breakoutSignals.length || provisionalBreakouts.length || premiumCandidates.length) ? null : <div className="dashboard-empty">{ranked.length === 0 ? <><h3>Building a reliable shortlist</h3><p>{forecastWarmup || "No cards currently meet the candidate requirements. Fresh price history is still being evaluated."}</p></> : <><h3>No candidates in this direction</h3><p>There are no current candidates in this category. The other direction may still have opportunities.</p></>}</div>}
+      {dipCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Buy-the-dip recovery watch</h3><span>{dipCandidates.length} candidates</span></div><p className="market-scope-note">Market-wide pullbacks with positive longer-term trend or an improving 30-day recovery, meaningful distance below the 90-day high, and no detected sustained reprint overhang. These are watchlist candidates—not buy instructions; sales depth is not verified.</p><div className="opportunity-grid">{dipCandidates.map((signal) => <OpportunityCard key={"dip-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
+      {spikeExitCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Sell-on-spike exit review</h3><span>{spikeExitCandidates.length} candidates</span></div><p className="market-scope-note">Rapidly appreciating ordinary cards flagged for exit review if held. Price momentum is not proof of transaction volume or an executable bid; do not assume the displayed quote is realizable.</p><div className="opportunity-grid">{spikeExitCandidates.map((signal) => <OpportunityCard key={"exit-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
+      {premiumExitCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Premium collector spike exit review</h3><span>{premiumExitCandidates.length} candidates</span></div><p className="market-scope-note">Premium, showcase and special-treatment printings stay separate from ordinary-card opportunities.</p><div className="opportunity-grid">{premiumExitCandidates.map((signal) => <OpportunityCard key={"premium-exit-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
       {breakoutSignals.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Ordinary-card breakout watch</h3><span>{breakoutSignals.length} candidates · printing-level</span></div><p className="market-scope-note">Percentage-upside research among ordinary printings priced from $0.50 to $20. These scores rank evidence; they are not projected returns.</p><div className="opportunity-grid">{breakoutSignals.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
       {provisionalBreakouts.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Early breakout watch · liquidity unverified</h3><span>{provisionalBreakouts.length} provisional</span></div><p className="market-scope-note">Price momentum is worth monitoring, but transaction depth is not available yet. These are not confirmed liquid opportunities.</p><div className="opportunity-grid">{provisionalBreakouts.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
       {premiumCandidates.length ? <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Premium collector market</h3><span>{premiumCandidates.length} printings</span></div><p className="market-scope-note">Special treatments, promotional and premium printings are ranked separately so collector-market volatility does not crowd out ordinary-card breakouts.</p><div className="opportunity-grid">{premiumCandidates.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div> : null}
