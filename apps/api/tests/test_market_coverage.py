@@ -66,16 +66,16 @@ def test_market_coverage_handles_empty_universe_and_rejects_low_quality_movers()
 
 def test_market_analysis_windows_rotate_without_gaps_or_overlap():
     total = 6500
-    start = date(2026, 12, 23)
+    start = date(2026, 12, 24)
     windows = [
         market_analysis_window(total, start + timedelta(days=offset))
         for offset in range(4)
     ]
 
-    assert [item["offset"] for item in windows] == [0, 2000, 4000, 0]
-    assert [item["window_printings"] for item in windows[:3]] == [2000, 2000, 2500]
+    assert [item["offset"] for item in windows] == [0, 2000, 4000, 6000]
+    assert [item["window_printings"] for item in windows] == [2000, 2000, 2000, 500]
     assert all(item["window_count"] == 4 for item in windows)
-    assert [item["window_index"] for item in windows] == [0, 1, 2, 0]
+    assert [item["window_index"] for item in windows] == [0, 1, 2, 3]
 
 
 def test_market_analysis_window_handles_empty_and_invalid_page_size():
