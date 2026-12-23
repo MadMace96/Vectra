@@ -85,6 +85,8 @@ class CardbaseImportState(Base):
     series_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     point_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(String(1000))
+    audit_status: Mapped[str | None] = mapped_column(String(20))
+    audit_summary: Mapped[dict | None] = mapped_column(JSON)
 
 
 class ExternalPriceObservation(Base):
@@ -150,6 +152,7 @@ class ForecastSnapshotRun(Base):
     selection_policy: Mapped[str] = mapped_column(String(80), nullable=False)
     source_watermark: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(String(1000))
+    selection_audit: Mapped[dict | None] = mapped_column(JSON)
 
     snapshots: Mapped[list["ForecastSnapshot"]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
