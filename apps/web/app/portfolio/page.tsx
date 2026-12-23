@@ -17,7 +17,7 @@ export default function PortfolioPage() {
   const [sellSignals, setSellSignals] = useState<SellSignal[]>([]);
   const [creditAmount, setCreditAmount] = useState("");
   const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");
-  const [walletPromoEligible, setWalletPromoEligible] = useState(false);
+  const [walletPromoEligible, setWalletPromoEligible] = useState(false);\n  const [authenticated, setAuthenticated] = useState(false);\n  const [authReady, setAuthReady] = useState(false);\n  const [accessKey, setAccessKey] = useState("");\n  const [authError, setAuthError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -44,7 +44,40 @@ export default function PortfolioPage() {
       setSellSignals([...(Array.isArray(groups.sell_on_spike) ? groups.sell_on_spike : []), ...(Array.isArray(groups.premium_spike_exit) ? groups.premium_spike_exit : [])]);
     } catch (e) { setError(e instanceof Error ? e.message : "Portfolio unavailable."); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/portfolio/auth", { cache: "no-store" })
+      .then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Private portfolio access is not configured.");
+        if (cancelled) return;
+        setAuthenticated(Boolean(result.authenticated));
+        setAuthReady(true);
+        if (result.authenticated) void load();
+      })
+      .catch(error => {
+        if (cancelled) return;
+        setAuthError(error instanceof Error ? error.message : "Private portfolio access is unavailable.");
+        setAuthReady(true);
+      });
+    return () => { cancelled = true; };
+  }, [load]);
+
+  async function signIn(event: FormEvent) {
+    event.preventDefault(); setAuthError(""); setBusy(true);
+    try {
+      const response = await fetch("/api/portfolio/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accessKey }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not sign in.");
+      setAccessKey(""); setAuthenticated(true); await load();
+    } catch (error) { setAuthError(error instanceof Error ? error.message : "Could not sign in."); }
+    finally { setBusy(false); }
+  }
+
+  async function signOut() {
+    await fetch("/api/portfolio/auth", { method: "DELETE" });
+    setAuthenticated(false); setSummary(null); setLots([]); setTransactions([]); setCreditLedger([]);
+  }
 
   async function addLot(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
@@ -124,8 +157,16 @@ export default function PortfolioPage() {
     finally { setBusy(false); }
   }
 
+  if (!authReady) return <main className="page-shell"><section className="dashboard-section"><p className="helper-text">Checking private portfolio access…</p></section></main>;
+  if (!authenticated) return <main className="page-shell">
+    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a></nav></header>
+    <section className="dashboard-section portfolio-login"><span className="eyebrow">PRIVATE WORKSPACE</span><h1>Speculation portfolio</h1><p className="helper-text">Your trading lots, cost basis, and store-credit balance are private. Sign in with your portfolio access key.</p>
+      {authError ? <p role="alert" className="error-message">{authError}</p> : null}
+      <form className="portfolio-form" onSubmit={signIn}><label>Portfolio access key<input type="password" autoComplete="current-password" required value={accessKey} onChange={e=>setAccessKey(e.target.value)} /></label><button className="primary-button" disabled={busy}>Unlock portfolio</button></form>
+    </section>
+  </main>;
   return <main className="page-shell">
-    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio" aria-current="page">Speculation portfolio</a></nav></header>
+    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio" aria-current="page">Speculation portfolio</a></nav><button type="button" className="secondary-button" onClick={()=>void signOut()}>Lock portfolio</button></header>
     <section className="dashboard-section">
       <div className="dashboard-section-head"><div><span className="eyebrow">CAPITAL COMPOUNDING</span><h1>Speculation portfolio</h1><p className="helper-text">Track every acquisition lot, preserve cost basis, and compare cash exits with deferred store-credit purchasing power.</p></div></div>
       {error ? <p role="alert" className="error-message">{error}</p> : null}
