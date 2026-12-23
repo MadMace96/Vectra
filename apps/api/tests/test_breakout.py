@@ -177,6 +177,17 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertIn("7", sample["actual_changes"])
         self.assertLess(sample["actual_changes"]["7"], 0)
 
+    def test_backtest_cooldowns_prevent_overlapping_horizon_windows(self):
+        start = date(2026, 1, 1)
+        points = [
+            {"date": start + timedelta(days=index), "price": 1.0 * (1.02 ** index)}
+            for index in range(200)
+        ]
+        result = backtest_breakout_series("Steady Momentum Card", points)
+        self.assertLessEqual(result["horizons"]["7"]["evaluated"], 25)
+        self.assertLessEqual(result["horizons"]["30"]["evaluated"], 6)
+        self.assertLessEqual(result["horizons"]["90"]["evaluated"], 2)
+
     def test_printing_level_identity_preserves_distinct_printings(self):
         first = signal(printing_id="print-a", oracle_id="same-oracle")
         second = signal(printing_id="print-b", oracle_id="same-oracle", latest_price=4.0)
