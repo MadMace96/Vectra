@@ -40,7 +40,7 @@ class LotCreate(BaseModel):
     finish: str = Field(default="nonfoil", pattern="^(nonfoil|foil|etched)$")
     quantity: int = Field(gt=0, le=10000)
     acquired_at: datetime | None = None
-    acquisition_type: str = Field(default="cash", pattern="^(cash|store_credit|trade)$")
+    acquisition_type: str = Field(default="cash", pattern="^(cash|store_credit|trade|mixed)$")
     cash_basis: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
     credit_basis: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
     notes: str = Field(default="", max_length=4000)
@@ -172,6 +172,8 @@ def create_lot(payload: LotCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail="Store-credit acquisitions require a positive credit basis.")
     if payload.acquisition_type == "trade" and payload.cash_basis + payload.credit_basis <= 0:
         raise HTTPException(status_code=422, detail="Trades require an assigned incoming cost basis.")
+    if payload.acquisition_type == "mixed" and (payload.cash_basis <= 0 or payload.credit_basis <= 0):
+        raise HTTPException(status_code=422, detail="Mixed acquisitions require positive cash and store-credit basis.")
     lot = PortfolioLot(
         scryfall_id=payload.scryfall_id, card_name=payload.card_name.strip(),
         set_code=payload.set_code, collector_number=payload.collector_number,
@@ -182,7 +184,7 @@ def create_lot(payload: LotCreate, db: Session = Depends(get_db)):
         credit_basis=money(payload.credit_basis), cash_basis_remaining=money(payload.cash_basis),
         credit_basis_remaining=money(payload.credit_basis), notes=payload.notes,
     )
-    if payload.acquisition_type == "store_credit":
+    if payload.acquisition_type in {"store_credit", "mixed"}:
         available_credit = db.scalar(select(func.coalesce(func.sum(StoreCreditEntry.amount), 0))) or Decimal("0")
         if available_credit < payload.credit_basis:
             raise HTTPException(status_code=422, detail="Insufficient store-credit balance for this acquisition.")
