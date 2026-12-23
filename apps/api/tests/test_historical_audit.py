@@ -31,7 +31,7 @@ class HistoricalAuditTests(unittest.TestCase):
             window_days=7, min_move_pct=30, min_start_price=0.25,
         )
         self.assertEqual({item["direction"] for item in moves}, {"spike", "dip"})
-        self.assertEqual({item["price_segment"] for item in moves}, {"under_1"})
+        self.assertEqual({item["price_segment"] for item in moves}, {"under_1", "1_to_5"})
         self.assertEqual(sorted(item["change_pct"] for item in moves), [-40.0, 100.0])
 
     def test_suppresses_overlapping_windows_for_same_printing(self):
