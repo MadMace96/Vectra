@@ -25,7 +25,7 @@ from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import backtest_breakout_series, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
 
@@ -1592,6 +1592,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     for item in signals:
         apply_news_catalysts(item, articles, item["name"], as_of_date, catalyst_priors)
         classify_market_opportunity(item)
+        item["market_segment"] = classify_market_segment(item)
 
     user_tracked_count = int(db.scalar(
         select(func.count()).select_from(TrackedPrinting).where(
