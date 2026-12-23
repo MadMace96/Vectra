@@ -303,6 +303,61 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
 
 
 
+def summarize_breakout_backtests(results: list[dict[str, Any]], printings_considered: int) -> dict[str, Any]:
+    """Pool printing-level walk-forward outcomes without persisting additional history."""
+    horizon_results: dict[str, Any] = {}
+    for horizon in ("7", "30", "90"):
+        rows = [
+            result.get("horizons", {}).get(horizon, {})
+            for result in results
+            if result.get("horizons", {}).get(horizon, {}).get("evaluated", 0) > 0
+        ]
+        total = sum(int(row.get("evaluated") or 0) for row in rows)
+
+        def weighted_share(key: str) -> float | None:
+            if not total:
+                return None
+            weighted = sum(
+                float(row.get(key) or 0.0) * int(row.get("evaluated") or 0)
+                for row in rows
+            )
+            return round(weighted / total, 1)
+
+        weighted_mean = (
+            sum(
+                float(row.get("mean_actual_change_pct") or 0.0) * int(row.get("evaluated") or 0)
+                for row in rows
+            ) / total
+            if total else None
+        )
+        horizon_results[horizon] = {
+            "evaluated": total,
+            "mean_actual_change_pct": round(weighted_mean, 2) if weighted_mean is not None else None,
+            "positive_return_share_pct": weighted_share("positive_return_share_pct"),
+            "double_return_share_pct": weighted_share("double_return_share_pct"),
+            "triple_return_share_pct": weighted_share("triple_return_share_pct"),
+            "five_x_return_share_pct": weighted_share("five_x_return_share_pct"),
+        }
+
+    printings_evaluated = sum(
+        1 for result in results
+        if any(result.get("horizons", {}).get(h, {}).get("evaluated", 0) for h in ("7", "30", "90"))
+    )
+    candidate_observations = sum(int(result.get("candidate_observations") or 0) for result in results)
+    sample_count_90d = horizon_results["90"]["evaluated"]
+    status = "evaluated" if sample_count_90d >= 30 else "building" if any(
+        horizon_results[h]["evaluated"] for h in ("7", "30", "90")
+    ) else "insufficient_data"
+    return {
+        "status": status,
+        "printings_considered": printings_considered,
+        "printings_evaluated": printings_evaluated,
+        "candidate_observations": candidate_observations,
+        "horizons": horizon_results,
+        "method": "Market-wide, printing-level walk-forward baseline. Scores use only prior prices; future prices are used only for realized 7/30/90-day outcomes. This baseline excludes transaction depth, cultural attention, catalysts and historical supply.",
+    }
+
+
 def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | datetime | None = None) -> dict[str, Any]:
     """Score sourced cultural attention separately from verified purchase-demand evidence."""
     now = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
