@@ -92,8 +92,8 @@ def portfolio_summary(db: Session = Depends(get_db)):
     cash_basis = sum((lot.cash_basis_remaining for lot in lots), Decimal("0"))
     credit_basis = sum((lot.credit_basis_remaining for lot in lots), Decimal("0"))
     realized = db.scalars(select(PortfolioTransaction)).all()
-    realized_cash = sum((tx.cash_amount - tx.fee_amount - tx.basis_cash for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
-    realized_credit = sum((tx.credit_amount - tx.basis_credit for tx in realized if tx.transaction_type == "trade_in"), Decimal("0"))
+    realized_cash = sum((tx.cash_amount - tx.fee_amount - tx.basis_cash - tx.basis_credit for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
+    realized_credit = sum((tx.credit_amount - tx.basis_cash - tx.basis_credit for tx in realized if tx.transaction_type == "trade_in"), Decimal("0"))
     return {
         "open_lots": len(lots),
         "cards_remaining": sum(lot.quantity_remaining for lot in lots),
@@ -129,8 +129,15 @@ def create_lot(payload: LotCreate, db: Session = Depends(get_db)):
         credit_basis=money(payload.credit_basis), cash_basis_remaining=money(payload.cash_basis),
         credit_basis_remaining=money(payload.credit_basis), notes=payload.notes,
     )
+    if payload.acquisition_type == "store_credit":
+        available_credit = db.scalar(select(func.coalesce(func.sum(StoreCreditEntry.amount), 0))) or Decimal("0")
+        if available_credit < payload.credit_basis:
+            raise HTTPException(status_code=422, detail="Insufficient store-credit balance for this acquisition.")
     db.add(lot)
     db.flush()
+    if payload.acquisition_type == "store_credit":
+        db.add(StoreCreditEntry(entry_type="debit", amount=-money(payload.credit_basis),
+                                description=f"Store-credit purchase: {lot.quantity_acquired} x {lot.card_name}"))
     db.add(PortfolioTransaction(
         transaction_type="acquisition", card_name=lot.card_name, quantity=payload.quantity,
         lot_id=lot.id, cash_amount=lot.cash_basis, credit_amount=lot.credit_basis,
@@ -182,8 +189,8 @@ def exit_lot(lot_id: int, payload: LotExit, db: Session = Depends(get_db)):
         "remaining_quantity": lot.quantity_remaining, "market_value": market_value,
         "cash_proceeds": proceeds, "store_credit_proceeds": credit_proceeds,
         "allocated_cash_basis": cash_basis, "allocated_credit_basis": credit_basis,
-        "realized_cash_pnl": money(proceeds - cash_basis) if payload.mode == "online_sale" else None,
-        "realized_credit_pnl": money(credit_proceeds - credit_basis) if payload.mode == "trade_in" else None,
+        "realized_cash_pnl": money(proceeds - cash_basis - credit_basis) if payload.mode == "online_sale" else None,
+        "realized_credit_pnl": money(credit_proceeds - cash_basis - credit_basis) if payload.mode == "trade_in" else None,
     }
 
 
