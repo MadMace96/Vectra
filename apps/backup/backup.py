@@ -75,7 +75,10 @@ def make_s3_client():
     )
 
 
-def verify_uploaded_object(client, bucket: str, key: str, expected_sha: str, expected_size: int) -> None:
+def verify_uploaded_object(
+    client, bucket: str, key: str, expected_sha: str, expected_size: int,
+    restore_path: Path | None = None,
+) -> None:
     head = client.head_object(Bucket=bucket, Key=key)
     if int(head.get("ContentLength", -1)) != expected_size:
         raise RuntimeError("Uploaded backup size does not match the local dump.")
@@ -84,19 +87,90 @@ def verify_uploaded_object(client, bucket: str, key: str, expected_sha: str, exp
     digest = hashlib.sha256()
     actual_size = 0
     body = response["Body"]
+    output = restore_path.open("wb") if restore_path else None
     try:
         for chunk in iter(lambda: body.read(8 * 1024 * 1024), b""):
             digest.update(chunk)
             actual_size += len(chunk)
+            if output:
+                output.write(chunk)
     finally:
         body.close()
+        if output:
+            output.close()
 
     if actual_size != expected_size or digest.hexdigest() != expected_sha:
         raise RuntimeError("R2 read-back checksum verification failed; manifest was not published.")
 
 
+def restore_test_dump(dump_path: Path, directory: Path) -> dict[str, int]:
+    """Restore the exact R2 read-back dump into an isolated local PostgreSQL cluster."""
+    data_dir = directory / "restore-data"
+    socket_dir = directory / "restore-socket"
+    data_dir.mkdir()
+    socket_dir.mkdir(mode=0o700)
+    port = "55439"
+    started = False
+
+    def run_checked(command: list[str], label: str) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(command, text=True, capture_output=True, check=False)
+        if result.returncode:
+            detail = (result.stderr or result.stdout)[-3000:]
+            raise RuntimeError(f"Isolated restore {label} failed (exit {result.returncode}): {detail}")
+        return result
+
+    try:
+        run_checked(
+            ["initdb", "-D", str(data_dir), "--username=postgres",
+             "--auth-local=trust", "--auth-host=reject", "--no-instructions"],
+            "initialization",
+        )
+        run_checked(
+            ["pg_ctl", "-D", str(data_dir), "-o",
+             f"-F -c listen_addresses='' -c unix_socket_directories='{socket_dir}' -c port={port}",
+             "-w", "start"],
+            "server startup",
+        )
+        started = True
+        run_checked(
+            ["createdb", "-h", str(socket_dir), "-p", port, "-U", "postgres", "vectra_restore_test"],
+            "database creation",
+        )
+        run_checked(
+            ["pg_restore", "--exit-on-error", "--single-transaction", "--no-owner",
+             "--no-privileges", "-h", str(socket_dir), "-p", port, "-U", "postgres",
+             "--dbname", "vectra_restore_test", str(dump_path)],
+            "pg_restore",
+        )
+        smoke = run_checked(
+            ["psql", "-X", "-A", "-t", "-F", "|", "-h", str(socket_dir), "-p", port,
+             "-U", "postgres", "-d", "vectra_restore_test", "-c",
+             "SELECT (SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'), "
+             "(SELECT count(*) FROM public.external_price_observations), "
+             "(SELECT count(*) FROM public.tracked_printings)"],
+            "smoke query",
+        )
+        values = smoke.stdout.strip().split("|")
+        if len(values) != 3:
+            raise RuntimeError("Isolated restore smoke query returned an unexpected result.")
+        table_count, observation_rows, tracked_printings = (int(value) for value in values)
+        if table_count < 1 or observation_rows < 1 or tracked_printings < 1:
+            raise RuntimeError("Isolated restore completed but key market-history tables were empty.")
+        return {
+            "public_table_count": table_count,
+            "external_price_observation_rows": observation_rows,
+            "tracked_printing_rows": tracked_printings,
+        }
+    finally:
+        if started:
+            subprocess.run(
+                ["pg_ctl", "-D", str(data_dir), "-m", "fast", "-w", "stop"],
+                text=True, capture_output=True, check=False,
+            )
+
+
 def run() -> dict[str, object]:
-    for executable in ("pg_dump", "pg_restore"):
+    for executable in ("pg_dump", "pg_restore", "initdb", "pg_ctl", "createdb", "psql"):
         if not shutil.which(executable):
             raise RuntimeError(f"Required PostgreSQL utility {executable} is not installed.")
 
@@ -159,7 +233,9 @@ def run() -> dict[str, object]:
             str(dump_path), bucket, key,
             ExtraArgs={"ContentType": "application/vnd.postgresql"},
         )
-        verify_uploaded_object(client, bucket, key, checksum, size)
+        readback_path = directory / "r2-readback.dump"
+        verify_uploaded_object(client, bucket, key, checksum, size, restore_path=readback_path)
+        restore_result = restore_test_dump(readback_path, directory)
 
         manifest = {
             "format": "postgresql-custom",
@@ -170,7 +246,8 @@ def run() -> dict[str, object]:
             "sha256": checksum,
             "pg_dump_version": pg_dump_version,
             "read_back_verified": True,
-            "restore_tested": False,
+            "restore_tested": True,
+            "restore_test": restore_result,
         }
         client.put_object(
             Bucket=bucket,
@@ -186,7 +263,8 @@ def run() -> dict[str, object]:
         "bytes": size,
         "sha256": checksum,
         "read_back_verified": True,
-        "restore_tested": False,
+        "restore_tested": True,
+        "restore_test": restore_result,
     }
 
 
