@@ -18,6 +18,44 @@ def _number(value: Any, default: float | None = None) -> float | None:
     return parsed if math.isfinite(parsed) else default
 
 
+def measure_price_data_quality(points: list[dict[str, Any]], as_of: date | datetime | None = None) -> dict[str, Any]:
+    """Measure recency and coverage of the price series without treating observations as sales."""
+    current_day = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
+    valid: list[date] = []
+    for point in points:
+        day = _parse_day(point.get("date"))
+        price = _number(point.get("price"))
+        if day is not None and price is not None and price > 0 and day <= current_day:
+            valid.append(day)
+    if not valid:
+        return {
+            "price_observation_age_days": None,
+            "price_observations_7d": 0,
+            "price_observations_30d": 0,
+            "price_observation_span_30d_days": 0,
+            "price_data_quality_score": 0.0,
+            "price_data_quality_status": "unavailable",
+        }
+    latest = max(valid)
+    age = max(0, (current_day - latest).days)
+    recent7 = [day for day in valid if day >= current_day - timedelta(days=6)]
+    recent30 = [day for day in valid if day >= current_day - timedelta(days=29)]
+    span = (max(recent30) - min(recent30)).days if len(recent30) > 1 else 0
+    recency_score = 100.0 if age <= 1 else 90.0 if age <= 3 else 75.0 if age <= 5 else 60.0 if age <= 7 else 0.0
+    coverage_score = 100.0 if len(recent30) >= 20 else 85.0 if len(recent30) >= 14 else 70.0 if len(recent30) >= 10 else 55.0 if len(recent30) >= 7 else 25.0
+    span_score = 100.0 if span >= 25 else 85.0 if span >= 20 else 65.0 if span >= 14 else 45.0 if span >= 7 else 15.0
+    quality = 0.40 * recency_score + 0.35 * coverage_score + 0.25 * span_score
+    status = "strong" if quality >= 85 else "adequate" if quality >= 65 else "limited"
+    return {
+        "price_observation_age_days": age,
+        "price_observations_7d": len(set(recent7)),
+        "price_observations_30d": len(set(recent30)),
+        "price_observation_span_30d_days": span,
+        "price_data_quality_score": round(quality, 1),
+        "price_data_quality_status": status,
+    }
+
+
 def classify_market_segment(signal: dict[str, Any]) -> str:
     """Separate premium collector printings from ordinary market breakouts."""
     premium_finish_terms = {"foil", "etched", "surge", "textured", "gilded"}
@@ -82,6 +120,15 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
 
     confidence = max(0.0, min(100.0, _number(result.get("confidence_pct"), 0.0) or 0.0))
     raw_score = 0.45 * momentum_score + 0.15 * demand_score + 0.10 * attention_score + 0.15 * supply_score + 0.15 * confidence
+    price_quality = _number(result.get("price_data_quality_score"))
+    if price_quality is None:
+        price_quality = 70.0
+        price_quality_status = "not_measured"
+    else:
+        price_quality = max(0.0, min(100.0, price_quality))
+        price_quality_status = str(result.get("price_data_quality_status") or "measured")
+    # Sparse or stale price history tempers a ranking; it is not a proxy for sales.
+    price_quality_factor = 0.65 + 0.0035 * price_quality
 
     sales_count = _number(result.get("sales_count_30d"))
     if sales_count is None:
@@ -97,7 +144,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     if reprint_risk is None:
         reprint_risk = 65.0 if supply_fresh and (recent_printings or 0) >= 3 else 25.0 if not supply_fresh else 10.0
     reprint_risk = max(0.0, min(100.0, reprint_risk))
-    score = raw_score * liquidity_factor * (1.0 - 0.0035 * reprint_risk)
+    score = raw_score * liquidity_factor * price_quality_factor * (1.0 - 0.0035 * reprint_risk)
     anomalous = bool(result.get("price_spike_anomaly"))
     if anomalous:
         score *= 0.10
@@ -141,6 +188,10 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
             reason += " Verified sales-demand evidence is not connected yet, so it is not credited."
         elif demand_status == "limited":
             reason += " Sales-demand evidence is limited and receives a confidence discount."
+        if price_quality_status == "limited":
+            reason += " Price-history coverage is limited, so the ranking is discounted."
+        elif price_quality_status == "not_measured":
+            reason += " Price-history quality was not separately measured for this signal."
         if attention_status == "limited":
             reason += " Cultural attention evidence is limited."
         elif attention_status == "unavailable":
@@ -159,6 +210,9 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         "breakout_attention_score": round(attention_score, 1),
         "breakout_attention_status": attention_status,
         "breakout_supply_score": round(supply_score, 1),
+        "breakout_price_quality_score": round(price_quality, 1),
+        "breakout_price_quality_status": price_quality_status,
+        "breakout_price_quality_factor": round(price_quality_factor, 3),
         "breakout_reason": reason,
         "breakout_score_note": "Heuristic ranking score only; not a percentage-return forecast or probability of profit.",
     })
