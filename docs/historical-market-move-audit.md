@@ -23,8 +23,9 @@ Parameters are bounded by the API:
 - Detects positive spikes and negative dips separately.
 - Uses the first usable observation on/after the target horizon, with at most
   three days of grace.
-- The summary spike/dip counts describe the returned largest moves and are capped
-  by `max_events`; they are not a census of every price movement.
+- The returned event sample is capped by `max_events` and balanced across price
+  segment/direction buckets; spike/dip counts describe that returned sample, not
+  a census of every price movement.
 - Suppresses overlapping windows for the same printing so a sustained move is
   not counted as many independent opportunities.
 - Segments moves by the starting price: under $1, $1–5, $5–20, $20–100, $100+.
