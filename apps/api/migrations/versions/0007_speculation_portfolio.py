@@ -31,6 +31,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_portfolio_lots_scryfall_id", "portfolio_lots", ["scryfall_id"])
+    op.create_index("ix_portfolio_lots_card_name", "portfolio_lots", ["card_name"])
     op.create_index("ix_portfolio_lots_card_status", "portfolio_lots", ["card_name", "status"])
     op.create_table(
         "portfolio_transactions",
@@ -65,5 +66,6 @@ def downgrade() -> None:
     op.drop_index("ix_portfolio_transactions_transaction_type", table_name="portfolio_transactions")
     op.drop_table("portfolio_transactions")
     op.drop_index("ix_portfolio_lots_card_status", table_name="portfolio_lots")
+    op.drop_index("ix_portfolio_lots_card_name", table_name="portfolio_lots")
     op.drop_index("ix_portfolio_lots_scryfall_id", table_name="portfolio_lots")
     op.drop_table("portfolio_lots")
