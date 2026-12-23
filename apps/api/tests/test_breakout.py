@@ -34,6 +34,7 @@ class BreakoutScoringTests(unittest.TestCase):
         groups = select_breakout_candidates([signal(), premium])
         self.assertEqual(len(groups["ordinary"]), 1)
         self.assertEqual(len(groups["premium"]), 1)
+        self.assertEqual(len(groups["provisional"]), 0)
         self.assertEqual(groups["premium"][0]["market_segment"], "premium_collector")
 
     def test_missing_sales_depth_is_provisional_not_verified(self):
@@ -41,6 +42,9 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(result["breakout_liquidity_status"], "unverified")
         self.assertFalse(result["breakout_eligible"])
         self.assertIn("unverified", result["breakout_reason"])
+        groups = select_breakout_candidates([signal(sales_count_30d=None)])
+        self.assertEqual(len(groups["ordinary"]), 0)
+        self.assertEqual(len(groups["provisional"]), 1)
 
     def test_thin_sales_depth_blocks_promotion(self):
         result = score_breakout_potential(signal(sales_count_30d=2))
