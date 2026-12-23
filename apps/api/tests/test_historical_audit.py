@@ -89,6 +89,46 @@ class HistoricalAuditTests(unittest.TestCase):
         self.assertEqual(moves[0]["start_price"], 5)
         self.assertEqual(moves[0]["finish"], "normal")
 
+    def test_same_day_catalyst_is_not_assumed_to_precede_daily_price_move(self):
+        move = {
+            "printing_id": "card-same-day",
+            "start_date": "2026-06-10",
+            "end_date": "2026-06-17",
+            "direction": "spike",
+            "change_pct": 80,
+            "price_segment": "1_to_5",
+        }
+        event = {
+            "title": "Same-day article",
+            "published_at": "2026-06-10T08:00:00+00:00",
+            "first_seen_at": "2026-06-10T10:00:00+00:00",
+            "matched_printings": [{"scryfall_id": "card-same-day"}],
+        }
+        result = attach_catalyst_evidence([move], [event])
+        self.assertEqual(result[0]["catalyst_status"], "retrospective_leads_only")
+        self.assertEqual(
+            result[0]["catalyst_leads"][0]["evidence_status"],
+            "retrospective_only_not_known_to_vectra",
+        )
+
+    def test_exact_normal_finish_precedes_nonfoil_alias(self):
+        series = {
+            "card": {
+                "name": "Canonical finish",
+                "points": [
+                    {"date": "2026-01-01", "price": 10, "finish": "nonfoil"},
+                    {"date": "2026-01-01", "price": 5, "finish": "normal"},
+                    {"date": "2026-01-08", "price": 7, "finish": "normal"},
+                ],
+            }
+        }
+        moves = detect_historical_price_moves(
+            series, cutoff=self.cutoff, as_of=self.as_of,
+            window_days=7, min_move_pct=30,
+        )
+        self.assertEqual(moves[0]["start_price"], 5)
+        self.assertEqual(moves[0]["finish"], "normal")
+
     def test_catalyst_is_known_only_if_first_seen_before_move(self):
         move = {
             "printing_id": "card-1",
