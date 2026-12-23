@@ -320,7 +320,7 @@ def detect_price_spike_anomaly(points: list[dict[str, Any]], recent_days: int = 
                 reversal_fraction = (spike_price - outcome["price"]) / (spike_price - previous_price)
             else:
                 reversal_fraction = (outcome["price"] - spike_price) / (previous_price - spike_price)
-            if reversal_fraction >= 0.5:
+            if reversal_fraction >= 0.5 - 1e-9:
                 direction = "upward" if upward else "downward"
                 reason = (
                     f"A {direction} one-day move of {move_pct:+.1f}% on {spike['date'].isoformat()} "
