@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, evaluate_market_model, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
+from app.market import MARKET_UNIVERSE_PAGES_PER_QUERY, MARKET_UNIVERSE_QUERIES, RECENT_RELEASE_LOOKBACK_DAYS, _interrupt_stale_market_ingestions, _market_price_history_coverage, _record_market_ingestion_failure, _scryfall_search_total, build_canonical_market_series, build_market_signals_payload, evaluate_market_model, load_catalyst_category_priors, load_price_history_by_printing, summarize_market_evaluations
 from app.models import ExternalPriceObservation, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting
 from app.card_intelligence_models import CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 
@@ -20,8 +20,14 @@ class MarketUniverseCoverageTests(unittest.TestCase):
         for fmt in ("standard", "pioneer", "modern", "legacy", "pauper"):
             self.assertTrue(any(f"legal:{fmt}" in query for query in queries), fmt)
         self.assertTrue(any(item["order"] == "edhrec" for item in MARKET_UNIVERSE_QUERIES))
+        recent = next(item for item in MARKET_UNIVERSE_QUERIES if "$RECENT_RELEASE_CUTOFF" in item["q"])
+        sub_dollar = next(item for item in MARKET_UNIVERSE_QUERIES if "usd<1" in item["q"])
+        self.assertNotIn("usd>=", recent["q"])
+        self.assertEqual(recent["pages"], 6)
+        self.assertEqual(sub_dollar["pages"], 3)
         self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 2)
-        self.assertEqual(len(queries), 9)
+        self.assertEqual(RECENT_RELEASE_LOOKBACK_DAYS, 365)
+        self.assertEqual(len(queries), 10)
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
