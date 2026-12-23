@@ -67,12 +67,13 @@ jobs:
 
 
       - name: Collect bounded YouTube attention for market shortlist
+        continue-on-error: true
+        timeout-minutes: 8
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \
-            --retry 1 --retry-delay 10 \
+          curl --fail-with-body --silent --show-error --max-time 360 \
             -X POST "${API_URL%/}/api/v1/intelligence/youtube/collect-market?limit=10" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
