@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, score_cultural_evidence, select_breakout_candidates
+from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 
 
 def signal(**overrides):
@@ -70,6 +70,34 @@ class BreakoutScoringTests(unittest.TestCase):
         low_risk = score_breakout_potential(signal(reprint_risk_score=5))
         high_risk = score_breakout_potential(signal(reprint_risk_score=90))
         self.assertGreater(low_risk["breakout_potential_score"], high_risk["breakout_potential_score"])
+
+    def test_breakout_backtest_summary_pools_realized_returns_by_horizon(self):
+        results = [
+            {
+                "candidate_observations": 4,
+                "horizons": {
+                    "7": {"evaluated": 2, "mean_actual_change_pct": 10.0, "positive_return_share_pct": 50.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                    "30": {"evaluated": 2, "mean_actual_change_pct": 20.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 50.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                    "90": {"evaluated": 15, "mean_actual_change_pct": 40.0, "positive_return_share_pct": 80.0, "double_return_share_pct": 20.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                },
+            },
+            {
+                "candidate_observations": 3,
+                "horizons": {
+                    "7": {"evaluated": 1, "mean_actual_change_pct": 40.0, "positive_return_share_pct": 100.0, "double_return_share_pct": 100.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                    "30": {"evaluated": 1, "mean_actual_change_pct": -10.0, "positive_return_share_pct": 0.0, "double_return_share_pct": 0.0, "triple_return_share_pct": 0.0, "five_x_return_share_pct": 0.0},
+                    "90": {"evaluated": 15, "mean_actual_change_pct": 60.0, "positive_return_share_pct": 60.0, "double_return_share_pct": 40.0, "triple_return_share_pct": 20.0, "five_x_return_share_pct": 10.0},
+                },
+            },
+        ]
+        result = summarize_breakout_backtests(results, printings_considered=20)
+        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["printings_evaluated"], 2)
+        self.assertEqual(result["candidate_observations"], 7)
+        self.assertEqual(result["horizons"]["7"]["evaluated"], 3)
+        self.assertAlmostEqual(result["horizons"]["7"]["mean_actual_change_pct"], 20.0)
+        self.assertAlmostEqual(result["horizons"]["7"]["positive_return_share_pct"], 66.7)
+        self.assertAlmostEqual(result["horizons"]["90"]["five_x_return_share_pct"], 5.0)
 
     def test_cultural_evidence_scores_recent_fandom_and_collector_attention(self):
         as_of = date(2026, 12, 22)
