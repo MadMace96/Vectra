@@ -138,7 +138,7 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
     """Return separate printing-level ordinary breakout and premium collector lanes."""
     limit = max(1, min(int(per_segment), MAX_BREAKOUT_CANDIDATES))
     buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": [], "provisional": []}
-    seen: set[str] = set()
+    seen: dict[str, set[str]] = {"ordinary": set(), "premium": set(), "provisional": set()}
     for signal in signals:
         scored = score_breakout_potential(signal)
         if scored.get("status") != "forecast":
@@ -152,9 +152,9 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
                 continue
             lane = "provisional"
         identity = str(scored.get("printing_id") or scored.get("name") or "")
-        if not identity or identity in seen:
+        if not identity or identity in seen[lane]:
             continue
-        seen.add(identity)
+        seen[lane].add(identity)
         buckets[lane].append(scored)
     for lane in buckets:
         buckets[lane].sort(
