@@ -1,0 +1,116 @@
+name: Controlled Cardbase historical backfill
+
+# Manual only: a full-year import consumes external API quota and writes price
+# history to the production database. Never run automatically on merge or schedule.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Historical price window to import
+        type: choice
+        options:
+          - "90"
+          - "180"
+          - "365"
+        default: "365"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controlled-cardbase-history-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Validate configuration
+        env:
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+
+      - name: Start controlled historical import
+        id: start
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+          DAYS: ${{ inputs.days }}
+        run: |
+          set -euo pipefail
+          response="$(curl --fail-with-body --silent --show-error \
+            -X POST "${API_URL%/}/api/v1/market/cardbase/import/start?days=$DAYS" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json")"
+          echo "$response" | jq .
+          status="$(echo "$response" | jq -r '.status // empty')"
+          if [ "$status" != "started" ]; then
+            echo "::error::Import did not start (status: ${status:-missing}). No existing job will be joined or interrupted."
+            exit 1
+          fi
+          job_id="$(echo "$response" | jq -r '.job_id // empty')"
+          test -n "$job_id" || (echo "::error::API did not return a job ID" && exit 1)
+          echo "job_id=$job_id" >> "$GITHUB_OUTPUT"
+          echo "Started $DAYS-day Cardbase import as job $job_id."
+
+      - name: Monitor import until completion
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+          JOB_ID: ${{ steps.start.outputs.job_id }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 330); do
+            status_json="$(curl --fail-with-body --silent --show-error \
+              "${API_URL%/}/api/v1/market/cardbase/status" \
+              -H "X-Vectra-Token: $API_TOKEN" \
+              -H "Accept: application/json")"
+            current_job_id="$(echo "$status_json" | jq -r '.latest_job.id // empty')"
+            job_status="$(echo "$status_json" | jq -r '.latest_job.status // empty')"
+            days="$(echo "$status_json" | jq -r '.latest_job.days // empty')"
+            attempted="$(echo "$status_json" | jq -r '.latest_job.attempted_printings // 0')"
+            failed="$(echo "$status_json" | jq -r '.latest_job.failed_printings // 0')"
+            points="$(echo "$status_json" | jq -r '.latest_job.imported_points // 0')"
+            if [ "$current_job_id" != "$JOB_ID" ]; then
+              echo "::error::Latest Cardbase job changed while monitoring; refusing to report another job as ours."
+              exit 1
+            fi
+            echo "Job $JOB_ID | $job_status | days=$days | attempted=$attempted | failed=$failed | points=$points"
+            case "$job_status" in
+              completed)
+                echo "Historical import completed."
+                exit 0
+                ;;
+              completed_with_errors)
+                echo "::warning::Historical import completed with $failed failed printings. Review the Cardbase status endpoint before relying on coverage."
+                exit 0
+                ;;
+              failed)
+                echo "::error::Historical import failed: $(echo "$status_json" | jq -r '.latest_job.error // "no error detail"')"
+                exit 1
+                ;;
+              running)
+                sleep 60
+                ;;
+              *)
+                echo "::error::Unexpected Cardbase job status: ${job_status:-missing}"
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::Timed out monitoring Cardbase job $JOB_ID after 5.5 hours. The database-backed worker can resume from its checkpoints."
+          exit 1
+
+      - name: Capture final history coverage
+        if: always()
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            "${API_URL%/}/api/v1/market/cardbase/status" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json" | jq .
