@@ -45,14 +45,16 @@ MARKET_UNIVERSE_QUERIES = (
     {"q": "game:paper legal:pauper usd>=0.25", "order": "usd", "dir": "desc"},
     # High-end printings where a small percentage move can matter.
     {"q": "game:paper usd>=3", "order": "usd", "dir": "desc"},
-    # Recent releases and newly relevant cards.
-    {"q": "game:paper usd>=1", "order": "released", "dir": "desc"},
-    # Low-priced cards that can become early-stage spike candidates.
-    {"q": "game:paper usd>=0.5", "order": "usd", "dir": "asc"},
+    # Recent releases: no price floor, so newly playable cards and cards
+    # without a posted market price still enter the catalog for monitoring.
+    {"q": "game:paper released:>$RECENT_RELEASE_CUTOFF", "order": "released", "dir": "desc", "pages": 6},
+    # Sub-dollar cards: surface inexpensive Commander-relevant breakout seeds.
+    {"q": "game:paper usd<1", "order": "edhrec", "dir": "desc", "pages": 3},
 )
-# Two pages per query keeps discovery bounded while spreading coverage across
-# Commander, major competitive formats, price tiers, and recent releases.
+# Most lanes stay deliberately bounded; recent releases and sub-dollar
+# Commander cards receive deeper pagination to reduce discovery blind spots.
 MARKET_UNIVERSE_PAGES_PER_QUERY = 2
+RECENT_RELEASE_LOOKBACK_DAYS = 365
 MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v7"
 
 
@@ -91,18 +93,24 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     tagged scope=market unless the printing is already user-tracked.
     """
     discovered: dict[str, dict[str, Any]] = {}
+    catalog_only_ids: set[str] = set()
     errors: list[str] = []
     headers = {
         "User-Agent": "MERX-MTG-Market-Universe/0.1",
         "Accept": "application/json",
     }
     async with httpx.AsyncClient(timeout=35, headers=headers) as client:
+        recent_cutoff = (utc_now().date() - timedelta(days=RECENT_RELEASE_LOOKBACK_DAYS)).isoformat()
         for query in MARKET_UNIVERSE_QUERIES:
-            for page in range(1, MARKET_UNIVERSE_PAGES_PER_QUERY + 1):
+            page_budget = int(query.get("pages", MARKET_UNIVERSE_PAGES_PER_QUERY))
+            query_params = {key: value for key, value in query.items() if key != "pages"}
+            query_params["q"] = query_params["q"].replace("$RECENT_RELEASE_CUTOFF", recent_cutoff)
+            recent_catalog_lane = "$RECENT_RELEASE_CUTOFF" in query["q"]
+            for page in range(1, page_budget + 1):
                 try:
                     response = await client.get(
                         SCRYFALL_SEARCH_URL,
-                        params={**query, "unique": "prints", "page": page},
+                        params={**query_params, "unique": "prints", "page": page},
                     )
                     if response.status_code == 404:
                         break
@@ -111,9 +119,15 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
                     for card in payload.get("data", []):
                         card_id = str(card.get("id") or "")
                         prices = card.get("prices") or {}
-                        if not card_id or not any(prices.get(key) for key in ("usd", "usd_foil", "usd_etched")):
+                        has_market_price = any(prices.get(key) for key in ("usd", "usd_foil", "usd_etched"))
+                        if not card_id or (not has_market_price and not recent_catalog_lane):
                             continue
+                        already_discovered = card_id in discovered
                         discovered[card_id] = card
+                        if has_market_price:
+                            catalog_only_ids.discard(card_id)
+                        elif not already_discovered:
+                            catalog_only_ids.add(card_id)
                     if not payload.get("has_more"):
                         break
                     await asyncio.sleep(0.12)
@@ -124,6 +138,7 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     now = utc_now()
     added = 0
     refreshed = 0
+    catalog_only_added = 0
     # Persist the parent printing rows before inserting intelligence profiles.
     # The API session disables autoflush, and the profile tables have foreign
     # keys to tracked_printings. Without this explicit flush, a bulk discovery
@@ -136,13 +151,15 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
                 name=str(card.get("name") or "Unknown card")[:300],
                 set_code=str(card.get("set") or "")[:20] or None,
                 collector_number=str(card.get("collector_number") or "")[:40] or None,
-                active=True,
+                active=card_id not in catalog_only_ids,
                 scope="market",
                 created_at=now,
                 last_seen_at=now,
             )
             db.add(row)
             added += 1
+            if card_id in catalog_only_ids:
+                catalog_only_added += 1
         else:
             # A printing returned by the global market search is a market candidate
             # even if the user also happens to own it. User ownership is a UI
@@ -151,7 +168,9 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
             row.name = str(card.get("name") or row.name)[:300]
             row.set_code = str(card.get("set") or row.set_code or "")[:20] or None
             row.collector_number = str(card.get("collector_number") or row.collector_number or "")[:40] or None
-            row.active = True
+            # Never deactivate an already-priced printing just because a
+            # recent-catalog result currently has no price for it.
+            row.active = row.active or card_id not in catalog_only_ids
             row.last_seen_at = now
             refreshed += 1
 
@@ -168,13 +187,18 @@ async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     return {
         "status": "partial" if errors else "completed",
         "queries": len(MARKET_UNIVERSE_QUERIES),
-        "pages_per_query": MARKET_UNIVERSE_PAGES_PER_QUERY,
+        "pages_per_query_default": MARKET_UNIVERSE_PAGES_PER_QUERY,
+        "pages_requested": sum(int(query.get("pages", MARKET_UNIVERSE_PAGES_PER_QUERY)) for query in MARKET_UNIVERSE_QUERIES),
+        "recent_release_lookback_days": RECENT_RELEASE_LOOKBACK_DAYS,
         "discovered_printings": len(discovered),
-        "new_market_printings": added,
+        "priced_discovered_printings": len(discovered) - len(catalog_only_ids),
+        "recent_catalog_only_printings": len(catalog_only_ids),
+        "new_market_printings": added - catalog_only_added,
+        "new_catalog_only_printings": catalog_only_added,
         "refreshed_printings": refreshed,
         "gameplay_profiles_updated": gameplay_profiles_updated,
         "errors": errors,
-        "coverage_note": "Bounded Scryfall discovery ranked by EDHREC popularity and reported USD price; this is a growing candidate universe, not an exhaustive catalog of every paper printing.",
+        "coverage_note": "Broad but bounded Scryfall discovery with a rolling 365-day recent-release lane that has no USD price floor, a deeper sub-$1 Commander lane, and separate priced versus catalog-only counts. This is a growing candidate universe, not an exhaustive catalog of every paper printing.",
     }
 
 

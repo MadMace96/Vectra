@@ -182,13 +182,32 @@ export default function Home() {
         const periodData = marketMovers[moverPeriod];
         const key = showPremiumMovers ? (moverDirection === "gainers" ? "premium_gainers" : "premium_losers") : moverDirection;
         const rows = periodData?.[key] || [];
-        return rows.length ? <div className="mover-grid">{rows.map((item) => <article className="mover-card" key={moverPeriod + "-" + key + "-" + (item.printing_id || item.name)}>
-          <img src={cardArt(item)} alt={item.name + " card art"} loading="lazy"/>
-          <div className="mover-card-body"><b>{item.name}</b><span className="mover-card-set">{(item.set_code || "Unknown set").toUpperCase()} · {item.price_finish || "market"}</span>
-            <strong className={moverDirection === "gainers" ? "mover-positive" : "mover-negative"}>{item.mover_change_pct! > 0 ? "+" : ""}{item.mover_change_pct!.toFixed(1)}%</strong>
-            <span>{item.mover_change_usd! > 0 ? "+" : ""}{money(item.mover_change_usd)} over {moverPeriod === "7d" ? "7 days" : moverPeriod === "30d" ? "30 days" : "90 days"}</span>
-            <small>{money(item.mover_start_price)} → {money(item.latest_price)}</small>
-            <small>{item.price_observations_30d ?? 0} observations / 30d · data quality {Math.round(item.price_data_quality_score || 0)}/100</small>
+        return rows.length ? <div className="mover-grid">{rows.map((item) => <article className="mover-card" tabIndex={0} aria-label={item.name + " market mover. Focus or hover for full card and price details."} key={moverPeriod + "-" + key + "-" + (item.printing_id || item.name)}>
+          <div className="mover-card-summary">
+            <img src={cardArt(item)} alt={item.name + " card art"} loading="lazy"/>
+            <div className="mover-card-body"><b>{item.name}</b><span className="mover-card-set">{(item.set_code || "Unknown set").toUpperCase()} · {item.price_finish || "market"}</span>
+              <strong className={moverDirection === "gainers" ? "mover-positive" : "mover-negative"}>{item.mover_change_pct! > 0 ? "+" : ""}{item.mover_change_pct!.toFixed(1)}%</strong>
+              <span>{item.mover_change_usd! > 0 ? "+" : ""}{money(item.mover_change_usd)} over {moverPeriod === "7d" ? "7 days" : moverPeriod === "30d" ? "30 days" : "90 days"}</span>
+              <small>{money(item.mover_start_price)} → {money(item.latest_price)}</small>
+              <small className="mover-expand-hint">Hover or focus to inspect</small>
+            </div>
+          </div>
+          <div className="mover-card-expanded" aria-hidden="true">
+            <img className="mover-expanded-art" src={cardArt(item)} alt="" loading="lazy"/>
+            <div className="mover-expanded-content">
+              <div className="mover-expanded-heading"><div><b>{item.name}</b><small>{(item.set_code || "Unknown set").toUpperCase()} · {item.price_finish || "market"} printing</small></div><strong className={moverDirection === "gainers" ? "mover-positive" : "mover-negative"}>{item.mover_change_pct! > 0 ? "+" : ""}{item.mover_change_pct!.toFixed(1)}%</strong></div>
+              <div className="mover-expanded-current"><span>Current market price</span><b>{money(item.latest_price)}</b><small>{item.mover_change_usd! > 0 ? "+" : ""}{money(item.mover_change_usd)} since {money(item.mover_start_price)} ({moverPeriod === "7d" ? "7-day" : moverPeriod === "30d" ? "30-day" : "90-day"} window)</small></div>
+              <div className="mover-expanded-metrics">
+                <div><span>7 days</span><b className={(item.change_7d_pct ?? 0) >= 0 ? "mover-positive" : "mover-negative"}>{item.change_7d_pct == null ? "—" : (item.change_7d_pct > 0 ? "+" : "") + item.change_7d_pct.toFixed(1) + "%"}</b></div>
+                <div><span>30 days</span><b className={(item.change_30d_pct ?? 0) >= 0 ? "mover-positive" : "mover-negative"}>{item.change_30d_pct == null ? "—" : (item.change_30d_pct > 0 ? "+" : "") + item.change_30d_pct.toFixed(1) + "%"}</b></div>
+                <div><span>90 days</span><b className={(item.change_90d_pct ?? 0) >= 0 ? "mover-positive" : "mover-negative"}>{item.change_90d_pct == null ? "—" : (item.change_90d_pct > 0 ? "+" : "") + item.change_90d_pct.toFixed(1) + "%"}</b></div>
+                <div><span>90-day high</span><b>{money(item.price_high_90d)}</b></div>
+                <div><span>90-day low</span><b>{money(item.price_low_90d)}</b></div>
+                <div><span>Change in dollars</span><b className={moverDirection === "gainers" ? "mover-positive" : "mover-negative"}>{item.mover_change_usd! > 0 ? "+" : ""}{money(item.mover_change_usd)}</b></div>
+              </div>
+              <div className="mover-expanded-footer"><span>{item.price_observations_30d ?? 0} observations / 30d</span><span>Data quality {Math.round(item.price_data_quality_score || 0)}/100</span><span>{item.price_observation_age_days ?? "—"}d since latest observation</span></div>
+              <small className="mover-expanded-note">Historical market-price movement, not a forecast or guaranteed sale price.</small>
+            </div>
           </div>
         </article>)}</div> : <div className="market-lane-empty">No {showPremiumMovers ? "premium collector " : ""}{moverDirection} pass the {moverPeriod} data-quality filters right now. This is intentionally empty rather than ranking unreliable price changes.</div>;
       })()}
