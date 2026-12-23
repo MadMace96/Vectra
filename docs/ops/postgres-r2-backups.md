@@ -2,8 +2,10 @@
 
 ## Scope and safety
 
-The scheduled backup job creates a complete PostgreSQL logical backup using
-`pg_dump` custom format. It is separate from the monthly
+The backup job creates a complete logical backup of the Vectra PostgreSQL
+database using `pg_dump` custom format. PostgreSQL cluster-wide roles and
+server configuration are not part of a per-database `pg_dump`; the restore
+uses the target database owner and intentionally omits source ownership/ACLs. It is separate from the monthly
 `external_price_observations` archive: it includes the whole database schema
 and data, not just price history.
 
@@ -20,8 +22,8 @@ Never print or commit credentials.
 ## Railway service
 
 Create a separate Railway service from this repository with root directory
-`/apps/backup`. Its Dockerfile installs the PostgreSQL client utilities and
-Python S3 client.
+`/apps/backup`. Its Dockerfile is based on the official PostgreSQL 18 image (matching the live
+Railway server) and installs Python plus the S3 client.
 
 The first deployment is deliberately a one-shot run with no cron schedule. This
 lets us verify a complete backup and perform an isolated restore before enabling
