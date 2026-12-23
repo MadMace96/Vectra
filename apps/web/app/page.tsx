@@ -151,13 +151,13 @@ export default function Home() {
   return <main className="shell dashboard-shell">
     <header className="topbar">
       <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a>
-      <nav className="nav"><a href="/" aria-current="page">Dashboard</a><a href="/collection">My collection</a><a href="/decks">My decks</a></nav>
+      <nav className="nav"><a href="/" aria-current="page">Dashboard</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a></nav>
       <span className="status">Market intelligence</span>
     </header>
 
     <section className="dashboard-hero market-hero">
       <div><div className="eyebrow">Market overview</div><h1>Know the market.<br/><span>Spot the move.</span></h1>
-        <div className="dashboard-actions"><a className="primary-button" href="/collection">My collection</a><a className="secondary-button" href="/decks">My decks</a></div>
+        <div className="dashboard-actions"><a className="primary-button" href="/collection">My collection</a><a className="secondary-button" href="/decks">My decks</a><a className="secondary-button" href="/portfolio">Portfolio</a></div>
       </div>
       <div className="market-hero-stats">
         <div><b>{evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20 && evaluation.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "Building"}</b><span>Historical direction hit rate</span></div>
