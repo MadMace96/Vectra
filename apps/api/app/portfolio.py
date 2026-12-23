@@ -61,6 +61,17 @@ class LotExit(BaseModel):
     notes: str = Field(default="", max_length=2000)
 
 
+class DirectTradeRequest(BaseModel):
+    outgoing_quantity: int = Field(gt=0, le=10000)
+    incoming_card_name: str = Field(min_length=1, max_length=300)
+    incoming_scryfall_id: str | None = None
+    incoming_set_code: str | None = Field(default=None, max_length=20)
+    incoming_quantity: int = Field(gt=0, le=10000)
+    outgoing_market_value_per_card: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    incoming_finish: str = Field(default="nonfoil", pattern="^(nonfoil|foil|etched)$")
+    notes: str = Field(default="", max_length=2000)
+
+
 class CreditAdjustment(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     description: str = Field(min_length=1, max_length=500)
@@ -223,6 +234,54 @@ def exit_lot(lot_id: int, payload: LotExit, db: Session = Depends(get_db)):
         "allocated_cash_basis": cash_basis, "allocated_credit_basis": credit_basis,
         "realized_cash_pnl": money(proceeds - cash_basis - credit_basis) if payload.mode == "online_sale" else None,
         "realized_credit_pnl": money(credit_proceeds - cash_basis - credit_basis) if payload.mode == "trade_in" else None,
+    }
+
+
+@router.post("/lots/{lot_id}/direct-trade", dependencies=[Depends(require_portfolio_token)])
+def direct_trade(lot_id: int, payload: DirectTradeRequest, db: Session = Depends(get_db)):
+    lot = db.scalar(select(PortfolioLot).where(PortfolioLot.id == lot_id).with_for_update())
+    if lot is None:
+        raise HTTPException(status_code=404, detail="Acquisition lot not found.")
+    if payload.outgoing_quantity > lot.quantity_remaining:
+        raise HTTPException(status_code=422, detail="Trade quantity exceeds the remaining lot quantity.")
+    ratio = Decimal(payload.outgoing_quantity) / Decimal(lot.quantity_remaining)
+    cash_basis = money(lot.cash_basis_remaining * ratio)
+    credit_basis = money(lot.credit_basis_remaining * ratio)
+    market_value = money(payload.outgoing_market_value_per_card * payload.outgoing_quantity)
+    lot.quantity_remaining -= payload.outgoing_quantity
+    lot.cash_basis_remaining = money(lot.cash_basis_remaining - cash_basis)
+    lot.credit_basis_remaining = money(lot.credit_basis_remaining - credit_basis)
+    if lot.quantity_remaining == 0:
+        lot.status = "closed"
+    incoming = PortfolioLot(
+        scryfall_id=payload.incoming_scryfall_id, card_name=payload.incoming_card_name.strip(),
+        set_code=payload.incoming_set_code, finish=payload.incoming_finish,
+        quantity_acquired=payload.incoming_quantity, quantity_remaining=payload.incoming_quantity,
+        acquisition_type="trade", cash_basis=cash_basis, credit_basis=credit_basis,
+        cash_basis_remaining=cash_basis, credit_basis_remaining=credit_basis,
+        notes=payload.notes or ("Basis carried from trade of " + str(payload.outgoing_quantity) + " x " + lot.card_name + "."),
+    )
+    db.add(incoming)
+    db.flush()
+    tx = PortfolioTransaction(
+        transaction_type="direct_trade", card_name=lot.card_name, quantity=payload.outgoing_quantity,
+        lot_id=lot.id, market_value=market_value, basis_cash=cash_basis,
+        basis_credit=credit_basis, notes="Traded for " + str(payload.incoming_quantity) + " x " + incoming.card_name + ". " + payload.notes,
+    )
+    db.add(tx)
+    db.add(PortfolioTransaction(
+        transaction_type="trade_acquisition", card_name=incoming.card_name, quantity=payload.incoming_quantity,
+        lot_id=incoming.id, market_value=market_value, basis_cash=cash_basis,
+        basis_credit=credit_basis, notes="Basis carried forward from lot #" + str(lot.id) + ".",
+    ))
+    db.commit()
+    return {
+        "outgoing_lot_id": lot.id, "incoming_lot_id": incoming.id,
+        "outgoing_card": lot.card_name, "incoming_card": incoming.card_name,
+        "outgoing_quantity": payload.outgoing_quantity, "incoming_quantity": payload.incoming_quantity,
+        "market_value_transferred": market_value, "cash_basis_transferred": cash_basis,
+        "credit_basis_transferred": credit_basis, "realized_pnl": Decimal("0.00"),
+        "note": "No gain is realized at the trade itself; the outgoing cost basis carries into the incoming lot.",
     }
 
 
