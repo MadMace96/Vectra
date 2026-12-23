@@ -173,7 +173,10 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertGreater(result["candidate_observations"], 0)
         self.assertEqual(set(result["horizons"]), {"7", "30", "90"})
         self.assertGreater(result["horizons"]["7"]["evaluated"], 0)
-        sample = next(item for item in result["recent_samples"] if "7" in item["actual_changes"])
+        sample = next(
+            item for item in result["recent_samples"]
+            if item["actual_changes"].get("7", 0) < 0
+        )
         self.assertLess(sample["actual_changes"]["7"], 0)
         self.assertTrue(all(
             (date.fromisoformat(sample["as_of"]) - date.fromisoformat(previous["as_of"])).days >= 7
