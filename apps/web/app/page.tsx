@@ -157,7 +157,7 @@ export default function Home() {
 
     <section className="dashboard-hero market-hero">
       <div><div className="eyebrow">Market overview</div><h1>Know the market.<br/><span>Spot the move.</span></h1>
-        <div className="dashboard-actions"><a className="primary-button" href="/collection">My collection</a><a className="secondary-button" href="/decks">My decks</a><a className="secondary-button" href="/portfolio">Portfolio</a><a className="secondary-button" href="/portfolio">Portfolio</a></div>
+        <div className="dashboard-actions"><a className="primary-button" href="/collection">My collection</a><a className="secondary-button" href="/decks">My decks</a><a className="secondary-button" href="/portfolio">Portfolio</a></div>
       </div>
       <div className="market-hero-stats">
         <div><b>{evaluation && evaluation.evaluated_forecasts >= 30 && (evaluation.directional_samples || 0) >= 20 && evaluation.directional_accuracy_pct != null ? evaluation.directional_accuracy_pct + "%" : "Building"}</b><span>Historical direction hit rate</span></div>
