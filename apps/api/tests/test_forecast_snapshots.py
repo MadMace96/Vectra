@@ -589,5 +589,46 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(group["rank_outcomes"][0]["rank_band"], "1-5")
 
 
+    def test_market_mover_only_snapshots_are_excluded_from_forecast_accuracy(self):
+        snapshot_date = date(2026, 10, 1)
+        captured_at = datetime(2026, 10, 1, 12, tzinfo=timezone.utc)
+        run = ForecastSnapshotRun(
+            snapshot_date=snapshot_date,
+            model_version=MARKET_FORECAST_MODEL_VERSION,
+            horizon_days=30,
+            started_at=captured_at,
+            finished_at=captured_at,
+            status="completed",
+            tracked_count=1,
+            forecast_ready_count=0,
+            snapshot_count=1,
+            selection_policy="forecast_shortlist_plus_7_30_90d_market_movers",
+        )
+        self.db.add(run)
+        self.db.flush()
+        self.db.add(ForecastSnapshot(
+            run_id=run.id,
+            scryfall_id=self.printing_ids[0],
+            snapshot_at=captured_at,
+            as_of=snapshot_date,
+            price_finish="normal",
+            latest_price=Decimal("10"),
+            projected_price=Decimal("10"),
+            projected_change_pct=Decimal("0"),
+            confidence_pct=0,
+            signal="market_mover",
+            feature_snapshot={"snapshot_kind": "market_mover", "market_mover_entries": []},
+            forecast_payload={},
+        ))
+        self.db.commit()
+
+        with patch("app.market.utc_now", return_value=datetime(2026, 12, 23, 12, tzinfo=timezone.utc)):
+            result = get_forecast_snapshot_evaluation(limit_runs=90, db=self.db)
+
+        self.assertEqual(result["status"], "warming_up")
+        self.assertEqual(result["snapshots_considered"], 0)
+        self.assertEqual(result["evaluated"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
