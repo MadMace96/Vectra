@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from datetime import date, datetime, timedelta
+from statistics import mean, median
 from typing import Any
 
 ORDINARY_BREAKOUT_MIN_PRICE = 0.50
@@ -66,6 +68,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     acceleration = change7 - change30 / 4.0
     momentum_score = max(0.0, min(100.0, 1.8 * max(change7, 0.0) + 0.55 * max(change30, 0.0) + 0.8 * max(acceleration, 0.0)))
     demand_score = _number(result.get("demand_acceleration_score"))
+    demand_status = "available" if demand_score is not None else "unavailable"
     demand_score = max(0.0, min(100.0, demand_score)) if demand_score is not None else 0.0
 
     recent_printings = _number(result.get("recent_printings_365d"))
@@ -116,6 +119,8 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         reason = "Price momentum is present, but supply data is not fresh enough to assess reprint pressure."
     else:
         reason = "Ranked on percentage momentum, acceleration, supply context, confidence, liquidity, and reprint risk."
+        if demand_status == "unavailable":
+            reason += " Demand-acceleration evidence is not connected yet, so it is not credited."
 
     result.update({
         "breakout_potential_score": round(score, 2),
@@ -125,6 +130,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         "breakout_reprint_risk_score": round(reprint_risk, 1),
         "breakout_momentum_score": round(momentum_score, 1),
         "breakout_demand_score": round(demand_score, 1),
+        "breakout_demand_status": demand_status,
         "breakout_supply_score": round(supply_score, 1),
         "breakout_reason": reason,
         "breakout_score_note": "Heuristic ranking score only; not a percentage-return forecast or probability of profit.",
@@ -161,3 +167,126 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
         )
         buckets[lane] = buckets[lane][:limit]
     return buckets
+
+
+
+def _parse_day(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    Walk forward over a printing's own history and measure 7/30/90-day returns
+    after price-only breakout scores. Features are restricted to observations
+    on or before each as-of date; future points are used only as outcomes.
+    """
+    grouped: dict[date, list[float]] = {}
+    for point in points:
+        day = _parse_day(point.get("date"))
+        price = _number(point.get("price"))
+        if day is not None and price is not None and price > 0:
+            grouped.setdefault(day, []).append(price)
+    clean = [{"date": day, "price": median(values)} for day, values in sorted(grouped.items())]
+    if len(clean) < 31:
+        return {
+            "name": name,
+            "status": "insufficient_data",
+            "candidate_observations": 0,
+            "horizons": {},
+            "reason": "At least 31 distinct daily observations are required for a 30-day momentum anchor.",
+        }
+
+    horizon_tolerances = {7: 2, 30: 7, 90: 7}
+    samples: dict[int, list[dict[str, Any]]] = {7: [], 30: [], 90: []}
+    candidate_observations = 0
+    recent_samples: list[dict[str, Any]] = []
+
+    for index, current in enumerate(clean):
+        as_of = current["date"]
+        current_price = current["price"]
+        anchor_prices: dict[int, float | None] = {}
+        for lookback, tolerance in ((7, 3), (30, 7)):
+            target = as_of - timedelta(days=lookback)
+            anchor = next(
+                (item for item in reversed(clean[:index + 1]) if item["date"] <= target),
+                None,
+            )
+            anchor_prices[lookback] = (
+                anchor["price"]
+                if anchor is not None and (target - anchor["date"]).days <= tolerance
+                else None
+            )
+        if anchor_prices[7] is None or anchor_prices[30] is None:
+            continue
+
+        change7 = (current_price / anchor_prices[7] - 1.0) * 100.0
+        change30 = (current_price / anchor_prices[30] - 1.0) * 100.0
+        scored = score_breakout_potential({
+            "status": "forecast",
+            "name": name,
+            "printing_id": name,
+            "latest_price": current_price,
+            "change_7d_pct": change7,
+            "change_30d_pct": change30,
+            "confidence_pct": 50,
+            "supply_data_fresh": False,
+            "sales_count_30d": None,
+        })
+        if scored.get("market_segment") != "ordinary" or scored.get("breakout_potential_score", 0) < 25:
+            continue
+        candidate_observations += 1
+        sample = {
+            "as_of": as_of.isoformat(),
+            "as_of_price": round(current_price, 4),
+            "breakout_score": scored["breakout_potential_score"],
+            "actual_changes": {},
+        }
+        for horizon, tolerance in horizon_tolerances.items():
+            target = as_of + timedelta(days=horizon)
+            outcome = next(
+                (item for item in clean[index + 1:] if target <= item["date"] <= target + timedelta(days=tolerance)),
+                None,
+            )
+            if outcome is None:
+                continue
+            actual = (outcome["price"] / current_price - 1.0) * 100.0
+            samples[horizon].append({
+                "as_of": as_of.isoformat(),
+                "score": scored["breakout_potential_score"],
+                "actual_change_pct": actual,
+                "actual_horizon_days": (outcome["date"] - as_of).days,
+            })
+            sample["actual_changes"][str(horizon)] = round(actual, 2)
+        recent_samples.append(sample)
+
+    horizon_results: dict[str, Any] = {}
+    for horizon, values in samples.items():
+        actuals = [item["actual_change_pct"] for item in values]
+        horizon_results[str(horizon)] = {
+            "evaluated": len(values),
+            "mean_actual_change_pct": round(mean(actuals), 2) if actuals else None,
+            "median_actual_change_pct": round(median(actuals), 2) if actuals else None,
+            "positive_return_share_pct": round(sum(value > 0 for value in actuals) / len(actuals) * 100, 1) if actuals else None,
+            "double_return_share_pct": round(sum(value >= 100 for value in actuals) / len(actuals) * 100, 1) if actuals else None,
+            "triple_return_share_pct": round(sum(value >= 200 for value in actuals) / len(actuals) * 100, 1) if actuals else None,
+            "five_x_return_share_pct": round(sum(value >= 400 for value in actuals) / len(actuals) * 100, 1) if actuals else None,
+        }
+
+    evaluated = sum(len(values) for values in samples.values())
+    return {
+        "name": name,
+        "status": "evaluated" if evaluated else "awaiting_outcomes",
+        "candidate_observations": candidate_observations,
+        "horizons": horizon_results,
+        "recent_samples": recent_samples[-10:],
+        "method": "Walk-forward price-only breakout heuristic. Each score uses only price observations available on or before its as-of date. Returns are realized 7/30/90-day outcomes, not predictions. Sales depth, catalysts and supply history are not reconstructed unless present in historical inputs.",
+    }
