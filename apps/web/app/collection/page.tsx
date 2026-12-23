@@ -359,7 +359,7 @@ export default function CollectionPage() {
         return <div className="price-history-bar-wrap" key={point.date} title={point.date + ": " + (value == null ? "unavailable" : "$" + value.toFixed(2))}><i style={{height: height + "%"}} /></div>;
       })}</div>
       <div className="price-history-summary"><span>{points[0].date} · ${first?.toFixed(2) || "—"}</span><b className={change == null ? "" : change >= 0 ? "price-up" : "price-down"}>{change == null ? "Not enough data" : (change >= 0 ? "+" : "") + change.toFixed(1) + "% over sampled period"}</b><span>{points[points.length - 1].date} · ${last?.toFixed(2) || "—"}</span></div>
-    </> : <p className="helper-text">No history yet. Refresh market prices to save today’s first price point. Vectra records one point per day when this collection is opened or refreshed.</p>;
+    </> : <p className="helper-text">No history yet. Daily market history will appear as new observations are collected.</p>;
   })()}
 </section></div></div>
         <div className="printing-list-head"><h3>Available printings</h3><span>{printingLoading?"Loading versions…":`${printings.length} versions`}</span></div>
