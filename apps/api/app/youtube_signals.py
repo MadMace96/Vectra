@@ -69,7 +69,7 @@ async def collect_youtube_attention(db: Session, oracle_id: str, days: int = 30)
                 "part": "snippet",
                 "q": f'"{profile.name}" MTG',
                 "type": "video",
-                "maxResults": 25,
+                "maxResults": 10,
                 "order": "date",
                 "publishedAfter": published_after,
                 "relevanceLanguage": "en",
