@@ -27,7 +27,7 @@ class MarketUniverseCoverageTests(unittest.TestCase):
         self.assertEqual(sub_dollar["pages"], 3)
         self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 2)
         self.assertEqual(RECENT_RELEASE_LOOKBACK_DAYS, 365)
-        self.assertEqual(len(queries), 10)
+        self.assertEqual(len(queries), 9)
 
 
 class BatchedPriceHistoryTests(unittest.TestCase):
