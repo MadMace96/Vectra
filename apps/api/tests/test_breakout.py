@@ -24,6 +24,7 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(result["breakout_liquidity_status"], "supported")
         self.assertIn("not a percentage-return forecast", result["breakout_score_note"])
         self.assertEqual(result["breakout_demand_status"], "unavailable")
+        self.assertEqual(result["breakout_attention_status"], "unavailable")
 
     def test_high_price_ordinary_card_is_outside_primary_breakout_band(self):
         result = score_breakout_potential(signal(latest_price=75.0))
@@ -78,11 +79,11 @@ class BreakoutScoringTests(unittest.TestCase):
             {"source": "news", "published_at": as_of - timedelta(days=14), "mention_count": 2, "engagement_count": 10, "sentiment": 0.2, "evidence_confidence": 0.7},
         ]
         result = score_cultural_evidence(evidence, as_of)
-        self.assertEqual(result["demand_evidence_status"], "verified")
-        self.assertEqual(result["demand_source_count_30d"], 3)
-        self.assertEqual(result["demand_mentions_7d"], 20)
-        self.assertGreater(result["demand_acceleration_score"], 0)
-        self.assertGreater(result["demand_acceleration_pct"], 0)
+        self.assertEqual(result["cultural_evidence_status"], "verified")
+        self.assertEqual(result["cultural_source_count_30d"], 3)
+        self.assertEqual(result["cultural_mentions_7d"], 20)
+        self.assertGreater(result["cultural_attention_score"], 0)
+        self.assertGreater(result["cultural_acceleration_pct"], 0)
 
     def test_no_cultural_evidence_does_not_invent_demand_score(self):
         result = score_cultural_evidence([], date(2026, 12, 22))
