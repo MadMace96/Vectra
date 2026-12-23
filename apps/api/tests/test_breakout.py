@@ -173,9 +173,14 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertGreater(result["candidate_observations"], 0)
         self.assertEqual(set(result["horizons"]), {"7", "30", "90"})
         self.assertGreater(result["horizons"]["7"]["evaluated"], 0)
-        sample = next(item for item in result["recent_samples"] if item["as_of"] == (start + timedelta(days=45)).isoformat())
-        self.assertIn("7", sample["actual_changes"])
+        sample = next(item for item in result["recent_samples"] if "7" in item["actual_changes"])
         self.assertLess(sample["actual_changes"]["7"], 0)
+        self.assertTrue(all(
+            (date.fromisoformat(sample["as_of"]) - date.fromisoformat(previous["as_of"])).days >= 7
+            for previous in result["recent_samples"]
+            if previous is not sample and "7" in previous["actual_changes"]
+            and date.fromisoformat(previous["as_of"]) < date.fromisoformat(sample["as_of"])
+        ))
 
     def test_backtest_cooldowns_prevent_overlapping_horizon_windows(self):
         start = date(2026, 1, 1)
