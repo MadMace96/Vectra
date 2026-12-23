@@ -20,6 +20,10 @@ def money(value: Decimal) -> Decimal:
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def realized_cash_return(net_proceeds: Decimal, cash_basis: Decimal, credit_basis: Decimal) -> Decimal:
+    return money(net_proceeds - cash_basis - credit_basis)
+
+
 def require_portfolio_token(x_vectra_token: str | None = Header(default=None, alias="X-Vectra-Token")) -> None:
     expected = os.getenv("VECTRA_API_TOKEN")
     if not expected:
@@ -104,7 +108,7 @@ def portfolio_summary(db: Session = Depends(get_db)):
     cash_basis = sum((lot.cash_basis_remaining for lot in lots), Decimal("0"))
     credit_basis = sum((lot.credit_basis_remaining for lot in lots), Decimal("0"))
     realized = db.scalars(select(PortfolioTransaction)).all()
-    realized_cash = sum((tx.cash_amount - tx.fee_amount - tx.basis_cash - tx.basis_credit for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
+    realized_cash = sum((realized_cash_return(tx.cash_amount, tx.basis_cash, tx.basis_credit) for tx in realized if tx.transaction_type == "online_sale"), Decimal("0"))
     realized_credit = sum((tx.credit_amount - tx.basis_cash - tx.basis_credit for tx in realized if tx.transaction_type == "trade_in"), Decimal("0"))
     return {
         "open_lots": len(lots),
@@ -232,7 +236,7 @@ def exit_lot(lot_id: int, payload: LotExit, db: Session = Depends(get_db)):
         "remaining_quantity": lot.quantity_remaining, "market_value": market_value,
         "cash_proceeds": proceeds, "store_credit_proceeds": credit_proceeds,
         "allocated_cash_basis": cash_basis, "allocated_credit_basis": credit_basis,
-        "realized_cash_pnl": money(proceeds - cash_basis - credit_basis) if payload.mode == "online_sale" else None,
+        "realized_cash_pnl": realized_cash_return(proceeds, cash_basis, credit_basis) if payload.mode == "online_sale" else None,
         "realized_credit_pnl": money(credit_proceeds - cash_basis - credit_basis) if payload.mode == "trade_in" else None,
     }
 
