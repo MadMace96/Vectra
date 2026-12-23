@@ -66,7 +66,7 @@ class BackupUtilityTests(unittest.TestCase):
 
     def test_r2_readback_rejects_checksum_mismatch(self):
         payload = b"wrong-backup"
-        client = unittest.mock.Mock()
+        client = Mock()
         client.head_object.return_value = {"ContentLength": len(payload)}
         client.get_object.return_value = {"Body": BytesIO(payload)}
 
