@@ -16,7 +16,7 @@ export default function PortfolioPage() {
   const [creditLedger, setCreditLedger] = useState<LedgerRow[]>([]);
   const [sellSignals, setSellSignals] = useState<SellSignal[]>([]);
   const [creditAmount, setCreditAmount] = useState("");
-  const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");
+  const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");\n  const [walletPromoEligible, setWalletPromoEligible] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -119,7 +119,7 @@ export default function PortfolioPage() {
       <div className="dashboard-section-head"><div><span className="eyebrow">CAPITAL COMPOUNDING</span><h1>Speculation portfolio</h1><p className="helper-text">Track every acquisition lot, preserve cost basis, and compare cash exits with deferred store-credit purchasing power.</p></div></div>
       {error ? <p role="alert" className="error-message">{error}</p> : null}
       <div className="collection-value-overview">
-        <div className="collection-value-total"><span>Store credit balance</span><strong>{money(summary?.store_credit_balance)}</strong></div>
+        <div className="collection-value-total"><span>Store credit balance</span><strong>{money(summary?.store_credit_balance)}</strong><label className="portfolio-checkbox"><input type="checkbox" checked={walletPromoEligible} onChange={e=>setWalletPromoEligible(e.target.checked)}/> 15% singles sale active and credit eligible</label><small>Available buying power: {money((summary?.store_credit_balance || 0) * (walletPromoEligible ? 1 / 0.85 : 1))} · not cash</small></div>
         <div className="collection-value-metric"><span>Open lots</span><strong>{summary?.open_lots ?? "—"}</strong></div>
         <div className="collection-value-metric"><span>Cards remaining</span><strong>{summary?.cards_remaining ?? "—"}</strong></div>
         <div className="collection-value-metric"><span>Cash basis remaining</span><strong>{money(summary?.cash_basis_remaining)}</strong></div>
