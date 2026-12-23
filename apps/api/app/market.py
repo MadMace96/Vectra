@@ -86,6 +86,54 @@ def decimal_price(value: Any) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
 
+def summarize_market_coverage(total_market_printings: int, analyzed_signals: list[dict[str, Any]], forecasts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Expose the actual breadth and price-quality gates behind Market Movers."""
+    analyzed = len(analyzed_signals)
+    with_price = sum(1 for item in analyzed_signals if item.get("latest_price") is not None)
+    fresh = sum(
+        1 for item in analyzed_signals
+        if item.get("price_observation_age_days") is not None
+        and int(item.get("price_observation_age_days") or 0) <= 3
+    )
+    quality_pass = sum(1 for item in analyzed_signals if float(item.get("price_data_quality_score") or 0) >= 65)
+    anomaly_free = sum(1 for item in analyzed_signals if not item.get("price_spike_anomaly"))
+    eligible = {
+        "7d": 0,
+        "30d": 0,
+        "90d": 0,
+    }
+    for item in forecasts:
+        if item.get("latest_price") is None:
+            continue
+        if int(item.get("price_observation_age_days") or 0) > 3:
+            continue
+        if float(item.get("price_data_quality_score") or 0) < 65 or item.get("price_spike_anomaly"):
+            continue
+        if item.get("change_7d_pct") is not None and int(item.get("price_observations_7d") or 0) >= 3:
+            eligible["7d"] += 1
+        if item.get("change_30d_pct") is not None and int(item.get("price_observations_30d") or 0) >= 7:
+            eligible["30d"] += 1
+        if (item.get("change_90d_pct") is not None
+                and int(item.get("price_observations_30d") or 0) >= 15
+                and int(item.get("history_days") or 0) >= 80):
+            eligible["90d"] += 1
+    return {
+        "total_active_market_printings": int(total_market_printings),
+        "analyzed_printings": analyzed,
+        "not_yet_analyzed_printings": max(0, int(total_market_printings) - analyzed),
+        "universe_coverage_pct": round(analyzed / total_market_printings * 100, 1) if total_market_printings else 100.0,
+        "printings_with_price_history": with_price,
+        "printings_with_fresh_price": fresh,
+        "printings_passing_quality_floor": quality_pass,
+        "printings_without_spike_anomaly": anomaly_free,
+        "forecast_ready_printings": len(forecasts),
+        "market_mover_eligible_by_period": eligible,
+        "analysis_limit": 2000,
+        "price_observation_granularity": "daily",
+        "hourly_refresh_explanation": "Hourly ingestion refreshes the current day's price row; it does not create 24 independent daily observations. Market Movers change when the upstream price value changes or a card crosses an eligibility/ranking threshold.",
+    }
+
+
 async def sync_global_market_universe(db: Session) -> dict[str, Any]:
     """
     Discover a bounded, market-wide candidate universe from Scryfall.
@@ -1508,6 +1556,12 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     # latest usable price. Keep an extra week so a briefly stale feed does not
     # silently disable that comparison.
     cutoff = as_of_date - timedelta(days=max(int(days), 90) + 7)
+    total_market_printings = int(db.scalar(
+        select(func.count()).select_from(TrackedPrinting).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "market",
+        )
+    ) or 0)
     tracked = list(db.scalars(
         select(TrackedPrinting)
         .where(
@@ -1625,6 +1679,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         )
     ) or 0)
     forecasts = [item for item in signals if item.get("status") == "forecast"]
+    market_coverage = summarize_market_coverage(total_market_printings, signals, forecasts)
     insufficient_reasons: dict[str, int] = {}
     for item in signals:
         if item.get("status") != "forecast":
@@ -1689,7 +1744,8 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "horizon_days": 30,
         "tracked": len(tracked),
         "user_tracked": user_tracked_count,
-        "market_universe": sum(1 for item in tracked if item.scope == "market"),
+        "market_universe": total_market_printings,
+        "market_coverage": market_coverage,
         "forecast_ready": len(forecasts),
         "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout, premium-collector, buy-the-dip recovery, and sell-on-spike exit-review lanes; all strategy scores are watchlist heuristics, not trade instructions or return forecasts",
         "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium), "buy_the_dip": len(trade_watchlists["buy_the_dip"]), "sell_on_spike": len(trade_watchlists["sell_on_spike"]), "premium_spike_exit": len(trade_watchlists["premium_spike_exit"])},
