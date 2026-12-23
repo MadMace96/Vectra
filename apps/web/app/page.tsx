@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 type Printing = { id?: string; set_name?: string; prices?: { usd?: string | null; usd_foil?: string | null; usd_etched?: string | null } };
 type OwnedCard = { name: string; quantity: number; printing?: Printing };
 type MarketSignal = {
-  name: string; status: string; signal?: string; printing_id?: string; set_code?: string;
+  name: string; status: string; signal?: string; printing_id?: string; set_code?: string; price_finish?: string | null;
   latest_price?: number; projected_price?: number; projected_change_pct?: number;
   change_7d_pct?: number | null; change_30d_pct?: number | null; change_90d_pct?: number | null; confidence_pct?: number;
   price_high_90d?: number | null; price_low_90d?: number | null; drawdown_from_90d_high_pct?: number | null;
