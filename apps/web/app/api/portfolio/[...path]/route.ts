@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { PORTFOLIO_COOKIE, verifyPortfolioSession } from "@/lib/portfolio-auth";
 
 export const runtime = "nodejs";
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  if (!verifyPortfolioSession(request.cookies.get(PORTFOLIO_COOKIE)?.value)) {
+    return NextResponse.json({ error: "Sign in to access your private speculation portfolio." }, { status: 401 });
+  }
   const apiUrl = process.env.VECTRA_API_URL;
   const token = process.env.VECTRA_API_TOKEN;
   if (!apiUrl || !token) return NextResponse.json({ error: "Portfolio service is not connected." }, { status: 503 });
