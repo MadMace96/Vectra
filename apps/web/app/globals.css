@@ -503,3 +503,5 @@
 .collection-value-actions{display:flex;justify-content:flex-end}
 @media(max-width:900px){.collection-value-overview{grid-template-columns:repeat(3,minmax(0,1fr))}.collection-value-total{grid-column:span 2}.collection-value-actions{justify-content:flex-start}}
 @media(max-width:560px){.collection-value-overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.collection-value-total{grid-column:1/-1}.collection-value-total>strong{font-size:23px}.collection-value-actions{grid-column:1/-1}}
+
+.market-scope-note{margin:-10px 0 16px;color:var(--muted);font-size:11px;line-height:1.5}
