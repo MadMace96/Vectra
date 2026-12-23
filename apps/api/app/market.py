@@ -1976,6 +1976,7 @@ def snapshot_market_forecasts(
                 "snapshots_saved": existing.snapshot_count,
                 "tracked": existing.tracked_count,
                 "forecast_ready": existing.forecast_ready_count,
+                "quality_audit": existing.selection_audit,
             }
 
     payload = build_market_signals_payload(db, limit=15, days=90)
@@ -2150,6 +2151,7 @@ def snapshot_market_forecasts(
         "market_mover_printings_added": sum(1 for item in snapshot_items if item.get("market_mover_entries")),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
+        "quality_audit": run.selection_audit,
     }
 
 
