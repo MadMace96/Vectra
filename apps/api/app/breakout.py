@@ -112,7 +112,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         and score >= 25
     )
     if anomalous:
-        reason = "A price-spike anomaly is flagged; excluded from breakout ranking pending confirmation."
+        reason = result.get("price_spike_anomaly_reason") or "A price-spike anomaly is flagged; excluded from breakout ranking pending confirmation."
     elif sales_count is not None and sales_count < 3:
         reason = "Fewer than three sales in the last 30 days; thin liquidity prevents promotion."
     elif sales_count is None:
