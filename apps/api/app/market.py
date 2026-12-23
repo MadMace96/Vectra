@@ -23,9 +23,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
-from app.card_intelligence_models import CardCollectibleProfile, CardOracleProfile, CardPrintingProfile
+from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import select_breakout_candidates
+from app.breakout import score_cultural_evidence, select_breakout_candidates
 from app.card_intelligence import upsert_scryfall_metadata
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
@@ -1524,6 +1524,34 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     ).all() if printing_ids else []
     supply_by_printing = {row.scryfall_id: row for row in supply_rows}
     now = utc_now()
+    oracle_ids = {item.get("oracle_id") for item in supply_rows if item.oracle_id}
+    cultural_by_oracle: dict[str, list[dict[str, Any]]] = {}
+    if oracle_ids:
+        cultural_rows = db.execute(
+            select(
+                CardCulturalSignal.oracle_id,
+                CardCulturalSignal.source,
+                CardCulturalSignal.published_at,
+                CardCulturalSignal.observed_at,
+                CardCulturalSignal.engagement_count,
+                CardCulturalSignal.mention_count,
+                CardCulturalSignal.sentiment,
+                CardCulturalSignal.evidence_confidence,
+            ).where(
+                CardCulturalSignal.oracle_id.in_(oracle_ids),
+                func.coalesce(CardCulturalSignal.published_at, CardCulturalSignal.observed_at) >= now - timedelta(days=30),
+            )
+        ).all()
+        for row in cultural_rows:
+            cultural_by_oracle.setdefault(row.oracle_id, []).append({
+                "source": row.source,
+                "published_at": row.published_at,
+                "observed_at": row.observed_at,
+                "engagement_count": row.engagement_count,
+                "mention_count": row.mention_count,
+                "sentiment": row.sentiment,
+                "evidence_confidence": row.evidence_confidence,
+            })
     for item in signals:
         supply = supply_by_printing.get(item.get("printing_id"))
         checked_at = supply.supply_checked_at if supply is not None else None
@@ -1545,6 +1573,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         item["recent_printings_365d"] = supply.recent_printings_365d if fresh else None
         item["supply_checked_at"] = checked_at.isoformat() if checked_at is not None else None
         item["supply_data_fresh"] = bool(fresh)
+        item.update(score_cultural_evidence(cultural_by_oracle.get(item.get("oracle_id"), []), now))
 
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
