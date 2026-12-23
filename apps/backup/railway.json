@@ -6,7 +6,6 @@
   },
   "deploy": {
     "startCommand": "python /app/backup.py",
-    "cronSchedule": "15 3 * * *",
     "restartPolicyType": "NEVER"
   }
 }
