@@ -10,9 +10,10 @@ export async function GET(request: NextRequest) {
   }
   const days = request.nextUrl.searchParams.get("days") || "365";
   const limit = request.nextUrl.searchParams.get("limit") || "200";
+  const includeBreakoutBacktest = request.nextUrl.searchParams.get("include_breakout_backtest") === "true" ? "true" : "false";
   try {
     const response = await fetch(
-      apiUrl.replace(/\/$/, "") + "/api/v1/market/evaluation?days=" + encodeURIComponent(days) + "&limit=" + encodeURIComponent(limit),
+      apiUrl.replace(/\/$/, "") + "/api/v1/market/evaluation?days=" + encodeURIComponent(days) + "&limit=" + encodeURIComponent(limit) + "&include_breakout_backtest=" + includeBreakoutBacktest,
       { headers: { "X-Vectra-Token": token, Accept: "application/json" }, cache: "no-store" },
     );
     const result = await response.json();
