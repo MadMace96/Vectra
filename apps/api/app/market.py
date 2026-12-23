@@ -2679,3 +2679,40 @@ def get_market_mover_snapshot_evaluation(
         "groups": results,
         "note": "Each daily Market Movers entry is compared with the first usable same-finish price observation on or within seven days after its own 7-, 30-, or 90-day forward target. Follow-through means a gainer remains positive or a loser remains negative versus the snapshot price. These are realized historical continuation rates, not investment probabilities, executable returns, or proof of liquidity.",
     }
+
+
+@router.get("/quality/audits")
+def get_market_quality_audits(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Expose the most recent ingestion and shortlist audits for the app."""
+    ingestion = db.scalar(
+        select(IngestionRun).where(IngestionRun.audit_summary.is_not(None))
+        .order_by(IngestionRun.started_at.desc()).limit(1)
+    )
+    selection = db.scalar(
+        select(ForecastSnapshotRun).where(ForecastSnapshotRun.selection_audit.is_not(None))
+        .order_by(ForecastSnapshotRun.snapshot_date.desc(), ForecastSnapshotRun.id.desc()).limit(1)
+    )
+    ingestion_audit = ingestion.audit_summary if ingestion else None
+    selection_audit = selection.selection_audit if selection else None
+    statuses = [item.get("status") for item in (ingestion_audit, selection_audit) if item]
+    overall = "critical" if "critical" in statuses else "warning" if "warning" in statuses else "pass" if statuses else "warming_up"
+    return {
+        "status": overall,
+        "latest_ingestion": {
+            "run_id": ingestion.id,
+            "started_at": ingestion.started_at.isoformat(),
+            "run_status": ingestion.status,
+            "audit": ingestion_audit,
+        } if ingestion else None,
+        "latest_selection": {
+            "run_id": selection.id,
+            "snapshot_date": selection.snapshot_date.isoformat(),
+            "model_version": selection.model_version,
+            "audit": selection_audit,
+        } if selection else None,
+        "continuous_improvement": {
+            "enabled": True,
+            "automatic_production_weight_changes": False,
+            "promotion_policy": "Use matured forward outcomes, compare against simple baselines, require adequate samples by direction/segment/price tier, then version and backtest any proposed ranking change before production.",
+        },
+    }
