@@ -654,3 +654,7 @@
 .portfolio-lots strong{font-size:13px;font-variant-numeric:tabular-nums}
 .error-message{padding:10px;border:1px solid #8d4545;border-radius:8px;color:#ffaaa4;background:#4a202022}
 @media(max-width:700px){.portfolio-form{grid-template-columns:1fr}.portfolio-lots article{grid-template-columns:minmax(0,1fr) auto}.portfolio-lots article>span,.portfolio-lots article>small{grid-column:1/-1}.portfolio-quote{grid-template-columns:1fr}}
+
+
+.portfolio-lot-actions{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+.portfolio-lot-actions button{padding:7px 10px;font-size:10px}
