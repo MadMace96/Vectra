@@ -31,6 +31,7 @@ def test_ingestion_audit_passes_clean_collection():
 
 def test_selection_audit_preserves_rank_reasons_and_flags_duplicate_oracle_cards():
     payload = {
+        "market_coverage": {"analyzed_printings": 2, "printings_passing_quality_floor": 1, "printings_with_fresh_price": 1, "forecast_ready_printings": 1, "market_mover_eligible_by_period": {"7d": 2, "30d": 0, "90d": 0}},
         "signals": [
             {"latest_price": 2.5, "price_observation_age_days": 1, "price_data_quality_score": 90, "price_spike_anomaly": False, "status": "forecast"},
             {"latest_price": 1.0, "price_observation_age_days": 8, "price_data_quality_score": 50, "price_spike_anomaly": True, "status": "insufficient_history"},
@@ -48,7 +49,7 @@ def test_selection_audit_preserves_rank_reasons_and_flags_duplicate_oracle_cards
     audit = build_selection_quality_audit(payload, {})
     assert audit["status"] == "warning"
     assert audit["analyzed_printings"] == 2
-    assert audit["eligible_by_freshness_quality_and_anomaly_gates"] == 1
+    assert audit["data_quality_score"] == 50
     lane = next(item for item in audit["lanes"] if item["period"] == "7d" and item["direction"] == "gainers")
     assert lane["duplicate_oracle_count"] == 1
     assert lane["top_candidates"][0]["rank"] == 1
@@ -56,7 +57,7 @@ def test_selection_audit_preserves_rank_reasons_and_flags_duplicate_oracle_cards
 
 
 def test_selection_audit_does_not_flag_duplicate_printings_without_oracle_identity():
-    payload = {"signals": [], "market_movers": {"30d": {"gainers": [{"name": "Card B", "printing_id": "p1"}]}}}
+    payload = {"signals": [], "market_coverage": {"analyzed_printings": 1, "printings_passing_quality_floor": 1}, "market_movers": {"30d": {"gainers": [{"name": "Card B", "printing_id": "p1"}]}}}
     audit = build_selection_quality_audit(payload, {})
     assert audit["status"] == "pass"
     assert audit["lanes"][4]["duplicate_oracle_count"] == 0
