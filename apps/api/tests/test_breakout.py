@@ -46,6 +46,34 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(classify_market_segment(normal), "ordinary")
         self.assertEqual(classify_market_segment(foil), "premium_collector")
 
+    def test_verified_cultural_attention_can_surface_an_early_pre_breakout_watch(self):
+        result = score_breakout_potential(signal(
+            change_7d_pct=0,
+            change_30d_pct=0,
+            sales_count_30d=None,
+            cultural_attention_score=70,
+            cultural_evidence_status="verified",
+            supply_data_fresh=True,
+            recent_printings_365d=0,
+            confidence_pct=60,
+        ))
+        self.assertFalse(result["breakout_eligible"])
+        self.assertTrue(result["breakout_early_attention"])
+        self.assertEqual(result["breakout_tier"], "early_attention")
+        self.assertIn("price momentum is still developing", result["breakout_reason"])
+        groups = select_breakout_candidates([signal(
+            change_7d_pct=0,
+            change_30d_pct=0,
+            sales_count_30d=None,
+            cultural_attention_score=70,
+            cultural_evidence_status="verified",
+            supply_data_fresh=True,
+            recent_printings_365d=0,
+            confidence_pct=60,
+        )])
+        self.assertEqual(len(groups["provisional"]), 1)
+        self.assertTrue(groups["provisional"][0]["breakout_early_attention"])
+
     def test_missing_sales_depth_is_provisional_not_verified(self):
         result = score_breakout_potential(signal(sales_count_30d=None))
         self.assertEqual(result["breakout_liquidity_status"], "unverified")
