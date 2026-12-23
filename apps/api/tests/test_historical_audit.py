@@ -1,6 +1,13 @@
 import unittest
 from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.database import Base
+from app.market import get_historical_market_move_audit
+from app.models import ExternalPriceObservation, NewsEvent, TrackedPrinting, utc_now
+
 from app.historical_audit import (
     attach_catalyst_evidence,
     detect_historical_price_moves,
@@ -205,6 +212,81 @@ class HistoricalAuditTests(unittest.TestCase):
         self.assertEqual(result["dips"], 1)
         self.assertEqual(len(result["segment_direction_breakdown"]), 2)
         self.assertEqual(price_segment(10), "5_to_20")
+
+
+class HistoricalAuditEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+        self.today = utc_now().date()
+        self.start_day = self.today - timedelta(days=14)
+        self.end_day = self.start_day + timedelta(days=7)
+        self.printing_id = "00000000-0000-0000-0000-000000000777"
+        self.db.add(TrackedPrinting(
+            scryfall_id=self.printing_id,
+            name="Endpoint Breakout",
+            scope="market",
+            active=True,
+            created_at=datetime.combine(self.start_day, datetime.min.time(), tzinfo=timezone.utc),
+            last_seen_at=utc_now(),
+        ))
+        self.db.add_all([
+            ExternalPriceObservation(
+                scryfall_id=self.printing_id,
+                vendor="tcgplayer",
+                finish="normal",
+                price_type="retail",
+                currency="USD",
+                observed_on=self.start_day,
+                raw_price=1.00,
+                provider="mtgjson",
+                captured_at=utc_now(),
+            ),
+            ExternalPriceObservation(
+                scryfall_id=self.printing_id,
+                vendor="tcgplayer",
+                finish="normal",
+                price_type="retail",
+                currency="USD",
+                observed_on=self.end_day,
+                raw_price=2.00,
+                provider="mtgjson",
+                captured_at=utc_now(),
+            ),
+        ])
+        self.db.add(NewsEvent(
+            url_hash="f" * 64,
+            url="https://example.com/endpoint-catalyst",
+            source="test",
+            title="Endpoint Breakout new commander synergy",
+            summary="",
+            category="new_commander",
+            published_at=datetime.combine(self.start_day - timedelta(days=2), datetime.min.time(), tzinfo=timezone.utc),
+            first_seen_at=datetime.combine(self.start_day - timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc),
+            matched_printings=[{"scryfall_id": self.printing_id, "name": "Endpoint Breakout"}],
+            match_type="title_mention",
+        ))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def test_read_only_endpoint_returns_market_move_and_catalyst_timing(self):
+        result = get_historical_market_move_audit(db=self.db)
+        self.assertEqual(result["status"], "observations_available")
+        self.assertEqual(result["printings_checked"], 1)
+        self.assertEqual(result["price_points_loaded"], 2)
+        self.assertEqual(result["moves_returned"], 1)
+        self.assertEqual(result["spikes"], 1)
+        self.assertEqual(result["dips"], 0)
+        self.assertEqual(result["events"][0]["catalyst_status"], "known_before_move")
+        self.assertEqual(result["events"][0]["change_pct"], 100.0)
+        self.assertEqual(result["earliest_price_observation"], self.start_day.isoformat())
+        self.assertEqual(result["latest_price_observation"], self.end_day.isoformat())
+
+
 
 
 if __name__ == "__main__":
