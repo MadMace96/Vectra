@@ -289,6 +289,54 @@ def select_market_candidates(signals: list[dict[str, Any]], per_direction: int =
     return buckets
 
 
+
+
+
+def detect_price_spike_anomaly(points: list[dict[str, Any]], recent_days: int = 7, reversal_days: int = 3) -> dict[str, Any]:
+    """Flag extreme single-observation moves that give back at least half within three days."""
+    clean = _canonical_price_points(points)
+    if len(clean) < 3:
+        return {"detected": False, "reason": None}
+    latest_date = clean[-1]["date"]
+    recent_cutoff = latest_date - timedelta(days=recent_days)
+    for index in range(1, len(clean) - 1):
+        previous = clean[index - 1]
+        spike = clean[index]
+        if spike["date"] < recent_cutoff:
+            continue
+        previous_price = previous["price"]
+        spike_price = spike["price"]
+        if previous_price <= 0:
+            continue
+        move_pct = (spike_price / previous_price - 1.0) * 100.0
+        upward = move_pct >= 100.0
+        downward = move_pct <= -50.0
+        if not (upward or downward):
+            continue
+        for outcome in clean[index + 1:]:
+            if (outcome["date"] - spike["date"]).days > reversal_days:
+                break
+            if upward:
+                reversal_fraction = (spike_price - outcome["price"]) / (spike_price - previous_price)
+            else:
+                reversal_fraction = (outcome["price"] - spike_price) / (previous_price - spike_price)
+            if reversal_fraction >= 0.5:
+                direction = "upward" if upward else "downward"
+                reason = (
+                    f"A {direction} one-day move of {move_pct:+.1f}% on {spike['date'].isoformat()} "
+                    f"gave back at least half its move within {reversal_days} days."
+                )
+                return {
+                    "detected": True,
+                    "reason": reason,
+                    "spike_date": spike["date"].isoformat(),
+                    "spike_change_pct": round(move_pct, 1),
+                    "reversal_date": outcome["date"].isoformat(),
+                    "reversal_fraction_pct": round(reversal_fraction * 100.0, 1),
+                }
+    return {"detected": False, "reason": None}
+
+
 def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) -> dict[str, Any]:
     clean = _canonical_price_points(points)
     if not clean:
@@ -367,6 +415,7 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         if previous["price"] > 0:
             returns.append((current["price"] / previous["price"] - 1) * 100)
     volatility = pstdev(returns) if len(returns) > 1 else 0.0
+    spike_anomaly = detect_price_spike_anomaly(clean)
     momentum7 = change7 or 0.0
     momentum30 = change30 if change30 is not None else momentum7
     acceleration = momentum7 - (momentum30 / 4.0)
@@ -426,6 +475,8 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
         "as_of": latest_date.isoformat(),
         "latest_observation_age_days": latest_observation_age_days,
         "price_freshness_status": "fresh",
+        "price_spike_anomaly": bool(spike_anomaly.get("detected")),
+        "price_spike_anomaly_reason": spike_anomaly.get("reason"),
         "drivers": drivers,
         "method": "Momentum + trend agreement, adjusted for observed volatility. Not machine learning; no catalyst or supply data included.",
     }
