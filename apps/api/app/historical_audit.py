@@ -144,8 +144,26 @@ def detect_historical_price_moves(
             selected.append(candidate)
         candidates.extend(selected)
 
-    candidates.sort(key=lambda row: (-abs(row["change_pct"]), row["start_date"], row["card_name"]))
-    return candidates[:max_events]
+    # Balance the capped event sample across price segments and direction so
+    # one volatile lane cannot crowd out every other market segment.
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for candidate in candidates:
+        key = (candidate["price_segment"], candidate["direction"])
+        buckets.setdefault(key, []).append(candidate)
+    for rows in buckets.values():
+        rows.sort(key=lambda row: (-abs(row["change_pct"]), row["start_date"], row["card_name"]))
+
+    selected_events: list[dict[str, Any]] = []
+    bucket_keys = sorted(buckets)
+    while len(selected_events) < max_events:
+        added = False
+        for key in bucket_keys:
+            if buckets[key] and len(selected_events) < max_events:
+                selected_events.append(buckets[key].pop(0))
+                added = True
+        if not added:
+            break
+    return selected_events
 
 
 def attach_catalyst_evidence(
