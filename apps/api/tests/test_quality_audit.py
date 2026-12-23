@@ -61,3 +61,41 @@ def test_selection_audit_does_not_flag_duplicate_printings_without_oracle_identi
     audit = build_selection_quality_audit(payload, {})
     assert audit["status"] == "pass"
     assert audit["lanes"][4]["duplicate_oracle_count"] == 0
+
+
+def test_quality_audit_endpoint_returns_latest_persisted_reports():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.database import Base
+    from app.market import get_market_quality_audits
+    from app.models import ForecastSnapshotRun, IngestionRun
+    from datetime import date, datetime, timezone
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            db.add(IngestionRun(
+                started_at=datetime(2026, 12, 23, tzinfo=timezone.utc),
+                status="completed",
+                audit_status="warning",
+                audit_summary={"status": "warning", "findings": [{"code": "PRICE_COVERAGE_BELOW_TARGET"}]},
+            ))
+            db.add(ForecastSnapshotRun(
+                snapshot_date=date(2026, 12, 23),
+                model_version="test-v1",
+                horizon_days=30,
+                started_at=datetime(2026, 12, 23, tzinfo=timezone.utc),
+                finished_at=datetime(2026, 12, 23, tzinfo=timezone.utc),
+                status="completed",
+                selection_policy="test",
+                selection_audit={"status": "pass", "lanes": []},
+            ))
+            db.commit()
+            result = get_market_quality_audits(db)
+            assert result["status"] == "warning"
+            assert result["latest_ingestion"]["audit"]["findings"][0]["code"] == "PRICE_COVERAGE_BELOW_TARGET"
+            assert result["latest_selection"]["model_version"] == "test-v1"
+            assert result["continuous_improvement"]["enabled"] is True
+    finally:
+        engine.dispose()
