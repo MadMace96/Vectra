@@ -1524,7 +1524,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     ).all() if printing_ids else []
     supply_by_printing = {row.scryfall_id: row for row in supply_rows}
     now = utc_now()
-    oracle_ids = {item.get("oracle_id") for item in supply_rows if item.oracle_id}
+    oracle_ids = {row.oracle_id for row in supply_rows if row.oracle_id}
     cultural_by_oracle: dict[str, list[dict[str, Any]]] = {}
     if oracle_ids:
         cultural_rows = db.execute(
