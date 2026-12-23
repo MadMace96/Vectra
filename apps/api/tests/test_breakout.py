@@ -178,5 +178,32 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(len(groups["ordinary"]), 2)
 
 
+    def test_price_data_quality_rewards_fresh_dense_history(self):
+        as_of = date(2026, 12, 22)
+        dense = [{"date": as_of - timedelta(days=day), "price": 2.0 + day / 100} for day in range(30)]
+        result = measure_price_data_quality(dense, as_of)
+        self.assertEqual(result["price_observation_age_days"], 0)
+        self.assertEqual(result["price_observations_7d"], 7)
+        self.assertEqual(result["price_observations_30d"], 30)
+        self.assertEqual(result["price_data_quality_status"], "strong")
+
+    def test_sparse_or_stale_price_history_reduces_breakout_score(self):
+        base = signal(sales_count_30d=12)
+        strong = score_breakout_potential({**base, "price_data_quality_score": 100, "price_data_quality_status": "strong"})
+        weak = score_breakout_potential({**base, "price_data_quality_score": 25, "price_data_quality_status": "limited"})
+        self.assertGreater(strong["breakout_potential_score"], weak["breakout_potential_score"])
+        self.assertIn("coverage is limited", weak["breakout_reason"])
+
+    def test_price_quality_ignores_future_and_invalid_observations(self):
+        as_of = date(2026, 12, 22)
+        result = measure_price_data_quality([
+            {"date": as_of + timedelta(days=2), "price": 100.0},
+            {"date": as_of, "price": 0},
+            {"date": as_of - timedelta(days=1), "price": 2.0},
+        ], as_of)
+        self.assertEqual(result["price_observation_age_days"], 1)
+        self.assertEqual(result["price_observations_30d"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
