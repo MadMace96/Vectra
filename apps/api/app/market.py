@@ -1355,7 +1355,7 @@ def summarize_market_evaluations(
 def evaluate_market_model(
     days: int = Query(default=365, ge=60, le=1825),
     limit: int = Query(default=200, ge=1, le=500),
-    include_breakout_backtest: bool = Query(default=False),
+    include_breakout_backtest: bool = False,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Retrospective walk-forward evaluation using only earlier dated price observations."""
