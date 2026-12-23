@@ -113,6 +113,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
         and supply_fresh
         and recent_printings is not None
         and recent_printings <= 1
+        and reprint_risk <= 25
         and confidence >= 45
         and momentum_score < 35
     )
