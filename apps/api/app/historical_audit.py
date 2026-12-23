@@ -136,8 +136,8 @@ def detect_historical_price_moves(
             candidate_start = date.fromisoformat(candidate["start_date"])
             candidate_end = date.fromisoformat(candidate["end_date"])
             if any(
-                candidate_start <= date.fromisoformat(existing["end_date"])
-                and candidate_end >= date.fromisoformat(existing["start_date"])
+                candidate_start < date.fromisoformat(existing["end_date"])
+                and candidate_end > date.fromisoformat(existing["start_date"])
                 for existing in selected
             ):
                 continue
@@ -264,7 +264,7 @@ def summarize_historical_moves(
         "minimum_absolute_move_pct": min_move_pct,
         "printings_checked": printings_checked,
         "price_points_loaded": price_points_loaded,
-        "moves_detected": len(moves),
+        "moves_returned": len(moves),
         "spikes": sum(1 for row in moves if row["direction"] == "spike"),
         "dips": sum(1 for row in moves if row["direction"] == "dip"),
         "known_catalyst_matches": sum(1 for row in moves if row.get("catalyst_status") == "known_before_move"),
