@@ -85,8 +85,6 @@ class CardbaseImportState(Base):
     series_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     point_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(String(1000))
-    audit_status: Mapped[str | None] = mapped_column(String(20))
-    audit_summary: Mapped[dict | None] = mapped_column(JSON)
 
 
 class ExternalPriceObservation(Base):
@@ -198,3 +196,5 @@ class IngestionRun(Base):
     updated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     missing_price_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(String(1000))
+    audit_status: Mapped[str | None] = mapped_column(String(20))
+    audit_summary: Mapped[dict | None] = mapped_column(JSON)
