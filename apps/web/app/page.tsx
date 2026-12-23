@@ -166,7 +166,7 @@ export default function Home() {
         <p className="helper-text">Historical test results, not a guarantee. Accuracy measures direction, not profit.</p>
         {evaluation?.breakout_backtest ? <>
           <div className="eyebrow">Breakout backtest · price-only baseline</div>
-          <p className="model-score-note">{evaluation.breakout_backtest.candidate_observations} candidate windows across {evaluation.breakout_backtest.printings_evaluated} of {evaluation.breakout_backtest.printings_considered} market printings · {evaluation.breakout_backtest.status.replaceAll("_", " ")}</p>
+          <p className="model-score-note">{evaluation.breakout_backtest.candidate_observations} candidate windows across {evaluation.breakout_backtest.printings_evaluated} of {evaluation.breakout_backtest.printings_considered} tracked market printings · {evaluation.breakout_backtest.status.replaceAll("_", " ")}</p>
           {(["7", "30", "90"] as const).map((horizon) => {
             const result = evaluation.breakout_backtest!.horizons[horizon];
             return <div className="model-score-meta" key={horizon}><span>{horizon}-day realized outcomes · {result.evaluated} samples</span><b>{result.mean_actual_change_pct == null ? "—" : (result.mean_actual_change_pct > 0 ? "+" : "") + result.mean_actual_change_pct.toFixed(1) + "% avg"} · {result.positive_return_share_pct == null ? "—" : result.positive_return_share_pct.toFixed(0) + "% positive"} · {result.double_return_share_pct == null ? "—" : result.double_return_share_pct.toFixed(0) + "% ≥2×"} · {result.triple_return_share_pct == null ? "—" : result.triple_return_share_pct.toFixed(0) + "% ≥3×"} · {result.five_x_return_share_pct == null ? "—" : result.five_x_return_share_pct.toFixed(0) + "% ≥5×"}</b></div>;
