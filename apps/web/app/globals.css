@@ -572,3 +572,16 @@
 @media(max-width:380px){
   .opportunity-card{grid-template-columns:140px minmax(0,1fr);gap:10px;padding:9px}
 }
+
+
+/* Four distinct market opportunity lanes: dollar impact vs percentage upside/downside. */
+.market-lanes-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:18px 0 28px;align-items:start}
+.market-lane{min-width:0;padding:15px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(155deg,#111e30d9,#0c1523eF)}
+.market-lane-heading{display:flex;justify-content:space-between;align-items:start;gap:12px;margin:0 0 13px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.market-lane-heading h3{font-size:16px;margin:0 0 5px}
+.market-lane-heading p{font-size:10px;line-height:1.5;color:var(--muted);margin:0;max-width:440px}
+.market-lane-heading>span{flex:none;padding:5px 8px;border:1px solid #52637e66;border-radius:999px;color:#ffbd8a;font-size:10px;font-variant-numeric:tabular-nums}
+.market-lane .opportunity-grid{grid-template-columns:1fr;gap:10px}
+.market-lane-empty{padding:18px 12px;border:1px dashed #52637e88;border-radius:10px;color:var(--muted);font-size:11px;line-height:1.6}
+@media(max-width:900px){.market-lanes-grid{grid-template-columns:1fr}}
+@media(max-width:620px){.market-lanes-grid{gap:11px;margin-top:14px}.market-lane{padding:11px}.market-lane-heading h3{font-size:14px}.market-lane .opportunity-card{grid-template-columns:94px minmax(0,1fr)}}
