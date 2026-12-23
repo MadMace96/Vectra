@@ -1,6 +1,6 @@
 import unittest
 
-from app.breakout import classify_market_segment, score_breakout_potential, select_breakout_candidates
+from app.breakout import backtest_breakout_series, classify_market_segment, score_breakout_potential, select_breakout_candidates
 
 
 def signal(**overrides):
@@ -22,6 +22,7 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertGreaterEqual(result["breakout_potential_score"], 45)
         self.assertEqual(result["breakout_liquidity_status"], "supported")
         self.assertIn("not a percentage-return forecast", result["breakout_score_note"])
+        self.assertEqual(result["breakout_demand_status"], "unavailable")
 
     def test_high_price_ordinary_card_is_outside_primary_breakout_band(self):
         result = score_breakout_potential(signal(latest_price=75.0))
@@ -67,6 +68,24 @@ class BreakoutScoringTests(unittest.TestCase):
         low_risk = score_breakout_potential(signal(reprint_risk_score=5))
         high_risk = score_breakout_potential(signal(reprint_risk_score=90))
         self.assertGreater(low_risk["breakout_potential_score"], high_risk["breakout_potential_score"])
+
+    def test_walk_forward_breakout_backtest_reports_7_30_90_day_realized_returns(self):
+        start = date(2026, 1, 1)
+        points = []
+        for index in range(130):
+            if index <= 45:
+                price = 1.0 * (1.025 ** index)
+            else:
+                price = 1.0 * (1.025 ** 45) * (0.985 ** (index - 45))
+            points.append({"date": start + __import__("datetime").timedelta(days=index), "price": price})
+        result = backtest_breakout_series("Walk Forward Card", points)
+        self.assertIn(result["status"], ("evaluated", "awaiting_outcomes"))
+        self.assertGreater(result["candidate_observations"], 0)
+        self.assertEqual(set(result["horizons"]), {"7", "30", "90"})
+        self.assertGreater(result["horizons"]["7"]["evaluated"], 0)
+        sample = next(item for item in result["recent_samples"] if item["as_of"] == (start + __import__("datetime").timedelta(days=45)).isoformat())
+        self.assertIn("7", sample["actual_changes"])
+        self.assertLess(sample["actual_changes"]["7"], 0)
 
     def test_printing_level_identity_preserves_distinct_printings(self):
         first = signal(printing_id="print-a", oracle_id="same-oracle")
