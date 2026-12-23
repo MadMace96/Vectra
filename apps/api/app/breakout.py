@@ -289,7 +289,8 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
 
     horizon_tolerances = {7: 2, 30: 7, 90: 7}
     samples: dict[int, list[dict[str, Any]]] = {7: [], 30: [], 90: []}
-    candidate_observations = 0
+    last_sample_date: dict[int, date | None] = {7: None, 30: None, 90: None}
+    candidate_dates: set[date] = set()
     recent_samples: list[dict[str, Any]] = []
 
     for index, current in enumerate(clean):
@@ -326,7 +327,7 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
         })
         if scored.get("market_segment") != "ordinary" or scored.get("breakout_potential_score", 0) < 25:
             continue
-        candidate_observations += 1
+
         sample = {
             "as_of": as_of.isoformat(),
             "as_of_price": round(current_price, 4),
@@ -334,6 +335,11 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
             "actual_changes": {},
         }
         for horizon, tolerance in horizon_tolerances.items():
+            previous_sample = last_sample_date[horizon]
+            # Prevent overlapping outcome windows from making repeated daily
+            # signals look like independent opportunities for this printing.
+            if previous_sample is not None and (as_of - previous_sample).days < horizon:
+                continue
             target = as_of + timedelta(days=horizon)
             outcome = next(
                 (item for item in clean[index + 1:] if target <= item["date"] <= target + timedelta(days=tolerance)),
@@ -348,8 +354,13 @@ def backtest_breakout_series(name: str, points: list[dict[str, Any]]) -> dict[st
                 "actual_change_pct": actual,
                 "actual_horizon_days": (outcome["date"] - as_of).days,
             })
+            last_sample_date[horizon] = as_of
+            candidate_dates.add(as_of)
             sample["actual_changes"][str(horizon)] = round(actual, 2)
-        recent_samples.append(sample)
+        if sample["actual_changes"]:
+            recent_samples.append(sample)
+
+    candidate_observations = len(candidate_dates)
 
     horizon_results: dict[str, Any] = {}
     for horizon, values in samples.items():
@@ -418,16 +429,23 @@ def summarize_breakout_backtests(results: list[dict[str, Any]], printings_consid
     )
     candidate_observations = sum(int(result.get("candidate_observations") or 0) for result in results)
     sample_count_90d = horizon_results["90"]["evaluated"]
-    status = "evaluated" if sample_count_90d >= 30 else "building" if any(
+    printings_with_90d_outcomes = sum(
+        1 for result in results
+        if result.get("horizons", {}).get("90", {}).get("evaluated", 0) > 0
+    )
+    # Require both a meaningful number of independent 90-day windows and
+    # broad printing coverage before describing the baseline as evaluated.
+    status = "evaluated" if sample_count_90d >= 30 and printings_with_90d_outcomes >= 15 else "building" if any(
         horizon_results[h]["evaluated"] for h in ("7", "30", "90")
     ) else "insufficient_data"
     return {
         "status": status,
         "printings_considered": printings_considered,
         "printings_evaluated": printings_evaluated,
+        "printings_with_90d_outcomes": printings_with_90d_outcomes,
         "candidate_observations": candidate_observations,
         "horizons": horizon_results,
-        "method": "Tracked market-cohort, printing-level walk-forward baseline. Scores use only prior prices; future prices are used only for realized 7/30/90-day outcomes. This baseline excludes transaction depth, cultural attention, catalysts and historical supply.",
+        "method": "Tracked market-cohort, printing-level walk-forward baseline. Each printing has a horizon-specific cooldown to avoid overlapping outcome windows. Scores use only prior prices; future prices are used only for realized 7/30/90-day outcomes. Evaluation status requires at least 30 non-overlapping 90-day outcomes across 15 printings. This baseline excludes transaction depth, cultural attention, catalysts and historical supply.",
     }
 
 
