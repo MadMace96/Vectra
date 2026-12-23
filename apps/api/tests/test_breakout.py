@@ -148,7 +148,7 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertGreater(result["cultural_attention_score"], 0)
         self.assertGreater(result["cultural_acceleration_pct"], 0)
 
-    def test_no_cultural_evidence_does_not_invent_demand_score(self):
+    def test_no_cultural_evidence_does_not_invent_attention_score(self):
         result = score_cultural_evidence([], date(2026, 12, 22))
         self.assertIsNone(result["cultural_attention_score"])
         self.assertEqual(result["cultural_evidence_status"], "unavailable")
