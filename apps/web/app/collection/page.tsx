@@ -76,6 +76,7 @@ export default function CollectionPage() {
     if (localStorage.getItem(PRICE_REFRESH_DAY_KEY) === today || lastPriceRefreshDay.current === today) return;
     lastPriceRefreshDay.current = today;
     let cancelled = false;
+    let completed = false;
 
     // Refresh quotes quietly once per day. The collection value stays current
     // without requiring a manual refresh button or exposing sync internals.
@@ -101,6 +102,7 @@ export default function CollectionPage() {
           const byId = new Map(refreshedRows.filter((printing) => printing?.id).map((printing) => [printing.id, printing]));
           const byName = new Map(refreshedRows.filter((printing) => printing?.name).map((printing) => [printing.name, printing]));
           localStorage.setItem(PRICE_REFRESH_DAY_KEY, today);
+          completed = true;
           setCards((current) => current.map((card) => {
             const updated = card.printing?.id ? byId.get(card.printing.id) : undefined;
             return { ...card, printing: updated || byName.get(card.name) || card.printing, metadataLoaded: true };
@@ -112,7 +114,10 @@ export default function CollectionPage() {
       }
     })();
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (!completed) lastPriceRefreshDay.current = "";
+    };
   }, [cards, ready, loading]);
 
   useEffect(() => {
