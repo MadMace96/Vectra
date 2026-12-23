@@ -16,7 +16,8 @@ export default function PortfolioPage() {
   const [creditLedger, setCreditLedger] = useState<LedgerRow[]>([]);
   const [sellSignals, setSellSignals] = useState<SellSignal[]>([]);
   const [creditAmount, setCreditAmount] = useState("");
-  const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");\n  const [walletPromoEligible, setWalletPromoEligible] = useState(false);
+  const [creditDescription, setCreditDescription] = useState("Opening store-credit balance");
+  const [walletPromoEligible, setWalletPromoEligible] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
