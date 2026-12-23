@@ -136,7 +136,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
 def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int = MAX_BREAKOUT_CANDIDATES) -> dict[str, list[dict[str, Any]]]:
     """Return separate printing-level ordinary breakout and premium collector lanes."""
     limit = max(1, min(int(per_segment), MAX_BREAKOUT_CANDIDATES))
-    buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": []}
+    buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": [], "provisional": []}
     seen: set[str] = set()
     for signal in signals:
         scored = score_breakout_potential(signal)
@@ -145,13 +145,16 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
         segment = scored.get("market_segment")
         if segment not in {"ordinary", "premium_collector"}:
             continue
+        lane = "premium" if segment == "premium_collector" else "ordinary"
         if segment == "ordinary" and not scored.get("breakout_eligible"):
-            continue
+            if scored.get("breakout_liquidity_status") != "unverified" or scored.get("breakout_potential_score", 0) < 25:
+                continue
+            lane = "provisional"
         identity = str(scored.get("printing_id") or scored.get("name") or "")
         if not identity or identity in seen:
             continue
         seen.add(identity)
-        buckets["premium" if segment == "premium_collector" else "ordinary"].append(scored)
+        buckets[lane].append(scored)
     for lane in buckets:
         buckets[lane].sort(
             key=lambda item: (float(item.get("breakout_potential_score") or 0), float(item.get("confidence_pct") or 0)),
