@@ -48,7 +48,9 @@ replay**. It does not establish that Vectra would have selected the card before
 the move. The first pass uses active tracked market printings with imported
 TCGplayer USD retail normal/nonfoil history; foil and etched series are excluded.
 It does not establish transaction volume, executable liquidity, inventory, or
-causation. A missing archived news match does not mean there was no catalyst.
+causation. Driver observations are matched by printing ID in this pass; oracle-only
+driver observations are not yet joined across printings. A missing archived news
+or driver match does not mean there was no catalyst or demand signal.
 
 The imported history may not cover the entire requested 365-day period or the
 whole MTG market. The response includes printing and point coverage so sparse
