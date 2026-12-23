@@ -151,10 +151,11 @@ class BatchedPriceHistoryTests(unittest.TestCase):
 
         provisional = payload["opportunity_groups"]["breakout_provisional"]
         self.assertEqual(len(provisional), 1)
-        self.assertEqual(provisional[0]["demand_evidence_status"], "verified")
-        self.assertEqual(provisional[0]["demand_evidence_count_30d"], 2)
-        self.assertGreater(provisional[0]["demand_acceleration_score"], 0)
-        self.assertEqual(provisional[0]["breakout_demand_status"], "verified")
+        self.assertEqual(provisional[0]["cultural_evidence_status"], "verified")
+        self.assertEqual(provisional[0]["cultural_evidence_count_30d"], 2)
+        self.assertGreater(provisional[0]["cultural_attention_score"], 0)
+        self.assertEqual(provisional[0]["breakout_demand_status"], "unavailable")
+        self.assertEqual(provisional[0]["breakout_attention_status"], "verified")
 
     def test_groups_ordered_history_for_multiple_printings(self):
         grouped = load_price_history_by_printing(
