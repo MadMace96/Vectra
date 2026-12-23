@@ -1,12 +1,15 @@
 import unittest
 from decimal import Decimal
 
-from app.portfolio import ExitQuoteRequest, exit_quote, money
+from app.portfolio import ExitQuoteRequest, exit_quote, money, realized_cash_return
 
 
 class PortfolioMathTests(unittest.TestCase):
     def test_money_rounds_to_cents(self):
         self.assertEqual(money(Decimal("1.005")), Decimal("1.01"))
+
+    def test_realized_cash_return_does_not_double_count_fees(self):
+        self.assertEqual(realized_cash_return(Decimal("84"), Decimal("50"), Decimal("10")), Decimal("24.00"))
 
     def test_default_sixty_percent_credit_with_promo(self):
         result = exit_quote(ExitQuoteRequest(
