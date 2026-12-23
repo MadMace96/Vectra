@@ -147,7 +147,7 @@ def detect_historical_price_moves(
 
     # Balance the capped event sample across price segments and direction so
     # one volatile lane cannot crowd out every other market segment.
-    buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    buckets: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for candidate in candidates:
         key = (candidate["price_segment"], candidate["direction"], candidate["finish"])
         buckets.setdefault(key, []).append(candidate)
