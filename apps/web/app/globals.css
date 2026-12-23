@@ -610,7 +610,7 @@
 
 /* Large, readable hover/focus inspection panel for market movers. */
 .mover-card{position:relative;overflow:visible;cursor:zoom-in;transition:border-color .16s ease,transform .16s ease}
-.mover-card-summary{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;min-width:0}
+.mover-card-summary{grid-column:1/-1;display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;min-width:0}
 .mover-card-summary>img{width:76px;aspect-ratio:5/7;object-fit:contain;border-radius:5px;background:#18253a}
 .mover-card:focus-visible{outline:2px solid #ffbd8a;outline-offset:3px}
 .mover-expand-hint{margin-top:3px;color:#ffbd8a!important}
