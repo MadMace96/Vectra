@@ -84,8 +84,9 @@ def detect_historical_price_moves(
             # Resolve same-day duplicate finish aliases deterministically.
             existing = points_by_day.get(observed_on)
             finish = str(raw.get("finish") or "")
-            preference = 0 if finish in ("normal", "nonfoil", "non-foil") else 1
-            old_preference = 0 if existing and str(existing.get("finish") or "") in ("normal", "nonfoil", "non-foil") else 1
+            preference = 0 if finish == "normal" else 1 if finish in ("nonfoil", "non-foil") else 2
+            old_finish = str(existing.get("finish") or "") if existing else ""
+            old_preference = 0 if old_finish == "normal" else 1 if old_finish in ("nonfoil", "non-foil") else 2
             if existing is None or preference < old_preference:
                 points_by_day[observed_on] = {**raw, "date": observed_on, "price": value}
 
@@ -185,7 +186,9 @@ def attach_catalyst_evidence(
     enriched: list[dict[str, Any]] = []
     for move in moves:
         start_day = date.fromisoformat(move["start_date"])
-        start_boundary = datetime.combine(start_day, time.max, tzinfo=timezone.utc)
+        # Daily price dates do not reveal intraday ordering. Require the signal to
+        # have been observed before the UTC day begins to avoid same-day leakage.
+        start_boundary = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
         earliest = start_boundary - timedelta(days=lookback_days)
         latest = start_boundary + timedelta(days=after_move_days)
         leads = []
