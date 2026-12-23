@@ -104,7 +104,7 @@ def build_selection_quality_audit(payload: dict[str, Any], mover_snapshots: dict
                 "quality_score": row.get("price_data_quality_score"),
                 "spike_anomaly": bool(row.get("price_spike_anomaly")),
                 "impact_score": row.get("impact_score"),
-                "rank_basis": "percentage movement only; descending for gainers and ascending for losers",
+                "rank_basis": "percentage change only; descending for gainers and ascending for losers",
                 "eligibility_checks": {
                     "fresh_price": int(row.get("price_observation_age_days") or 0) <= 3,
                     "quality_floor": float(row.get("price_data_quality_score") or 0) >= 65,
@@ -119,7 +119,7 @@ def build_selection_quality_audit(payload: dict[str, Any], mover_snapshots: dict
             "segment": segment,
             "candidate_count": len(rows),
             "duplicate_oracle_count": len(duplicate_oracles),
-            "ranking_rule": "percentage movement only; dollar impact is recorded but is not a ranking input",
+            "ranking_rule": "percentage change only; dollar impact is recorded but is not a ranking input",
             "top_candidates": candidates,
         })
 
@@ -130,6 +130,8 @@ def build_selection_quality_audit(payload: dict[str, Any], mover_snapshots: dict
     if not analyzed:
         findings.append({"code": "NO_ANALYZED_PRINTINGS", "severity": "warning", "detail": "The current rotating market-analysis window contains no analyzed printings."})
     score = round(quality_pass / analyzed * 100) if analyzed else 0
+    if analyzed and score < 65:
+        findings.append({"code": "LOW_MARKET_DATA_QUALITY", "severity": "warning", "detail": f"Only {score}% of the current analysis window passes the configured price-quality floor."})
     status = "warning" if findings else "pass"
     return {
         "audit_version": "selection-quality-v1",
