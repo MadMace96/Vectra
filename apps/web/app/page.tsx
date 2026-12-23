@@ -60,7 +60,6 @@ function OpportunityCard({ signal, owned, evaluation }: { signal: MarketSignal; 
 export default function Home() {
   const [ownedNames, setOwnedNames] = useState<Set<string>>(new Set());
   const [signals, setSignals] = useState<MarketSignal[]>([]);
-  const [signalsStatus, setSignalsStatus] = useState("Loading market opportunities…");
   const [forecastWarmup, setForecastWarmup] = useState("");
   const [research, setResearch] = useState<ResearchArticle[]>([]);
   const [researchStatus, setResearchStatus] = useState("Loading market research…");
@@ -84,7 +83,6 @@ export default function Home() {
         if (cancelled) return;
         const rows = Array.isArray(result.signals) ? result.signals as MarketSignal[] : [];
         setSignals(rows.filter((item) => item.status === "forecast"));
-        setSignalsStatus((result.candidate_counts?.upside ?? rows.filter((item) => item.opportunity_direction === "upside").length) + " upside · " + (result.candidate_counts?.downside ?? rows.filter((item) => item.opportunity_direction === "downside").length) + " downside candidates");
         const analyzed = Number(result.tracked ?? 0);
         const ready = Number(result.forecast_ready ?? 0);
         const reasons = result.insufficient_data_reasons && typeof result.insufficient_data_reasons === "object"
@@ -104,7 +102,7 @@ export default function Home() {
         setResearch(articles);
         setResearchStatus(result.research_status || "Research feed checked");
       })
-      .catch((error) => { if (!cancelled) setSignalsStatus(error instanceof Error ? error.message : "Market analysis unavailable."); });
+      .catch((error) => { if (!cancelled) setForecastWarmup(error instanceof Error ? error.message : "Market analysis unavailable."); });
     fetch("/api/market/evaluation?days=183&limit=200", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setEvaluation(result as ModelEvaluation); }).catch(() => {});
     fetch("/api/market/catalysts/evaluation?limit=500", { cache: "no-store" }).then(async (response) => { const result = await response.json(); if (!response.ok) throw new Error("Catalyst evaluation unavailable"); return result; }).then((result) => { if (!cancelled) setCatalystEvaluation(result as CatalystEvaluation); }).catch(() => {});
     return () => { cancelled = true; };
@@ -112,8 +110,6 @@ export default function Home() {
 
   const ranked = useMemo(() => [...signals].sort((a, b) => (b.impact_score ?? Math.abs(b.projected_change_pct || 0)) - (a.impact_score ?? Math.abs(a.projected_change_pct || 0))), [signals]);
   const filtered = ranked.filter((item) => filter === "all" || (filter === "spikes" ? item.opportunity_direction === "upside" : item.opportunity_direction === "downside"));
-  const owned = filtered.filter((item) => ownedNames.has(item.name.toLowerCase().trim()));
-  const watch = filtered.filter((item) => !ownedNames.has(item.name.toLowerCase().trim()));
   const spikes = ranked.filter((item) => item.opportunity_direction === "upside").length;
   const drops = ranked.filter((item) => item.opportunity_direction === "downside").length;
 
@@ -134,15 +130,12 @@ export default function Home() {
         <div><b>{spikes + drops}</b><span>Market signals</span></div>
       </div>
     </section>
-    <section className="market-sync-status"><div><strong>Market data</strong><small>{signalsStatus}</small></div><div className="market-sync-metrics"><span>30-day estimates · TCGplayer market prices</span></div></section>
-
     <section className="market-opportunities">
       <div className="dashboard-section-head"><div><div className="eyebrow">Predictions</div><h2>Market signals</h2></div>
         <div className="opportunity-filters"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All</button><button className={filter === "spikes" ? "active" : ""} onClick={() => setFilter("spikes")}>Potential spikes</button><button className={filter === "drops" ? "active" : ""} onClick={() => setFilter("drops")}>Potential drops</button></div>
       </div>
       {filtered.length ? <>
-        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>In your collection</h3><span>{owned.length} cards</span></div>{owned.length ? <div className="opportunity-grid">{owned.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned evaluation={evaluation}/> )}</div> : <p className="dashboard-empty compact-empty">No current signals for your cards.</p>}</div>
-        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Other opportunities</h3><span>{watch.length} cards</span></div>{watch.length ? <div className="opportunity-grid">{watch.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={false} evaluation={evaluation}/>)}</div> : <p className="dashboard-empty compact-empty">No other signals right now.</p>}</div>
+        <div className="opportunity-group"><div className="opportunity-group-heading"><h3>Market-wide candidates</h3><span>{filtered.length} cards</span></div><div className="opportunity-grid">{filtered.map((signal) => <OpportunityCard key={signal.printing_id || signal.name} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div></div>
       </> : <div className="dashboard-empty">{ranked.length === 0 ? <><h3>Building a reliable shortlist</h3><p>{forecastWarmup || "No cards currently meet the candidate requirements. Fresh price history is still being evaluated."}</p></> : <><h3>No candidates in this direction</h3><p>There are no current candidates in this category. The other direction may still have opportunities.</p></>}</div>}
     </section>
 
