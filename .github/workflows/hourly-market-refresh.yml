@@ -1,0 +1,48 @@
+name: Hourly market price refresh
+
+# Keep price ingestion and forecast snapshots current without repeatedly
+# collecting slower-moving news and supply research on every hourly run.
+concurrency:
+  group: hourly-market-refresh-${{ github.ref }}
+  cancel-in-progress: false
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate configuration
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+
+      - name: Refresh tracked market prices and global universe
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \\
+            --retry 2 --retry-delay 10 \\
+            -X POST "${API_URL%/}/api/v1/market/ingest/daily" \\
+            -H "X-Vectra-Token: $API_TOKEN" \\
+            -H "Accept: application/json"
+
+      - name: Rebuild forecast shortlist snapshots
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \\
+            --retry 2 --retry-delay 10 \\
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \\
+            -H "X-Vectra-Token: $API_TOKEN" \\
+            -H "Accept: application/json"
