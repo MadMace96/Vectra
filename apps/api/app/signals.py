@@ -382,13 +382,22 @@ def evaluate_price_series(name: str, points: list[dict[str, Any]], today: date) 
     else:
         direction = "neutral"
 
-    consistency = 1.0 if change30 is None or change7 == 0 or change30 == 0 or (change7 > 0) == (change30 > 0) else 0.55
+    if change7 is None or change30 is None:
+        # A missing comparison window is unknown, not evidence of flat momentum.
+        consistency = 0.75
+    elif change7 == 0 or change30 == 0:
+        consistency = 1.0
+    else:
+        consistency = 1.0 if (change7 > 0) == (change30 > 0) else 0.55
     history_factor = min(1.0, len(clean) / 30.0)
     volatility_factor = 1.0 / (1.0 + volatility / 10.0)
     confidence = round(max(10, min(85, 25 + 35 * history_factor * consistency * volatility_factor)))
 
     drivers = []
-    drivers.append("7-day momentum " + ("positive" if momentum7 > 0 else "negative" if momentum7 < 0 else "flat"))
+    if change7 is None:
+        drivers.append("7-day momentum unavailable because recent history is sparse")
+    else:
+        drivers.append("7-day momentum " + ("positive" if momentum7 > 0 else "negative" if momentum7 < 0 else "flat"))
     if change30 is not None:
         drivers.append("30-day trend " + ("confirms" if (change30 >= 0) == (momentum7 >= 0) else "diverges from") + " the short-term move")
     if volatility >= 8:
