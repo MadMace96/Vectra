@@ -190,7 +190,7 @@ def create_lot(payload: LotCreate, db: Session = Depends(get_db)):
             raise HTTPException(status_code=422, detail="Insufficient store-credit balance for this acquisition.")
     db.add(lot)
     db.flush()
-    if payload.acquisition_type == "store_credit":
+    if payload.acquisition_type in {"store_credit", "mixed"}:
         db.add(StoreCreditEntry(entry_type="debit", amount=-money(payload.credit_basis),
                                 description=f"Store-credit purchase: {lot.quantity_acquired} x {lot.card_name}"))
     db.add(PortfolioTransaction(
