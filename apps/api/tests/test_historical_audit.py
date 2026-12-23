@@ -10,6 +10,7 @@ from app.models import ExternalPriceObservation, NewsEvent, TrackedPrinting, utc
 
 from app.historical_audit import (
     attach_catalyst_evidence,
+    attach_market_driver_evidence,
     detect_historical_price_moves,
     price_segment,
     summarize_historical_moves,
@@ -229,6 +230,57 @@ class HistoricalAuditTests(unittest.TestCase):
         enriched = attach_catalyst_evidence([move], [])
         self.assertEqual(enriched[0]["catalyst_status"], "no_archived_match")
         self.assertIn("does not mean no catalyst existed", enriched[0]["causation_warning"])
+
+    def test_driver_evidence_respects_observed_and_retrieved_timestamps(self):
+        move = {
+            "printing_id": "driver-card",
+            "start_date": "2026-06-10",
+            "end_date": "2026-06-17",
+            "direction": "spike",
+            "change_pct": 80,
+            "price_segment": "1_to_5",
+        }
+        observations = [
+            {
+                "scryfall_id": "driver-card",
+                "dimension": "play",
+                "signal_type": "commander_adoption",
+                "provider": "test",
+                "metric_name": "deck_inclusion",
+                "metric_value": 12,
+                "confidence": 0.8,
+                "observed_at": datetime(2026, 6, 8, 12, tzinfo=timezone.utc),
+                "retrieved_at": datetime(2026, 6, 9, 12, tzinfo=timezone.utc),
+            },
+            {
+                "scryfall_id": "driver-card",
+                "dimension": "supply",
+                "signal_type": "reprint_risk",
+                "provider": "test",
+                "metric_name": "reprint_mention",
+                "metric_value": 1,
+                "confidence": 0.9,
+                "observed_at": datetime(2026, 6, 8, 12, tzinfo=timezone.utc),
+                "retrieved_at": datetime(2026, 6, 12, 12, tzinfo=timezone.utc),
+            },
+            {
+                "scryfall_id": "driver-card",
+                "dimension": "competitive",
+                "signal_type": "tournament_result",
+                "provider": "test",
+                "metric_name": "top8_copies",
+                "metric_value": 4,
+                "confidence": 0.7,
+                "observed_at": datetime(2026, 6, 12, 12, tzinfo=timezone.utc),
+                "retrieved_at": datetime(2026, 6, 12, 13, tzinfo=timezone.utc),
+            },
+        ]
+        enriched = attach_market_driver_evidence([move], observations)
+        self.assertEqual(enriched[0]["driver_evidence_status"], "known_before_move")
+        statuses = {item["signal_type"]: item["evidence_status"] for item in enriched[0]["driver_evidence"]}
+        self.assertEqual(statuses["commander_adoption"], "known_before_move")
+        self.assertEqual(statuses["reprint_risk"], "retrospective_only_not_known_to_vectra")
+        self.assertEqual(statuses["tournament_result"], "observed_after_move")
 
     def test_summary_keeps_spikes_and_dips_separate(self):
         moves = [
