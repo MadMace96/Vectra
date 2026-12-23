@@ -658,3 +658,10 @@
 
 .portfolio-lot-actions{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
 .portfolio-lot-actions button{padding:7px 10px;font-size:10px}
+
+
+.portfolio-credit-form{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(120px,.6fr) minmax(160px,1fr) auto;align-items:center;gap:9px;margin:0 0 16px;padding:13px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
+.portfolio-credit-form>div{display:grid;gap:4px}.portfolio-credit-form b{font-size:12px}.portfolio-credit-form span{font-size:10px;color:var(--muted);line-height:1.4}
+.portfolio-credit-form input{min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;background:#0b1524;color:var(--text);font:inherit;font-size:12px}
+@media(max-width:800px){.portfolio-credit-form{grid-template-columns:1fr 1fr}.portfolio-credit-form>div{grid-column:1/-1}}
+@media(max-width:460px){.portfolio-credit-form{grid-template-columns:1fr}.portfolio-credit-form>div{grid-column:auto}}
