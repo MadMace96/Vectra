@@ -27,11 +27,21 @@ export default function PortfolioPage() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [s, l] = await Promise.all([fetch("/api/portfolio/summary", { cache: "no-store" }), fetch("/api/portfolio/positions", { cache: "no-store" })]);
-      const sj = await s.json(), lj = await l.json();
+      const [s, l, t, w, market] = await Promise.all([
+        fetch("/api/portfolio/summary", { cache: "no-store" }),
+        fetch("/api/portfolio/positions", { cache: "no-store" }),
+        fetch("/api/portfolio/transactions", { cache: "no-store" }),
+        fetch("/api/portfolio/store-credit/ledger", { cache: "no-store" }),
+        fetch("/api/market/signals?limit=100&days=90", { cache: "no-store" }),
+      ]);
+      const sj = await s.json(), lj = await l.json(), tj = t.ok ? await t.json() : [], wj = w.ok ? await w.json() : [], mj = market.ok ? await market.json() : {};
       if (!s.ok) throw new Error(sj.detail || sj.error || "Portfolio summary unavailable.");
-      if (!l.ok) throw new Error(lj.detail || lj.error || "Portfolio lots unavailable.");
+      if (!l.ok) throw new Error(lj.detail || lj.error || "Portfolio positions unavailable.");
       setSummary(sj); setLots(lj);
+      setTransactions(Array.isArray(tj) ? tj : []);
+      setCreditLedger(Array.isArray(wj) ? wj : []);
+      const groups = mj.opportunity_groups || {};
+      setSellSignals([...(Array.isArray(groups.sell_on_spike) ? groups.sell_on_spike : []), ...(Array.isArray(groups.premium_spike_exit) ? groups.premium_spike_exit : [])]);
     } catch (e) { setError(e instanceof Error ? e.message : "Portfolio unavailable."); }
   }, []);
   useEffect(() => { void load(); }, [load]);
