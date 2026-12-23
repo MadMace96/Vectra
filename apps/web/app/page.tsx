@@ -151,7 +151,7 @@ export default function Home() {
   return <main className="shell dashboard-shell">
     <header className="topbar">
       <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a>
-      <nav className="nav"><a href="/" aria-current="page">Dashboard</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a></nav>
+      <nav className="nav"><a href="/" aria-current="page">Buy / Sell signals</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a></nav>
       <span className="status">Market intelligence</span>
     </header>
 
@@ -214,15 +214,15 @@ export default function Home() {
     </section>
 
     <section className="market-opportunities">
-      <div className="dashboard-section-head"><div><div className="eyebrow">Predictions</div><h2>Market signals</h2></div>
+      <div className="dashboard-section-head"><div><div className="eyebrow">Buy low · Sell high</div><h2>Buy and sell opportunities</h2></div>
       </div>
       <p className="market-scope-note">Candidates come from market-wide MTG discovery across formats and price tiers. Your collection only marks cards you own; it does not decide which cards appear. Each lane ranks a different type of opportunity; a falling price is not automatically a buy signal.</p>
       <div className="market-lanes-grid">
         {[
-          { title: "High-dollar spikes", subtitle: "Established-value cards with meaningful dollar upside or rapid appreciation.", rows: spikeExitCandidates.filter((item) => (item.latest_price ?? 0) >= 20 && item.market_segment !== "premium_collector"), empty: "No ordinary cards above $20 currently meet the spike-review criteria.", key: "high-spike" },
-          { title: "High-dollar dips", subtitle: "Higher-priced cards with a potentially recoverable pullback—not simply a falling price.", rows: dipCandidates.filter((item) => (item.latest_price ?? 0) >= 20 && item.market_segment !== "premium_collector"), empty: "No ordinary cards above $20 currently meet the dip-recovery criteria.", key: "high-dip" },
-          { title: "Percentage spikes", subtitle: "Lower-priced cards with outsized percentage momentum and breakout evidence. Small dollar moves can still matter here.", rows: [...new Map([...breakoutSignals, ...provisionalBreakouts].filter((item) => (item.latest_price ?? 0) >= 0.5 && (item.latest_price ?? 0) < 20).map((item): [string, MarketSignal] => [item.printing_id || item.name, item])).values()], empty: "No lower-priced cards currently meet the breakout-evidence criteria.", key: "pct-spike" },
-          { title: "Percentage dips", subtitle: "Lower-priced cards with meaningful pullbacks and signs that recovery may be plausible.", rows: dipCandidates.filter((item) => (item.latest_price ?? 0) >= 0.5 && (item.latest_price ?? 0) < 20), empty: "No lower-priced cards currently meet the dip-recovery criteria.", key: "pct-dip" }
+          { title: "High-dollar sell / exit signals", subtitle: "Established-value cards where the spike may offer an attractive exit before momentum fades.", rows: spikeExitCandidates.filter((item) => (item.latest_price ?? 0) >= 20 && item.market_segment !== "premium_collector"), empty: "No ordinary cards above $20 currently meet the spike-review criteria.", key: "high-spike" },
+          { title: "High-dollar buy-the-dip", subtitle: "Higher-priced cards with a potentially recoverable pullback—not simply a falling price.", rows: dipCandidates.filter((item) => (item.latest_price ?? 0) >= 20 && item.market_segment !== "premium_collector"), empty: "No ordinary cards above $20 currently meet the dip-recovery criteria.", key: "high-dip" },
+          { title: "Percentage breakout buys", subtitle: "Lower-priced cards with outsized percentage momentum and breakout evidence, weighed against absolute dollar upside.", rows: [...new Map([...breakoutSignals, ...provisionalBreakouts].filter((item) => (item.latest_price ?? 0) >= 0.5 && (item.latest_price ?? 0) < 20).map((item): [string, MarketSignal] => [item.printing_id || item.name, item])).values()], empty: "No lower-priced cards currently meet the breakout-evidence criteria.", key: "pct-spike" },
+          { title: "Percentage buy-the-dip", subtitle: "Lower-priced cards with meaningful pullbacks and signs that recovery may be plausible.", rows: dipCandidates.filter((item) => (item.latest_price ?? 0) >= 0.5 && (item.latest_price ?? 0) < 20), empty: "No lower-priced cards currently meet the dip-recovery criteria.", key: "pct-dip" }
         ].map((lane) => <section className="market-lane" key={lane.key}>
           <div className="market-lane-heading"><div><h3>{lane.title}</h3><p>{lane.subtitle}</p></div><span>{lane.rows.length} / 15</span></div>
           {lane.rows.length ? <div className="opportunity-grid">{lane.rows.slice(0, 15).map((signal) => <OpportunityCard key={lane.key + "-" + (signal.printing_id || signal.name)} signal={signal} owned={ownedNames.has(signal.name.toLowerCase().trim())} evaluation={evaluation}/>)}</div> : <div className="market-lane-empty">{lane.empty}</div>}
