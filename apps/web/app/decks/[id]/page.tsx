@@ -21,7 +21,7 @@ type Printing = {
   card_faces?: { image_uris?: { normal?: string } }[];
 };
 type Card = { name: string; quantity: number; printing?: Printing };
-type Deck = { id: string; name: string; cardNames: string[]; cards?: Card[]; sourceUrl?: string; format?: string; commander?: string };
+type Deck = { id: string; name: string; cardNames: string[]; allocations?: Record<string, number>; cards?: Card[]; sourceUrl?: string; format?: string; commander?: string };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -131,7 +131,7 @@ export default function DecksPage() {
   }
 
   const activeDeck = decks.find((deck) => deck.id === activeId);
-  const deckCards = useMemo(() => activeDeck?.cards?.length ? activeDeck.cards.map((entry) => { const owned = cards.find((card) => card.name === entry.name); return {...entry, printing:entry.printing || owned?.printing}; }) : cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
+  const deckCards = useMemo(() => cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
   const sortedDeckCards = useMemo(() => [...deckCards].sort((a,b) => {
     if (deckSort === "price-high") return Number(marketPriceOf(b.printing) || 0) - Number(marketPriceOf(a.printing) || 0);
     if (deckSort === "price-low") return Number(marketPriceOf(a.printing) || 0) - Number(marketPriceOf(b.printing) || 0);
@@ -187,7 +187,7 @@ export default function DecksPage() {
         return { ...card, printing: exactPrinting || namedFallback || card.printing };
       };
       setCards((current) => current.map(updateCard));
-      setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, cards: deck.cards?.map(updateCard) } : deck));
+
       setPriceRefreshAt(new Date().toLocaleString());
       setMessage("Updated market data for " + rows.length + " cards. Historical daily sampling is recorded on the collection page.");
     } catch (error) {
