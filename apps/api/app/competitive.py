@@ -249,7 +249,7 @@ async def sync_topdeck(
 
 
 SPICERACK_API = "https://api.spicerack.gg/api/export-decklists/"
-SPICERACK_FORMATS = {"STANDARD": "Standard", "PIONEER": "Pioneer", "MODERN": "Modern", "LEGACY": "Legacy", "PAUPER": "Pauper"}
+SPICERACK_FORMATS = ("Standard", "Pioneer", "Modern", "Legacy", "Pauper")
 
 
 @router.post("/sync/spicerack", dependencies=[Depends(require_competitive_token)])
@@ -259,11 +259,11 @@ async def sync_spicerack(days: int = Query(default=14, ge=1, le=90), db: Session
     format_results: dict[str, dict[str, int]] = {}
     skipped_by_format: dict[str, int] = {}
     async with httpx.AsyncClient(timeout=45, headers={"Accept": "application/json", "User-Agent": "Vectra-MTG-Market-Research/1.0"}) as client:
-        for index, (code, label) in enumerate(SPICERACK_FORMATS.items()):
+        for index, label in enumerate(SPICERACK_FORMATS):
             if index:
                 await asyncio.sleep(1.1)  # keep public-source polling conservative
             try:
-                response = await client.get(SPICERACK_API, params={"num_days": days, "event_format": code, "decklist_as_text": "true"})
+                response = await client.get(SPICERACK_API, params={"num_days": days, "event_format": label, "decklist_as_text": "true"})
                 response.raise_for_status()
                 payload = response.json()
                 if not isinstance(payload, list):
@@ -285,7 +285,7 @@ async def sync_spicerack(days: int = Query(default=14, ge=1, le=90), db: Session
                     "standings": [
                         {"standing": index + 1, "wins": _positive_count(row.get("winsSwiss")) + _positive_count(row.get("winsBracket")),
                          "losses": _positive_count(row.get("lossesSwiss")) + _positive_count(row.get("lossesBracket")),
-                         "draws": _positive_count(row.get("draws")), "decklist_text": row.get("decklist_text")}
+                         "draws": _positive_count(row.get("draws")), "decklist_text": row.get("decklist_text") or row.get("decklist")}
                         for index, row in enumerate(event.get("standings", [])) if isinstance(row, dict)
                     ],
                 }
