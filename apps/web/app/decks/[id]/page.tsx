@@ -91,15 +91,7 @@ export default function DecksPage() {
   function saveDeckPrinting() {
     if (!activeId || !selectedCard || !pendingDeckPrinting) return;
     const printing = pendingDeckPrinting;
-    setDecks((current) => current.map((deck) => {
-      if (deck.id !== activeId) return deck;
-      const existing = deck.cards?.length ? deck.cards : deckCards;
-      let updatedOne = false;
-      return { ...deck, cards: existing.map((card) => {
-        if (!updatedOne && card.name === selectedCard.name) { updatedOne = true; return { ...card, printing }; }
-        return card;
-      }) };
-    }));
+    setCards((current) => current.map((card) => card.name === selectedCard.name ? { ...card, printing } : card));
     setSelectedCard({ ...selectedCard, printing });
     setPendingDeckPrinting(null);
     setMessage("Saved " + selectedCard.name + " as " + (printing.set_name || "the selected printing") + " in this deck.");
@@ -117,8 +109,10 @@ export default function DecksPage() {
   }), [deckCards, deckSort]);
   const availableCards = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return cards.filter((card) => !activeDeck?.cardNames.includes(card.name) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
-  }, [cards, activeDeck, search]);
+    const allocated = new Map<string, number>();
+    for (const deck of decks) for (const [name, quantity] of Object.entries(deck.allocations || {})) allocated.set(name, (allocated.get(name) || 0) + Number(quantity));
+    return cards.filter((card) => card.quantity > (allocated.get(card.name) || 0) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
+  }, [cards, decks, search]);
   const deckValue = deckCards.reduce((sum, card) => sum + Number(marketPriceOf(card.printing) || 0) * card.quantity, 0);
   const unpricedCards = deckCards.filter((card) => !marketPriceOf(card.printing)).length;
   const missingCardData = deckCards.filter((card) => !card.printing).length;
@@ -171,8 +165,11 @@ export default function DecksPage() {
   }
   function addCard(cardName: string) {
     if (!activeId) return;
-    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:[...new Set([...deck.cardNames,cardName])],cards:undefined} : deck));
-    setMessage("Added " + cardName + ".");
+    const owned = cards.find((card) => card.name === cardName);
+    const allocated = decks.reduce((sum, deck) => sum + Number(deck.allocations?.[cardName] || 0), 0);
+    if (!owned || allocated >= owned.quantity) { setMessage("All owned copies of " + cardName + " are already allocated."); return; }
+    setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, allocations: { ...deck.allocations, [cardName]: Number(deck.allocations?.[cardName] || 0) + 1 }, cardNames: [...new Set([...deck.cardNames, cardName])] } : deck));
+    setMessage("Allocated one owned copy of " + cardName + " to this deck.");
   }
   function removeCard(cardName: string) {
     if (!activeId) return;
