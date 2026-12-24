@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/adaptive-walk-forward-prediction-engine, feat/expanded-directional-forecast-watchlist]
+    branches: [main, feat/adaptive-walk-forward-prediction-engine, feat/expanded-directional-forecast-watchlist, feat/broader-market-analysis-coverage]
 
 jobs:
   web:
