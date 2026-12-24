@@ -42,7 +42,7 @@ class AdaptivePredictionEngineTests(unittest.TestCase):
         self.assertIn("trend", holdout)
         self.assertIn("reversion", holdout)
         self.assertIn("flat", holdout)
-        self.assertIn("untouched later chronological outcomes", result["holdout_evaluation_note"])
+        self.assertIn("later chronological holdout outcomes", result["holdout_evaluation_note"])
 
     def test_two_hundred_forty_day_history_can_supply_fit_and_holdout_samples(self):
         rows = _series(days=247)
