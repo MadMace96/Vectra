@@ -58,6 +58,7 @@ class AdoptionSnapshotIn(BaseModel):
     independent_builder_count: int = Field(ge=1)
     sampling_method: str = Field(min_length=1, max_length=100)
     source_url: HttpUrl
+    image_uri: HttpUrl | None = None
 
     @model_validator(mode="after")
     def validate_sample(self):
@@ -92,6 +93,7 @@ def record_adoption_snapshot(payload: AdoptionSnapshotIn, db: Session = Depends(
             "independent_builder_count": payload.independent_builder_count,
             "window_days": payload.window_days,
             "sampling_method": payload.sampling_method,
+            "image_uri": str(payload.image_uri) if payload.image_uri else None,
         },
     )
     result = record_driver_observation(observation, db)
@@ -242,6 +244,7 @@ def market_adoption_trends(
             "oracle_id": oracle_id,
             "card_name": latest.card_name,
             "scryfall_id": latest.scryfall_id,
+            "image_uri": (latest.metadata_json or {}).get("image_uri"),
             "latest_observed_at": latest.observed_at.isoformat(),
             "providers": trends,
             "best_growth_pct": max(
