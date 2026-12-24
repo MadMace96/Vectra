@@ -16,7 +16,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 from sqlalchemy import and_, case, func, inspect, or_, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -69,6 +69,39 @@ class TrackPrinting(BaseModel):
 
 class TrackRequest(BaseModel):
     printings: list[TrackPrinting] = Field(min_length=1, max_length=500)
+
+
+class CulturalSignalIn(BaseModel):
+    scryfall_id: str | None = Field(default=None, max_length=36)
+    oracle_id: str | None = Field(default=None, max_length=36)
+    source: str = Field(min_length=1, max_length=80)
+    source_item_id: str = Field(min_length=1, max_length=180)
+    source_url: HttpUrl
+    category: str = Field(min_length=1, max_length=50)
+    theme_tags: list[str] = Field(default_factory=list, max_length=30)
+    headline: str = Field(min_length=1, max_length=500)
+    published_at: datetime | None = None
+    observed_at: datetime
+    engagement_count: int | None = Field(default=None, ge=0)
+    mention_count: int | None = Field(default=None, ge=0)
+    sentiment: float | None = Field(default=None, ge=-1, le=1)
+    evidence_confidence: float = Field(default=0.5, ge=0, le=1)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_target_and_timestamps(self):
+        if bool(self.scryfall_id) == bool(self.oracle_id):
+            raise ValueError("Provide exactly one exact printing ID or Oracle ID.")
+        for value in (self.published_at, self.observed_at):
+            if value is not None and value.tzinfo is None:
+                raise ValueError("Cultural signal timestamps must include a timezone.")
+        if not self.source_url.scheme == "https":
+            raise ValueError("Cultural signal source URLs must use HTTPS.")
+        return self
+
+
+class CulturalSignalBatchIn(BaseModel):
+    observations: list[CulturalSignalIn] = Field(min_length=1, max_length=100)
 
 
 def require_ingestion_token(x_vectra_token: str | None = Header(default=None, alias="X-Vectra-Token")) -> None:
@@ -728,6 +761,64 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "total_snapshot_rows": snapshot_rows,
             },
         },
+    }
+
+
+@router.post("/cultural-signals/ingest", dependencies=[Depends(require_ingestion_token)])
+def ingest_cultural_signals(
+    payload: CulturalSignalBatchIn,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Idempotently ingest sourced attention/adoption observations; never infer price direction here."""
+    inserted = updated = skipped = 0
+    for item in payload.observations:
+        if item.scryfall_id:
+            if db.get(TrackedPrinting, item.scryfall_id) is None:
+                skipped += 1
+                continue
+            target_key = "printing:" + item.scryfall_id
+        else:
+            if db.get(CardOracleProfile, item.oracle_id) is None:
+                skipped += 1
+                continue
+            target_key = "oracle:" + str(item.oracle_id)
+
+        row = db.scalar(select(CardCulturalSignal).where(
+            CardCulturalSignal.source == item.source.strip(),
+            CardCulturalSignal.source_item_id == item.source_item_id.strip(),
+            CardCulturalSignal.target_key == target_key,
+        ))
+        values = {
+            "scryfall_id": item.scryfall_id,
+            "oracle_id": item.oracle_id,
+            "source": item.source.strip(),
+            "source_item_id": item.source_item_id.strip(),
+            "target_key": target_key,
+            "source_url": str(item.source_url),
+            "category": item.category.strip().lower(),
+            "theme_tags": list(dict.fromkeys(tag.strip().lower() for tag in item.theme_tags if tag.strip()))[:30],
+            "headline": item.headline.strip(),
+            "published_at": item.published_at,
+            "observed_at": item.observed_at,
+            "engagement_count": item.engagement_count,
+            "mention_count": item.mention_count,
+            "sentiment": item.sentiment,
+            "evidence_confidence": item.evidence_confidence,
+            "metadata_json": item.metadata_json,
+        }
+        if row is None:
+            db.add(CardCulturalSignal(**values))
+            inserted += 1
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+            updated += 1
+    db.commit()
+    return {
+        "received": len(payload.observations),
+        "inserted": inserted,
+        "updated": updated,
+        "skipped_unknown_card": skipped,
     }
 
 
