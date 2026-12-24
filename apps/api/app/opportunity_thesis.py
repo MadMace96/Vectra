@@ -167,19 +167,34 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
             market_quality += 8
         elif price_observations >= 3:
             market_quality += 4
-    if price_age is not None and 0 <= price_age <= 3:
-        market_quality += 8
-    elif price_age is not None and 3 < price_age <= 7:
-        market_quality += 4
+    if same_printing_comparable:
+        if price_age is not None and 0 <= price_age <= 3:
+            market_quality += 8
+        elif price_age is not None and 3 < price_age <= 7:
+            market_quality += 4
 
     cheapest_nm_nonfoil = _number(market.get("cheapest_nm_nonfoil_price"))
+    cheapest_start_price = _number(market.get("cheapest_nm_nonfoil_start_price"))
     cheapest_basis = str(market.get("cheapest_nm_nonfoil_basis") or "").strip().lower()
+    cheapest_start_basis = str(market.get("cheapest_nm_nonfoil_start_basis") or "").strip().lower()
+    cheapest_checked = _datetime(market.get("cheapest_nm_nonfoil_checked_at"))
+    cheapest_start_checked = _datetime(market.get("cheapest_nm_nonfoil_start_checked_at"))
+    cheapest_start_printing_id = str(market.get("cheapest_nm_nonfoil_start_printing_id") or "").strip() or None
+    cheapest_current_printing_id = str(market.get("cheapest_nm_nonfoil_current_printing_id") or "").strip() or None
     cheapest_is_verified = bool(
         cheapest_nm_nonfoil is not None and cheapest_nm_nonfoil >= 0
-        and cheapest_basis == "lowest_nm_nonfoil"
-        and market.get("cheapest_nm_nonfoil_checked_at")
-        and _datetime(market.get("cheapest_nm_nonfoil_checked_at")) is not None
-        and _datetime(market.get("cheapest_nm_nonfoil_checked_at")) <= cutoff
+        and cheapest_start_price is not None and cheapest_start_price >= 0
+        and cheapest_basis == "lowest_nm_nonfoil" and cheapest_start_basis == "lowest_nm_nonfoil"
+        and cheapest_checked and cheapest_start_checked
+        and cheapest_checked <= cutoff and cheapest_start_checked <= cutoff
+        and cheapest_start_printing_id and cheapest_current_printing_id
+    )
+    cheapest_copy_change_pct = (
+        round((cheapest_nm_nonfoil / cheapest_start_price - 1) * 100, 1)
+        if cheapest_is_verified and cheapest_start_price > 0 else None
+    )
+    cheapest_printing_changed = bool(
+        cheapest_is_verified and cheapest_start_printing_id != cheapest_current_printing_id
     )
 
     catalysts = _known_catalysts(candidate.get("catalysts"), cutoff)
@@ -216,7 +231,7 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         if str(value).strip()
     }) if isinstance(adoption.get("independent_providers"), list) else (1 if adoption_provider and adoption_eligible else 0)
 
-    if identity_complete and adoption_eligible and independent_adoption_sources >= 2 and market_quality >= 12 and len(catalyst_sources) >= 2:
+    if identity_complete and adoption_eligible and independent_adoption_sources >= 2 and same_printing_comparable and market_quality >= 12 and len(catalyst_sources) >= 2:
         confidence = "high"
     elif identity_complete and adoption_eligible and (builders or 0) >= 5 and (market_quality >= 4 or catalysts):
         confidence = "medium"
@@ -279,7 +294,12 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
             "same_printing_change_pct": market_change_pct,
             "same_printing_observations": int(price_observations) if price_observations is not None else None,
             "price_observation_age_days": int(price_age) if price_age is not None else None,
+            "cheapest_nm_nonfoil_start_price": cheapest_start_price if cheapest_is_verified else None,
             "cheapest_nm_nonfoil_price": cheapest_nm_nonfoil if cheapest_is_verified else None,
+            "cheapest_nm_nonfoil_change_pct": cheapest_copy_change_pct,
+            "cheapest_nm_nonfoil_start_printing_id": cheapest_start_printing_id if cheapest_is_verified else None,
+            "cheapest_nm_nonfoil_current_printing_id": cheapest_current_printing_id if cheapest_is_verified else None,
+            "cheapest_nm_nonfoil_printing_changed": cheapest_printing_changed,
             "cheapest_nm_nonfoil_verified": cheapest_is_verified,
             "evidence_quality_score": market_quality,
         },
