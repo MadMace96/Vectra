@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import MARKET_FORECAST_MODEL_VERSION, get_forecast_snapshot_evaluation, get_market_mover_snapshot_evaluation, router, snapshot_market_forecasts
+from app.market import MARKET_FORECAST_MODEL_VERSION, get_forecast_snapshot_evaluation, get_market_mover_snapshot_evaluation, router, snapshot_market_forecasts, summarize_confidence_reliability
 from app.models import ForecastSnapshot, ForecastSnapshotRun, PriceObservation, TrackedPrinting
 
 
@@ -32,6 +32,27 @@ class ForecastSnapshotTests(unittest.TestCase):
             for index, printing_id in enumerate(self.printing_ids)
         ])
         self.db.commit()
+
+
+    def test_confidence_reliability_is_diagnostic_and_uses_sample_gates(self):
+        samples = (
+            [{"score_pct": 80, "direction_correct": index < 18} for index in range(30)]
+            + [{"score_pct": 40, "direction_correct": index < 18} for index in range(30)]
+            + [{"score_pct": 100, "direction_correct": True}]
+        )
+        result = summarize_confidence_reliability(samples)
+        self.assertEqual(result["status"], "diagnostic_only")
+        self.assertFalse(result["calibrated_probability_available"])
+        self.assertEqual(result["reliable_bin_count"], 2)
+        self.assertEqual(result["expected_absolute_calibration_gap_pct"], 20.0)
+        self.assertEqual(result["weighted_signed_calibration_gap_pct"], 0.0)
+        self.assertEqual(result["bins"][4]["sample_gate"], "insufficient_sample")
+
+    def test_confidence_reliability_does_not_claim_calibration_without_samples(self):
+        result = summarize_confidence_reliability([])
+        self.assertEqual(result["status"], "insufficient_sample")
+        self.assertIsNone(result["expected_absolute_calibration_gap_pct"])
+        self.assertFalse(result["calibrated_probability_available"])
 
     def tearDown(self):
         self.db.close()
