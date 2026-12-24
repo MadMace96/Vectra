@@ -16,6 +16,8 @@ VALID_PRICE_BASES = {"tcgplayer_market", "vendor_sale_weighted", "lowest_nm_nonf
 
 
 def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         result = float(value)
     except (TypeError, ValueError):
@@ -249,6 +251,8 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         warnings.append("Same-printing price history is unavailable or mismatched; no price-change claim is made.")
     if not cheapest_is_verified:
         warnings.append("Cheapest credible NM nonfoil listing has not been independently verified.")
+    elif cheapest_printing_changed:
+        warnings.append("The cheapest NM nonfoil printing changed between snapshots; its price delta is not a same-printing return.")
     if not catalysts:
         warnings.append("No catalyst with a Vectra first-seen timestamp at or before the evaluation cutoff.")
     if supply.get("reprint_status") in {"announced", "spoiled", "in_product"}:
