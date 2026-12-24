@@ -101,6 +101,7 @@ def backtest_adoption_lead(
     printing_prices: dict[str, list[dict[str, Any]]],
     horizons: tuple[int, ...] = (7, 30, 60),
     minimum_adoption_change_pct: float = 10.0,
+    minimum_adoption_change_pp: float = 0.5,
 ) -> dict[str, Any]:
     """Test whether adoption acceleration precedes returns on exact ordinary printings.
 
@@ -110,7 +111,6 @@ def backtest_adoption_lead(
     scryfall_id and contain dated price observations. Future prices are outcomes
     only; no future price is read as an input feature.
     """
-    outcomes: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
     matched_outcomes: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
     baseline: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
     by_format_outcomes: dict[str, dict[str, list[float]]] = defaultdict(lambda: {f"{h}d": [] for h in horizons})
@@ -125,10 +125,14 @@ def backtest_adoption_lead(
         try:
             current = float(signal["inclusion_pct"])
             previous = float(signal["previous_inclusion_pct"])
+            if current < 0 or previous < 0:
+                continue
             delta = (current / previous - 1) * 100 if previous > 0 else None
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             continue
-        if delta is None or delta < minimum_adoption_change_pct:
+        if (delta is not None and delta < minimum_adoption_change_pct) or (
+            delta is None and current < minimum_adoption_change_pp
+        ):
             continue
         # A change is comparable only when both observations used the same
         # source cohort. Missing provenance is not silently treated as a match.
