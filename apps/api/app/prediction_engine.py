@@ -1,0 +1,186 @@
+"""Adaptive, walk-forward MTG price prediction.
+
+This is a transparent ensemble, not a trained black-box model. Candidate models
+are scored only on historical forecast origins whose 30-day outcomes were already
+observable at the current as-of date. The resulting weights and residual interval
+are stored with each live signal for auditability.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from math import isfinite, log
+from statistics import median
+from typing import Any
+
+MODEL_VERSION = "adaptive-walk-forward-v1"
+HORIZON_DAYS = 30
+MIN_TRAINING_SAMPLES = 8
+MAX_ABS_RETURN_PCT = 35.0
+
+
+def _day(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_points(points: list[dict[str, Any]], as_of: date) -> list[dict[str, Any]]:
+    by_day: dict[date, float] = {}
+    for point in points:
+        day = _day(point.get("date"))
+        try:
+            price = float(point.get("price"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if day is None or day > as_of or not isfinite(price) or price <= 0:
+            continue
+        by_day[day] = price
+    return [{"date": day, "price": by_day[day]} for day in sorted(by_day)]
+
+
+def _nearest(points: list[dict[str, Any]], target: date, tolerance: int = 7) -> float | None:
+    candidates = [
+        point for point in points
+        if abs((point["date"] - target).days) <= tolerance
+    ]
+    if not candidates:
+        return None
+    return min(candidates, key=lambda point: abs((point["date"] - target).days))["price"]
+
+
+def _pct(start: float | None, end: float) -> float | None:
+    if start is None or start <= 0:
+        return None
+    value = (end / start - 1.0) * 100.0
+    return value if isfinite(value) else None
+
+
+def _candidate_returns(history: list[dict[str, Any]]) -> dict[str, float] | None:
+    if len(history) < 30:
+        return None
+    latest = history[-1]
+    current = latest["price"]
+    day = latest["date"]
+    p7 = _nearest(history, day - timedelta(days=7), 3)
+    p30 = _nearest(history, day - timedelta(days=30), 7)
+    p90 = _nearest(history, day - timedelta(days=90), 10)
+    m7 = _pct(p7, current)
+    m30 = _pct(p30, current)
+    m90 = _pct(p90, current)
+    # No annualized extrapolation: the trend forecast is intentionally shrunk.
+    trend = max(-MAX_ABS_RETURN_PCT, min(MAX_ABS_RETURN_PCT,
+        0.45 * (m7 or 0.0) + 0.35 * (m30 or 0.0) + 0.20 * (m90 or 0.0)))
+    # A partial reversion toward the recent price median is a separate model.
+    recent = [point["price"] for point in history if point["date"] >= day - timedelta(days=89)]
+    median_price = median(recent) if len(recent) >= 10 else current
+    reversion = max(-15.0, min(15.0, ((median_price / current) - 1.0) * 20.0))
+    return {"trend": trend, "reversion": reversion, "flat": 0.0}
+
+
+def _quantile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    position = (len(ordered) - 1) * fraction
+    lower = int(position)
+    upper = min(len(ordered) - 1, lower + 1)
+    weight = position - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
+def adaptive_walk_forward_forecast(
+    points: list[dict[str, Any]],
+    as_of: date,
+    horizon_days: int = HORIZON_DAYS,
+) -> dict[str, Any]:
+    """Return a 30-day ensemble estimate, or a transparent warm-up status."""
+    if horizon_days < 1:
+        raise ValueError("horizon_days must be positive")
+    clean = _clean_points(points, as_of)
+    if not clean:
+        return {"engine_status": "insufficient_history", "model_version": MODEL_VERSION}
+
+    # Historical origins are spaced weekly to reduce highly overlapping labels.
+    samples: list[dict[str, Any]] = []
+    for index in range(89, len(clean) - 1, 7):
+        origin = clean[index]
+        target = origin["date"] + timedelta(days=horizon_days)
+        future = next(
+            (point for point in clean[index + 1:]
+             if target <= point["date"] <= target + timedelta(days=7)),
+            None,
+        )
+        if future is None:
+            continue
+        candidates = _candidate_returns(clean[:index + 1])
+        if not candidates:
+            continue
+        actual = _pct(origin["price"], future["price"])
+        if actual is None:
+            continue
+        samples.append({"predictions": candidates, "actual": actual})
+
+    if len(samples) < MIN_TRAINING_SAMPLES:
+        return {
+            "engine_status": "warming_up",
+            "model_version": MODEL_VERSION,
+            "training_samples": len(samples),
+            "minimum_training_samples": MIN_TRAINING_SAMPLES,
+            "reason": "The adaptive model needs at least eight matured, time-separated 30-day outcomes for this printing.",
+        }
+
+    errors: dict[str, float] = {}
+    for model in ("trend", "reversion", "flat"):
+        errors[model] = sum(
+            abs(sample["predictions"][model] - sample["actual"])
+            for sample in samples
+        ) / len(samples)
+
+    inverse = {model: 1.0 / max(1.0, error) for model, error in errors.items()}
+    total = sum(inverse.values())
+    weights = {model: value / total for model, value in inverse.items()}
+
+    current_candidates = _candidate_returns(clean)
+    if current_candidates is None:
+        return {
+            "engine_status": "insufficient_history",
+            "model_version": MODEL_VERSION,
+            "training_samples": len(samples),
+        }
+    predicted = sum(weights[model] * current_candidates[model] for model in weights)
+    predicted = max(-MAX_ABS_RETURN_PCT, min(MAX_ABS_RETURN_PCT, predicted))
+    residuals = [
+        sample["actual"] - sum(
+            weights[model] * sample["predictions"][model] for model in weights
+        )
+        for sample in samples
+    ]
+    low_residual = _quantile(residuals, 0.20)
+    high_residual = _quantile(residuals, 0.80)
+    low = max(-MAX_ABS_RETURN_PCT, predicted + low_residual)
+    high = min(MAX_ABS_RETURN_PCT, predicted + high_residual)
+    if low > high:
+        low, high = high, low
+
+    return {
+        "engine_status": "active",
+        "model_version": MODEL_VERSION,
+        "horizon_days": horizon_days,
+        "predicted_change_pct": round(predicted, 2),
+        "predicted_price": round(clean[-1]["price"] * (1.0 + predicted / 100.0), 2),
+        "range_low_change_pct": round(low, 2),
+        "range_high_change_pct": round(high, 2),
+        "range_low_price": round(clean[-1]["price"] * (1.0 + low / 100.0), 2),
+        "range_high_price": round(clean[-1]["price"] * (1.0 + high / 100.0), 2),
+        "training_samples": len(samples),
+        "model_mae_pct": {key: round(value, 2) for key, value in errors.items()},
+        "ensemble_weights": {key: round(value, 3) for key, value in weights.items()},
+        "interval_method": "empirical 20th–80th percentile of walk-forward ensemble residuals; not a calibrated probability interval",
+        "probability_calibrated": False,
+        "validation_method": "weekly rolling origins; each feature uses only prices available at that origin; only matured 30-day outcomes are scored",
+    }
