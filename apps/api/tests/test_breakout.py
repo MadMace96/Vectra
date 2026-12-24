@@ -254,6 +254,18 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(result["price_observations_30d"], 1)
 
 
+    def test_accessible_foil_and_showcase_remain_ordinary_market(self):
+        self.assertEqual(classify_market_segment(signal(printing_finishes=["nonfoil", "foil"], price_finish="foil", printing_frame_effects=["showcase"], printing_promo=True, collectible_full_art=True)), "ordinary")
+
+    def test_reserved_list_and_serialized_printings_are_collector_market(self):
+        self.assertEqual(classify_market_segment(signal(printing_reserved_list=True)), "premium_collector")
+        self.assertEqual(classify_market_segment(signal(is_serialized=True)), "premium_collector")
+
+    def test_special_treatment_is_premium_but_generic_etched_is_not(self):
+        self.assertEqual(classify_market_segment(signal(collectible_promo_types=["surgefoil"])), "premium_collector")
+        self.assertEqual(classify_market_segment(signal(price_finish="etched")), "ordinary")
+
+
 if __name__ == "__main__":
     unittest.main()
 
