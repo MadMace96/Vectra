@@ -131,7 +131,7 @@ def adaptive_walk_forward_forecast(
             "model_version": MODEL_VERSION,
             "training_samples": len(samples),
             "minimum_training_samples": MIN_TRAINING_SAMPLES,
-            "reason": "The adaptive model needs at least eight matured, time-separated 30-day outcomes for this printing.",
+            "reason": "The adaptive model needs at least twelve matured, time-separated 30-day outcomes for this printing.",
         }
 
     # Fit ensemble weights on the older portion, then estimate the interval
