@@ -60,7 +60,7 @@ class CompetitiveParsingTests(unittest.TestCase):
             "startDate": time.time() - 86400,
             "topCut": 8,
             "standings": [
-                {"id": "opaque-player-1", "name": "Private Name One", "standing": 1, "decklist": "4 Lightning Bolt\n4 Island"},
+                {"id": "opaque-player-1", "name": "Private Name One", "standing": 1, "decklist": "4 Lightning Bolt\n4 Island\nSideboard\n2 Negate"},
                 {"id": "opaque-player-2", "name": "Private Name Two", "standing": 2, "decklist": "4 Lightning Bolt\n4 Island"},
             ],
         }
@@ -71,12 +71,13 @@ class CompetitiveParsingTests(unittest.TestCase):
             self.assertEqual(second["decks"], 2)
             self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveEvent)), 1)
             self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveDeck)), 2)
-            self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveDeckCard)), 4)
+            self.assertEqual(db.scalar(select(func.count()).select_from(CompetitiveDeckCard)), 5)
             adoption = competitive_card_adoption(format="Modern", days=30, limit=100, db=db)
             lightning = next(card for card in adoption["cards"] if card["name"] == "Lightning Bolt")
             self.assertEqual(lightning["decks"], 2)
             self.assertEqual(lightning["adoption_pct"], 100.0)
             self.assertEqual(lightning["top_cut_share_pct"], 100.0)
+            self.assertNotIn("Negate", {card["name"] for card in adoption["cards"]})
             event = db.scalar(select(CompetitiveEvent))
             self.assertNotIn("Private Name", repr(event.__dict__))
             self.assertNotIn("opaque-player", repr(db.scalars(select(CompetitiveDeck)).all()))
