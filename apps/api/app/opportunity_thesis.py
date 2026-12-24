@@ -85,7 +85,10 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     current_decks = _number(adoption.get("current_decks"))
     prior_decks = _number(adoption.get("prior_decks"))
     builders = _number(adoption.get("independent_builders_current"))
+    prior_builders = _number(adoption.get("independent_builders_prior"))
     sampled = _number(adoption.get("sampled_decks_current"))
+    prior_sampled = _number(adoption.get("sampled_decks_prior"))
+    sampling_method = str(adoption.get("sampling_method") or "").strip()
     current_window = _number(adoption.get("current_window_days"))
     prior_window = _number(adoption.get("prior_window_days"))
     adoption_provider = str(adoption.get("provider") or "").strip() or None
@@ -93,20 +96,27 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     comparable_windows = bool(
         current_window and prior_window and current_window == prior_window
         and adoption_provider and adoption_observed and adoption_observed <= cutoff
+        and sampling_method
     )
     adoption_eligible = bool(
         comparable_windows and current_decks is not None and prior_decks is not None
         and current_decks >= 0 and prior_decks >= 0
         and builders is not None and builders >= 3
+        and prior_builders is not None and prior_builders >= 3
         and sampled is not None and sampled >= current_decks
+        and prior_sampled is not None and prior_sampled >= prior_decks
     )
 
     adoption_growth_pct: float | None = None
+    current_inclusion_pct: float | None = None
+    prior_inclusion_pct: float | None = None
     adoption_state = "unavailable"
     adoption_score = 0
     if adoption_eligible:
-        if prior_decks > 0:
-            adoption_growth_pct = round((current_decks / prior_decks - 1) * 100, 1)
+        current_inclusion_pct = round(current_decks / sampled * 100, 3)
+        prior_inclusion_pct = round(prior_decks / prior_sampled * 100, 3)
+        if prior_decks > 0 and prior_inclusion_pct > 0:
+            adoption_growth_pct = round((current_inclusion_pct / prior_inclusion_pct - 1) * 100, 1)
             if adoption_growth_pct >= 200:
                 adoption_score = 30
             elif adoption_growth_pct >= 100:
@@ -128,9 +138,9 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
             # A zero prior denominator is not converted into infinite growth.
             adoption_state = "newly_observed"
             adoption_score = 8
-        if builders >= 10:
+        if builders >= 10 and prior_builders >= 10:
             adoption_score += 6
-        elif builders >= 5:
+        elif builders >= 5 and prior_builders >= 5:
             adoption_score += 3
         adoption_score = max(-12, min(36, adoption_score))
 
@@ -159,7 +169,7 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
             market_quality += 4
     if price_age is not None and 0 <= price_age <= 3:
         market_quality += 8
-    elif price_age is not None and price_age <= 7:
+    elif price_age is not None and 3 < price_age <= 7:
         market_quality += 4
 
     cheapest_nm_nonfoil = _number(market.get("cheapest_nm_nonfoil_price"))
@@ -169,6 +179,7 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         and cheapest_basis == "lowest_nm_nonfoil"
         and market.get("cheapest_nm_nonfoil_checked_at")
         and _datetime(market.get("cheapest_nm_nonfoil_checked_at")) is not None
+        and _datetime(market.get("cheapest_nm_nonfoil_checked_at")) <= cutoff
     )
 
     catalysts = _known_catalysts(candidate.get("catalysts"), cutoff)
@@ -185,12 +196,12 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     adoption_positive = adoption_state in {"accelerating", "newly_observed"}
     adoption_negative = adoption_state == "declining"
 
-    if adoption_positive and market_change_pct is not None and market_change_pct <= 10:
+    if adoption_positive and price_negative:
+        lane = "adoption_price_divergence"
+    elif adoption_positive and market_change_pct is not None and market_change_pct <= 10:
         lane = "emerging_play_opportunity"
     elif adoption_positive and price_positive:
         lane = "confirmed_play_and_market_mover"
-    elif adoption_positive and price_negative:
-        lane = "adoption_price_divergence"
     elif adoption_negative and price_negative:
         lane = "structural_decline_watch"
     elif price_positive and not adoption_eligible:
@@ -249,9 +260,13 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         "adoption": {
             "state": adoption_state,
             "growth_pct": adoption_growth_pct,
+            "current_inclusion_pct": current_inclusion_pct,
+            "prior_inclusion_pct": prior_inclusion_pct,
             "current_decks": int(current_decks) if current_decks is not None else None,
             "prior_decks": int(prior_decks) if prior_decks is not None else None,
             "independent_builders_current": int(builders) if builders is not None else None,
+            "independent_builders_prior": int(prior_builders) if prior_builders is not None else None,
+            "sampling_method": sampling_method or None,
             "provider": adoption_provider,
             "eligible": adoption_eligible,
             "score": adoption_score,
