@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.market import MARKET_ANALYSIS_WINDOW_SIZE, market_analysis_window
+from app.market import MARKET_ANALYSIS_WINDOW_SIZE, MARKET_UNIVERSE_PAGES_PER_QUERY, market_analysis_window
 
 
 class MarketAnalysisWindowTests(unittest.TestCase):
@@ -11,6 +11,9 @@ class MarketAnalysisWindowTests(unittest.TestCase):
         self.assertEqual(result["window_size"], 2500)
         self.assertEqual(result["window_count"], 5)
         self.assertEqual(result["window_printings"], 2500)
+
+    def test_market_discovery_uses_five_pages_for_standard_search_lanes(self):
+        self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 5)
 
     def test_rotation_advances_without_overlapping_offsets(self):
         first = market_analysis_window(6000, date(2026, 12, 24))
