@@ -192,3 +192,20 @@ def test_stale_same_printing_price_is_not_used_for_a_current_thesis():
     result = build_opportunity_thesis(candidate, AS_OF)
     assert result["market"]["same_printing_comparable"] is False
     assert result["market"]["same_printing_change_pct"] is None
+
+
+
+def test_price_history_window_must_match_its_timestamps():
+    candidate = base_candidate()
+    candidate["market"]["comparison_window_days"] = 7
+    result = build_opportunity_thesis(candidate, AS_OF)
+    assert result["market"]["same_printing_comparable"] is False
+    assert result["market"]["same_printing_change_pct"] is None
+
+
+def test_stale_cheapest_nm_nonfoil_quote_is_not_reported_as_current():
+    candidate = base_candidate()
+    candidate["market"]["cheapest_nm_nonfoil_checked_at"] = "2026-12-16T11:00:00+00:00"
+    result = build_opportunity_thesis(candidate, AS_OF)
+    assert result["market"]["cheapest_nm_nonfoil_verified"] is False
+    assert result["market"]["cheapest_nm_nonfoil_price"] is None
