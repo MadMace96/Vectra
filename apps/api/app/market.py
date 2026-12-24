@@ -28,6 +28,7 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
+from app.prediction_engine import adaptive_walk_forward_forecast
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1646,6 +1647,21 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         observations = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(observations)
         signal = evaluate_price_series(printing.name, series["points"], as_of_date)
+        adaptive = adaptive_walk_forward_forecast(series["points"], as_of_date, horizon_days=30)
+        signal["prediction_engine"] = adaptive
+        if signal.get("status") == "forecast" and adaptive.get("engine_status") == "active":
+            # Use the walk-forward ensemble only after it has enough matured
+            # outcomes. Until then retain the conservative legacy estimate and
+            # expose an explicit warm-up state instead of implying calibration.
+            signal["price_only_projected_change_pct"] = signal.get("projected_change_pct")
+            signal["projected_change_pct"] = adaptive["predicted_change_pct"]
+            signal["projected_price"] = adaptive["predicted_price"]
+            signal["signal"] = (
+                "upside_watch" if adaptive["predicted_change_pct"] >= 4.0
+                else "downside_watch" if adaptive["predicted_change_pct"] <= -4.0
+                else "neutral"
+            )
+            signal["method"] = "Adaptive walk-forward ensemble (trend, mean reversion, flat baseline), with empirical residual range; news applied separately."
         signal.update(measure_price_data_quality(series["points"], as_of_date))
         signal["price_finish"] = series["finish"]
         signal["input_watermark"] = series["input_watermark"]
