@@ -30,6 +30,38 @@ const COLOR_ORDER = ["W", "U", "B", "R", "G"];
 const marketPriceOf = (printing?: Printing) => printing?.prices?.usd ?? printing?.prices?.usd_foil ?? printing?.prices?.usd_etched ?? null;
 const imageOf = (card: Card) => card.printing?.image_uris?.normal || card.printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(card.name) + "&format=image&version=normal";
 
+function normalizeDeckRecords(rawDecks: any[], ownedCards: Card[]): Deck[] {
+  const allocated = new Map<string, number>();
+  return rawDecks.filter((deck: any) => deck && typeof deck.id === "string" && typeof deck.name === "string").map((deck: any) => {
+    const legacyCards = Array.isArray(deck.cards) ? deck.cards.filter((card: any) => card && typeof card.name === "string") : [];
+    const legacyNames = Array.isArray(deck.cardNames) ? deck.cardNames.filter((name: any) => typeof name === "string") : [];
+    const requested = deck.allocations && typeof deck.allocations === "object"
+      ? deck.allocations
+      : Object.fromEntries(legacyCards.length
+        ? legacyCards.map((card: any) => [card.name, Math.max(1, Number(card.quantity) || 1)])
+        : legacyNames.map((name: string) => [name, 1]));
+    const allocations: Record<string, number> = {};
+    for (const [name, rawQuantity] of Object.entries(requested)) {
+      const owned = ownedCards.find((card) => card.name === name);
+      const remaining = Math.max(0, (owned?.quantity || 0) - (allocated.get(name) || 0));
+      const quantity = Math.min(remaining, Math.max(0, Math.floor(Number(rawQuantity) || 0)));
+      if (quantity > 0) {
+        allocations[name] = quantity;
+        allocated.set(name, (allocated.get(name) || 0) + quantity);
+      }
+    }
+    return {
+      id: deck.id,
+      name: deck.name,
+      cardNames: Object.keys(allocations),
+      allocations,
+      sourceUrl: typeof deck.sourceUrl === "string" ? deck.sourceUrl : undefined,
+      format: typeof deck.format === "string" ? deck.format : "Commander",
+      commander: typeof deck.commander === "string" ? deck.commander : undefined,
+    };
+  });
+}
+
 export default function DecksPage() {
   const [cards, setCards] = useState<Card[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
@@ -48,15 +80,23 @@ export default function DecksPage() {
   const [printingsLoading, setPrintingsLoading] = useState(false);
 
   useEffect(() => {
+    let ownedCards: Card[] = [];
     try {
       const rawCards = localStorage.getItem(COLLECTION_KEY);
       const parsedCards = rawCards ? JSON.parse(rawCards) : [];
-      if (Array.isArray(parsedCards)) setCards(parsedCards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})));
+      if (Array.isArray(parsedCards)) {
+        ownedCards = parsedCards.filter((card: any) => card && typeof card.name === "string").map((card: any) => ({
+          name: card.name,
+          quantity: Number(card.quantity) > 0 ? Number(card.quantity) : 1,
+          printing: card.printing && typeof card.printing === "object" ? card.printing : undefined,
+        }));
+        setCards(ownedCards);
+      }
     } catch { localStorage.removeItem(COLLECTION_KEY); }
     try {
       const rawDecks = localStorage.getItem(DECKS_KEY);
       const parsedDecks = rawDecks ? JSON.parse(rawDecks) : [];
-      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => { const cardNames = Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : []; const legacyCards = Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string") : []; const allocations = d.allocations && typeof d.allocations === "object" ? d.allocations : Object.fromEntries((legacyCards.length ? legacyCards.map((c: any) => [c.name, Math.max(1, Number(c.quantity) || 1)]) : cardNames.map((name: string) => [name, 1]))); return {id:d.id,name:d.name,cardNames:Object.keys(allocations),allocations,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined,format:typeof d.format === "string" ? d.format : "Commander",commander:typeof d.commander === "string" ? d.commander : undefined}; }));
+      if (Array.isArray(parsedDecks)) setDecks(normalizeDeckRecords(parsedDecks, ownedCards));
     } catch { localStorage.removeItem(DECKS_KEY); }
     setReady(true);
   }, []);
