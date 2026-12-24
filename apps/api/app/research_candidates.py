@@ -3,7 +3,6 @@
 Research candidates are evidence-backed leads. They are never silently promoted
 to calibrated forecasts or confirmed movers.
 """
-import hashlib
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -16,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.market import require_ingestion_token
 from app.market_driver_models import CardMarketDriverObservation
+from app.models import NewsEvent, TrackedPrinting
 from app.research_models import MarketResearchCandidate, utc_now
 
 router = APIRouter(prefix="/api/v1/market/research-candidates", tags=["market research"])
@@ -158,7 +158,6 @@ def upsert_candidate(payload: CandidateIn, db: Session) -> MarketResearchCandida
 def ingest_research_candidate(payload: CandidateIn, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Idempotently ingest one source-backed candidate from a research adapter."""
     if payload.scryfall_id:
-        from app.models import TrackedPrinting
         if db.get(TrackedPrinting, payload.scryfall_id) is None:
             raise HTTPException(status_code=422, detail="scryfall_id must refer to a known exact printing.")
     row = upsert_candidate(payload, db)
@@ -287,4 +286,64 @@ def list_research_candidates(
             "last_evaluated_at": row.last_evaluated_at.isoformat(),
         } for row in rows],
         "note": "Research leads are evidence-backed watch candidates. Price ranges and 30-day projections are intentionally absent until a separate forecast model validates sufficient same-printing price history.",
+    }
+
+
+@router.post("/refresh-from-news", dependencies=[Depends(require_ingestion_token)])
+def refresh_from_market_news(
+    days: int = Query(default=30, ge=1, le=180),
+    limit: int = Query(default=500, ge=1, le=2000),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Convert archived first-seen news matches into neutral research leads."""
+    cutoff = utc_now() - timedelta(days=days)
+    events = db.scalars(
+        select(NewsEvent)
+        .where(NewsEvent.first_seen_at >= cutoff)
+        .order_by(NewsEvent.first_seen_at.desc())
+        .limit(limit)
+    ).all()
+    refreshed = 0
+    skipped = 0
+    for event in events:
+        matches = event.matched_printings if isinstance(event.matched_printings, list) else []
+        for match in matches:
+            if not isinstance(match, dict):
+                continue
+            printing_id = str(match.get("scryfall_id") or "").strip()
+            printing = db.get(TrackedPrinting, printing_id) if printing_id else None
+            if printing is None:
+                skipped += 1
+                continue
+            observed_at = event.first_seen_at
+            evidence = [EvidenceIn(
+                provider=event.source,
+                observation_id=event.url_hash,
+                observed_at=observed_at,
+                metric_name="news_catalyst:" + str(event.category),
+                source_url=event.url,
+                note="First-seen news mention; this is a research lead, not proof of price causation.",
+            )]
+            payload = CandidateIn(
+                scryfall_id=printing.scryfall_id,
+                card_name=printing.name,
+                set_code=printing.set_code,
+                collector_number=printing.collector_number,
+                direction="watch",
+                catalyst=event.title,
+                thesis=event.summary,
+                evidence=evidence,
+                is_provisional=True,
+                expires_at=observed_at + timedelta(days=45),
+            )
+            upsert_candidate(payload, db)
+            refreshed += 1
+    db.commit()
+    return {
+        "status": "completed",
+        "news_events_read": len(events),
+        "printing_candidates_refreshed": refreshed,
+        "unresolved_printing_matches": skipped,
+        "classification": "neutral_research_leads",
+        "note": "Only first-seen time is used for prospective evidence timing. A news mention alone never assigns upside/downside or proves price impact.",
     }
