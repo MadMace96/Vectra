@@ -28,9 +28,11 @@ def _day(value: Any) -> date | None:
 def summarize_format_adoption(
     snapshots: list[dict[str, Any]], as_of: date | datetime | None = None
 ) -> dict[str, Any]:
-    """Return latest format-specific inclusion and 7/30-day change per format."""
+    """Return latest format-specific inclusion and 7/30-day change per source cohort."""
     today = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
-    grouped: dict[str, dict[date, dict[str, Any]]] = defaultdict(dict)
+    grouped: dict[str, dict[tuple[str, str], dict[date, dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
     for row in snapshots:
         fmt = str(row.get("format") or "").strip().lower()
         day = _day(row.get("observed_at"))
@@ -47,7 +49,7 @@ def summarize_format_adoption(
         source = str(row.get("source") or "")
         if not cohort or not source:
             continue
-        grouped[fmt][day] = {
+        grouped[fmt][(source, cohort)][day] = {
             "deck_count": count,
             "sampled_decks": denominator,
             "inclusion_pct": count / denominator * 100,
@@ -56,7 +58,14 @@ def summarize_format_adoption(
         }
 
     result: dict[str, Any] = {}
-    for fmt, by_day in grouped.items():
+    for fmt, cohort_groups in grouped.items():
+        # Keep each source/cohort as an independent time series. Select the
+        # freshest comparable series; never let same-day rows overwrite one
+        # another or splice different providers together.
+        source_cohort, by_day = max(
+            cohort_groups.items(),
+            key=lambda item: (max(item[1]), len(item[1]), item[0][0], item[0][1]),
+        )
         ordered = sorted(by_day.items())
         latest_day, latest = ordered[-1]
 
@@ -64,8 +73,6 @@ def summarize_format_adoption(
             eligible = [
                 (day, item) for day, item in ordered[:-1]
                 if low <= (latest_day - day).days <= high
-                and item["cohort"] == latest["cohort"]
-                and item["source"] == latest["source"]
             ]
             return min(eligible, key=lambda pair: abs((latest_day - pair[0]).days - target))[1] if eligible else None
 
@@ -83,12 +90,11 @@ def summarize_format_adoption(
             "change_7d_pct": change(p7),
             "change_30d_pct": change(p30),
             "snapshot_count": len(ordered),
-            "source": latest["source"],
-            "sample_cohort_hash": latest["cohort"],
+            "source": source_cohort[0],
+            "sample_cohort_hash": source_cohort[1],
             "status": "trend_available" if p7 is not None else "baseline_only",
         }
     return result
-
 
 def backtest_adoption_lead(
     adoption_snapshots: list[dict[str, Any]],
