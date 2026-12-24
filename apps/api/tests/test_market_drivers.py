@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app.market_driver_models import CardMarketDriverObservation
-from app.market_drivers import AdoptionSnapshotIn, DriverObservationIn, card_market_drivers, record_adoption_snapshot, record_driver_observation, summarize_adoption_trends
+from app.market_drivers import AdoptionSnapshotIn, DriverObservationIn, card_market_drivers, record_adoption_snapshot, record_driver_observation, summarize_adoption_trends, market_adoption_trends
 
 
 class MarketDriverEvidenceTests(unittest.TestCase):
@@ -135,6 +135,10 @@ class MarketDriverEvidenceTests(unittest.TestCase):
             self.assertEqual(trend["prior_inclusion_pct"], 2.0)
             self.assertEqual(trend["current_inclusion_pct"], 4.0)
             self.assertEqual(trend["growth_pct"], 100.0)
+            market_wide = market_adoption_trends(180, 50, db)
+            self.assertTrue(market_wide["market_wide"])
+            self.assertEqual(market_wide["cards_with_adoption_evidence"], 1)
+            self.assertEqual(market_wide["cards"][0]["card_name"], "Emerging Card")
 
     def test_adoption_snapshot_rejects_impossible_sample_counts(self):
         with self.assertRaises(ValueError):
