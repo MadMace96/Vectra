@@ -28,7 +28,7 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_adoption_evidence, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
-from app.prediction_engine import adaptive_walk_forward_forecast
+from app.prediction_engine import adaptive_walk_forward_forecast, shift_empirical_interval
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1940,6 +1940,13 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     catalyst_priors = load_catalyst_category_priors(db)
     for item in signals:
         apply_news_catalysts(item, articles, item["name"], as_of_date, catalyst_priors)
+        adaptive = item.get("prediction_engine")
+        if isinstance(adaptive, dict) and adaptive.get("engine_status") == "active":
+            item["prediction_engine"] = shift_empirical_interval(
+                adaptive,
+                float(item.get("latest_price") or 0),
+                float(item.get("news_catalyst_score") or 0),
+            )
         classify_market_opportunity(item)
         item["market_segment"] = classify_market_segment(item)
 
