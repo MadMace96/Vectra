@@ -544,7 +544,7 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
         return round((latest["inclusion_pct"] / previous["inclusion_pct"] - 1.0) * 100.0, 2)
 
     previous_7 = prior_snapshot(7, 4, 10)
-    previous_30 = prior_snapshot(30, 20, 40)
+    previous_30 = prior_snapshot(30, 25, 35)
     change_7 = relative_change(previous_7)
     change_30 = relative_change(previous_30)
     change_30_pp = (
