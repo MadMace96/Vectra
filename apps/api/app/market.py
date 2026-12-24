@@ -757,7 +757,8 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         and lease_expires_at is not None
         and lease_expires_at > now
     )
-    analysis_coverage = summarize_analysis_window(market_universe, now.date())\n    return {
+    analysis_coverage = summarize_analysis_window(market_universe, now.date())
+    return {
         "tracked_printings": tracked,
         "user_tracked_printings": user_tracked,
         "market_universe_printings": market_universe,\n        "market_analysis_coverage": analysis_coverage,
