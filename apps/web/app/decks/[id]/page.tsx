@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import SiteNav from "../../site-nav";
 
 type Printing = {
   id?: string;
@@ -20,7 +21,7 @@ type Printing = {
   card_faces?: { image_uris?: { normal?: string } }[];
 };
 type Card = { name: string; quantity: number; printing?: Printing };
-type Deck = { id: string; name: string; cardNames: string[]; cards?: Card[]; sourceUrl?: string; format?: string; commander?: string };
+type Deck = { id: string; name: string; cardNames: string[]; allocations?: Record<string, number>; cards?: Card[]; sourceUrl?: string; format?: string; commander?: string };
 
 const COLLECTION_KEY = "vectra-collection";
 const DECKS_KEY = "vectra-decks";
@@ -28,6 +29,38 @@ const FORMATS = ["Commander", "Standard", "Pioneer", "Modern", "Legacy", "Vintag
 const COLOR_ORDER = ["W", "U", "B", "R", "G"];
 const marketPriceOf = (printing?: Printing) => printing?.prices?.usd ?? printing?.prices?.usd_foil ?? printing?.prices?.usd_etched ?? null;
 const imageOf = (card: Card) => card.printing?.image_uris?.normal || card.printing?.card_faces?.[0]?.image_uris?.normal || "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(card.name) + "&format=image&version=normal";
+
+function normalizeDeckRecords(rawDecks: any[], ownedCards: Card[]): Deck[] {
+  const allocated = new Map<string, number>();
+  return rawDecks.filter((deck: any) => deck && typeof deck.id === "string" && typeof deck.name === "string").map((deck: any) => {
+    const legacyCards = Array.isArray(deck.cards) ? deck.cards.filter((card: any) => card && typeof card.name === "string") : [];
+    const legacyNames = Array.isArray(deck.cardNames) ? deck.cardNames.filter((name: any) => typeof name === "string") : [];
+    const requested = deck.allocations && typeof deck.allocations === "object"
+      ? deck.allocations
+      : Object.fromEntries(legacyCards.length
+        ? legacyCards.map((card: any) => [card.name, Math.max(1, Number(card.quantity) || 1)])
+        : legacyNames.map((name: string) => [name, 1]));
+    const allocations: Record<string, number> = {};
+    for (const [name, rawQuantity] of Object.entries(requested)) {
+      const owned = ownedCards.find((card) => card.name === name);
+      const remaining = Math.max(0, (owned?.quantity || 0) - (allocated.get(name) || 0));
+      const quantity = Math.min(remaining, Math.max(0, Math.floor(Number(rawQuantity) || 0)));
+      if (quantity > 0) {
+        allocations[name] = quantity;
+        allocated.set(name, (allocated.get(name) || 0) + quantity);
+      }
+    }
+    return {
+      id: deck.id,
+      name: deck.name,
+      cardNames: Object.keys(allocations),
+      allocations,
+      sourceUrl: typeof deck.sourceUrl === "string" ? deck.sourceUrl : undefined,
+      format: typeof deck.format === "string" ? deck.format : "Commander",
+      commander: typeof deck.commander === "string" ? deck.commander : undefined,
+    };
+  });
+}
 
 export default function DecksPage() {
   const [cards, setCards] = useState<Card[]>([]);
@@ -39,7 +72,6 @@ export default function DecksPage() {
   const [message, setMessage] = useState("");
   const [pricesLoading, setPricesLoading] = useState(false);
   const [priceRefreshAt, setPriceRefreshAt] = useState("");
-  const [priceLookupAttempted, setPriceLookupAttempted] = useState<string[]>([]);
   const [deckSort, setDeckSort] = useState("name");
   const [deckView, setDeckView] = useState<"grid" | "list">("grid");
   const [selectedCard, setSelectedCard] = useState<Card | null>(null);
@@ -48,49 +80,36 @@ export default function DecksPage() {
   const [printingsLoading, setPrintingsLoading] = useState(false);
 
   useEffect(() => {
+    let ownedCards: Card[] = [];
     try {
       const rawCards = localStorage.getItem(COLLECTION_KEY);
       const parsedCards = rawCards ? JSON.parse(rawCards) : [];
-      if (Array.isArray(parsedCards)) setCards(parsedCards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})));
+      if (Array.isArray(parsedCards)) {
+        ownedCards = parsedCards.filter((card: any) => card && typeof card.name === "string").map((card: any) => ({
+          name: card.name,
+          quantity: Number(card.quantity) > 0 ? Number(card.quantity) : 1,
+          printing: card.printing && typeof card.printing === "object" ? card.printing : undefined,
+        }));
+        setCards(ownedCards);
+      }
     } catch { localStorage.removeItem(COLLECTION_KEY); }
     try {
       const rawDecks = localStorage.getItem(DECKS_KEY);
       const parsedDecks = rawDecks ? JSON.parse(rawDecks) : [];
-      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : [],cards:Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})) : undefined,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined,format:typeof d.format === "string" ? d.format : "Commander",commander:typeof d.commander === "string" ? d.commander : undefined})));
+      if (Array.isArray(parsedDecks)) setDecks(normalizeDeckRecords(parsedDecks, ownedCards));
     } catch { localStorage.removeItem(DECKS_KEY); }
     setReady(true);
   }, []);
 
   useEffect(() => {
-    if (ready) localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+    if (ready) localStorage.setItem(DECKS_KEY, JSON.stringify(decks.map(({ cards: _legacyCards, ...deck }) => ({ ...deck, cardNames: Object.keys(deck.allocations || {}) }))));
   }, [decks, ready]);
 
   useEffect(() => {
-    if (!ready) return;
-    const pending = decks.filter((deck) => deck.cards?.length && !priceLookupAttempted.includes(deck.id) && deck.cards.some((card) => !card.printing || (!marketPriceOf(card.printing))));
-    if (!pending.length) return;
-    let cancelled = false;
-    setPriceLookupAttempted((current) => [...current, ...pending.map((deck) => deck.id)]);
-    (async () => {
-      for (const deck of pending) {
-        try {
-          const missing = (deck.cards || []).filter((card) => !card.printing || (!card.printing.prices?.usd && !card.printing.prices?.usd_foil)).map((card) => card.name);
-          const response = await fetch("/api/scryfall/collection", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({names:missing})});
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || "Scryfall lookup failed.");
-          const rows = Array.isArray(result.cards) ? result.cards : [];
-          const byName = new Map(rows.filter((p: any) => p && typeof p.name === "string").map((p: any) => [p.name.trim().toLowerCase(), p]));
-          if (!cancelled) {
-            setDecks((current) => current.map((item) => item.id === deck.id ? {...item,cards:item.cards?.map((card) => { const match = byName.get(card.name.trim().toLowerCase()) as Printing | undefined; return {...card,printing:marketPriceOf(match) ? match : card.printing || match}; })} : item));
-            setMessage("Loaded card details for " + deck.name + ". Cards without a listed TCGplayer market price will remain marked unavailable.");
-          }
-        } catch (error) {
-          if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load deck prices.");
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [ready, decks, priceLookupAttempted]);
+    if (ready) localStorage.setItem(COLLECTION_KEY, JSON.stringify(cards));
+  }, [cards, ready]);
+
+
 
 
   useEffect(() => {
@@ -115,22 +134,14 @@ export default function DecksPage() {
   function saveDeckPrinting() {
     if (!activeId || !selectedCard || !pendingDeckPrinting) return;
     const printing = pendingDeckPrinting;
-    setDecks((current) => current.map((deck) => {
-      if (deck.id !== activeId) return deck;
-      const existing = deck.cards?.length ? deck.cards : deckCards;
-      let updatedOne = false;
-      return { ...deck, cards: existing.map((card) => {
-        if (!updatedOne && card.name === selectedCard.name) { updatedOne = true; return { ...card, printing }; }
-        return card;
-      }) };
-    }));
+    setCards((current) => current.map((card) => card.name === selectedCard.name ? { ...card, printing } : card));
     setSelectedCard({ ...selectedCard, printing });
     setPendingDeckPrinting(null);
     setMessage("Saved " + selectedCard.name + " as " + (printing.set_name || "the selected printing") + " in this deck.");
   }
 
   const activeDeck = decks.find((deck) => deck.id === activeId);
-  const deckCards = useMemo(() => activeDeck?.cards?.length ? activeDeck.cards.map((entry) => { const owned = cards.find((card) => card.name === entry.name); return {...entry, printing:entry.printing || owned?.printing}; }) : cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
+  const deckCards = useMemo(() => Object.entries(activeDeck?.allocations || {}).flatMap(([name, quantity]) => { const owned = cards.find((card) => card.name === name); return owned && Number(quantity) > 0 ? [{ ...owned, quantity: Number(quantity) }] : []; }), [cards, activeDeck]);
   const sortedDeckCards = useMemo(() => [...deckCards].sort((a,b) => {
     if (deckSort === "price-high") return Number(marketPriceOf(b.printing) || 0) - Number(marketPriceOf(a.printing) || 0);
     if (deckSort === "price-low") return Number(marketPriceOf(a.printing) || 0) - Number(marketPriceOf(b.printing) || 0);
@@ -141,8 +152,10 @@ export default function DecksPage() {
   }), [deckCards, deckSort]);
   const availableCards = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return cards.filter((card) => !activeDeck?.cardNames.includes(card.name) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
-  }, [cards, activeDeck, search]);
+    const allocated = new Map<string, number>();
+    for (const deck of decks) for (const [name, quantity] of Object.entries(deck.allocations || {})) allocated.set(name, (allocated.get(name) || 0) + Number(quantity));
+    return cards.filter((card) => card.quantity > (allocated.get(card.name) || 0) && (!term || card.name.toLowerCase().includes(term))).slice(0, 30);
+  }, [cards, decks, search]);
   const deckValue = deckCards.reduce((sum, card) => sum + Number(marketPriceOf(card.printing) || 0) * card.quantity, 0);
   const unpricedCards = deckCards.filter((card) => !marketPriceOf(card.printing)).length;
   const missingCardData = deckCards.filter((card) => !card.printing).length;
@@ -186,7 +199,7 @@ export default function DecksPage() {
         return { ...card, printing: exactPrinting || namedFallback || card.printing };
       };
       setCards((current) => current.map(updateCard));
-      setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, cards: deck.cards?.map(updateCard) } : deck));
+
       setPriceRefreshAt(new Date().toLocaleString());
       setMessage("Updated market data for " + rows.length + " cards. Historical daily sampling is recorded on the collection page.");
     } catch (error) {
@@ -195,12 +208,15 @@ export default function DecksPage() {
   }
   function addCard(cardName: string) {
     if (!activeId) return;
-    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:[...new Set([...deck.cardNames,cardName])],cards:undefined} : deck));
-    setMessage("Added " + cardName + ".");
+    const owned = cards.find((card) => card.name === cardName);
+    const allocated = decks.reduce((sum, deck) => sum + Number(deck.allocations?.[cardName] || 0), 0);
+    if (!owned || allocated >= owned.quantity) { setMessage("All owned copies of " + cardName + " are already allocated."); return; }
+    setDecks((current) => current.map((deck) => deck.id === activeId ? { ...deck, allocations: { ...deck.allocations, [cardName]: Number(deck.allocations?.[cardName] || 0) + 1 }, cardNames: [...new Set([...deck.cardNames, cardName])] } : deck));
+    setMessage("Allocated one owned copy of " + cardName + " to this deck.");
   }
   function removeCard(cardName: string) {
     if (!activeId) return;
-    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:deck.cardNames.filter((name) => name !== cardName),cards:deck.cards?.filter((card) => card.name !== cardName)} : deck));
+    setDecks((current) => current.map((deck) => { if (deck.id !== activeId) return deck; const allocations = { ...(deck.allocations || {}) }; const remaining = Number(allocations[cardName] || 0) - 1; if (remaining > 0) allocations[cardName] = remaining; else delete allocations[cardName]; return { ...deck, allocations, cardNames: Object.keys(allocations) }; }));
   }
   function deleteDeck() {
     if (!activeDeck || !window.confirm("Delete " + activeDeck.name + "? Your collection cards will not be deleted.")) return;
@@ -210,11 +226,7 @@ export default function DecksPage() {
 
   return (
     <main className="shell">
-      <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection">My collection</a><a href="/decks" aria-current="page">My decks</a><a href="/portfolio">Portfolio</a></nav>
-        <span className="status">Deck builder</span>
-      </header>
+      <SiteNav status="Deck builder" />
       <section className="hero"><a className="back-link" href="/decks">← All decks</a><div className="eyebrow">Deck workspace</div><h1>{activeDeck?.name || "Loading deck…"}</h1><p className="sub">Manage your cards, inspect printings, and track your deck's market value.</p></section>
       <div className="deck-detail-layout">
         <section className="deck-workspace">
@@ -238,10 +250,10 @@ export default function DecksPage() {
               <p className="deck-analysis-note">These are organizational statistics, not a rules or format legality check. Imported lists may contain cards outside the selected format.</p>
             </section>
             <div className="deck-add-panel"><label className="control-field"><span>Search collection to add cards</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your collection…" /></label>
-              {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "All collection cards are already in this deck."}</p>}
+              {cards.length === 0 ? <p className="small">Import your cards first on the <a className="scryfall-link" href="/collection">My collection</a> page.</p> : availableCards.length ? <div className="deck-add-results">{availableCards.map((card) => <div className="deck-add-row" key={card.name}><img src={imageOf(card)} alt="" loading="lazy"/><span><b>{card.name}</b><small>Owned: {card.quantity} · {card.printing?.set_name || "Set unavailable"}</small></span><button type="button" className="text-button" onClick={() => addCard(card.name)}>Add</button></div>)}</div> : <p className="small">{search ? "No matching cards available to add." : "No unallocated collection copies match this search."}</p>}
             </div>
             <div className="deck-view-toolbar"><div><strong>Deck cards</strong><span>{deckCards.length} unique · {deckSize} total</span></div><div className="deck-view-controls"><label className="control-field"><span>Sort by</span><select value={deckSort} onChange={(event)=>setDeckSort(event.target.value)}><option value="name">Card name</option><option value="mana">Mana value</option><option value="type">Card type</option><option value="price-high">Price: high to low</option><option value="price-low">Price: low to high</option><option value="quantity">Quantity</option></select></label><div className="deck-view-toggle" aria-label="Card view"><button type="button" className={deckView === "grid" ? "active" : ""} onClick={()=>setDeckView("grid")}>Gallery</button><button type="button" className={deckView === "list" ? "active" : ""} onClick={()=>setDeckView("list")}>List</button></div></div></div><div className={deckView === "grid" ? "deck-card-grid" : "deck-card-list"}>{sortedDeckCards.map((card) => <article className={deckView === "grid" ? "deck-card" : "deck-card-row"} key={card.name}><button type="button" className="deck-card-preview" onClick={()=>{setSelectedCard(card);setPendingDeckPrinting(card.printing || null);}} aria-label={"View "+card.name}><img src={imageOf(card)} alt={card.name} loading="lazy"/></button><div className="deck-card-info"><b>{card.name}</b><small>×{card.quantity} · {card.printing?.type_line || "Type unavailable"} · {card.printing?.set_name || "Set unavailable"}</small><small>{card.printing?.cmc !== undefined ? "MV "+card.printing.cmc : "MV unavailable"} · {marketPriceOf(card.printing) ? "$"+Number(marketPriceOf(card.printing)).toFixed(2) : "Price unavailable"}</small></div><button type="button" className="text-button" onClick={() => removeCard(card.name)}>Remove</button></article>)}{deckCards.length === 0 && <p className="small">This deck is empty. Search your collection above and add cards to get started.</p>}</div>
-            {selectedCard && <div className="modal-backdrop" role="presentation" onClick={()=>setSelectedCard(null)}><section className="deck-card-viewer" role="dialog" aria-modal="true" aria-label={selectedCard.name} onClick={(event)=>event.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setSelectedCard(null)} aria-label="Close card viewer">×</button><img className="deck-viewer-art" src={imageOf(selectedCard)} alt={selectedCard.name}/><div className="deck-viewer-details"><div className="eyebrow">Card details</div><h2>{selectedCard.name}</h2><p className="small">{selectedCard.printing?.type_line || "Type unavailable"}</p><p className="small">{selectedCard.printing?.mana_cost || "Mana cost unavailable"} · Mana value {selectedCard.printing?.cmc ?? "—"}</p><p className="small">{selectedCard.printing?.set_name || "Set unavailable"}</p><div className="price-list"><span>Market price <b>{marketPriceOf(selectedCard.printing) ? "$"+Number(marketPriceOf(selectedCard.printing)).toFixed(2) : "Unavailable for this printing"}</b></span><span>Quantity <b>×{selectedCard.quantity}</b></span></div><div className="printing-list-head"><h3>Choose owned version for this deck</h3><span>{printingsLoading ? "Loading…" : availablePrintings.length + " printings"}</span></div><p className="small">This changes the printing and valuation for this deck only. Your collection selection and other decks stay unchanged.</p><div className="printing-list">{availablePrintings.map((printing) => <button type="button" className={"printing-option" + ((pendingDeckPrinting?.id || selectedCard.printing?.id) === printing.id ? " active" : "")} key={printing.id} onClick={() => chooseDeckPrinting(printing)}><img src={printing.image_uris?.normal || printing.card_faces?.[0]?.image_uris?.normal || imageOf(selectedCard)} alt="" loading="lazy"/><span><b>{printing.set_name || "Unknown set"}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number || "—"} · {printing.rarity || "—"}{printing.finishes?.includes("foil") ? " · Foil" : ""}</small></span><strong>{printing.prices?.usd || printing.prices?.usd_foil || printing.prices?.usd_etched ? "$"+(printing.prices.usd || printing.prices.usd_foil || printing.prices.usd_etched) : "—"}</strong></button>)}</div><button type="button" className="primary-button" disabled={!pendingDeckPrinting || pendingDeckPrinting.id===selectedCard.printing?.id} onClick={saveDeckPrinting}>Save selected printing</button><button type="button" className="text-button" onClick={()=>setSelectedCard(null)}>Back to deck</button></div></section></div>}
+            {selectedCard && <div className="modal-backdrop" role="presentation" onClick={()=>setSelectedCard(null)}><section className="deck-card-viewer" role="dialog" aria-modal="true" aria-label={selectedCard.name} onClick={(event)=>event.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setSelectedCard(null)} aria-label="Close card viewer">×</button><img className="deck-viewer-art" src={imageOf(selectedCard)} alt={selectedCard.name}/><div className="deck-viewer-details"><div className="eyebrow">Card details</div><h2>{selectedCard.name}</h2><p className="small">{selectedCard.printing?.type_line || "Type unavailable"}</p><p className="small">{selectedCard.printing?.mana_cost || "Mana cost unavailable"} · Mana value {selectedCard.printing?.cmc ?? "—"}</p><p className="small">{selectedCard.printing?.set_name || "Set unavailable"}</p><div className="price-list"><span>Market price <b>{marketPriceOf(selectedCard.printing) ? "$"+Number(marketPriceOf(selectedCard.printing)).toFixed(2) : "Unavailable for this printing"}</b></span><span>Quantity <b>×{selectedCard.quantity}</b></span></div><div className="printing-list-head"><h3>Choose owned version for this deck</h3><span>{printingsLoading ? "Loading…" : availablePrintings.length + " printings"}</span></div><p className="small">This updates the owned collection printing, so every deck using these copies shows the same version and market value.</p><div className="printing-list">{availablePrintings.map((printing) => <button type="button" className={"printing-option" + ((pendingDeckPrinting?.id || selectedCard.printing?.id) === printing.id ? " active" : "")} key={printing.id} onClick={() => chooseDeckPrinting(printing)}><img src={printing.image_uris?.normal || printing.card_faces?.[0]?.image_uris?.normal || imageOf(selectedCard)} alt="" loading="lazy"/><span><b>{printing.set_name || "Unknown set"}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number || "—"} · {printing.rarity || "—"}{printing.finishes?.includes("foil") ? " · Foil" : ""}</small></span><strong>{printing.prices?.usd || printing.prices?.usd_foil || printing.prices?.usd_etched ? "$"+(printing.prices.usd || printing.prices.usd_foil || printing.prices.usd_etched) : "—"}</strong></button>)}</div><button type="button" className="primary-button" disabled={!pendingDeckPrinting || pendingDeckPrinting.id===selectedCard.printing?.id} onClick={saveDeckPrinting}>Save selected printing</button><button type="button" className="text-button" onClick={()=>setSelectedCard(null)}>Back to deck</button></div></section></div>}
           </>}
         </section>
       </div>

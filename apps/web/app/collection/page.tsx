@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import SiteNav from "../site-nav";
 
 type Printing = {
   id: string; name: string; set: string; set_name: string; collector_number: string;
@@ -307,6 +308,24 @@ export default function CollectionPage() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Collection import failed.");
       const imported = result.cards as {name:string;quantity:number}[];
+      // A collection refresh must not silently strand cards already assigned to decks.
+      const savedDecks = JSON.parse(localStorage.getItem("vectra-decks") || "[]");
+      const allocated = new Map<string, number>();
+      if (Array.isArray(savedDecks)) {
+        for (const deck of savedDecks) {
+          if (!deck || typeof deck !== "object") continue;
+          const entries = deck.allocations && typeof deck.allocations === "object"
+            ? Object.entries(deck.allocations)
+            : Array.isArray(deck.cardNames) ? deck.cardNames.map((name: string) => [name, 1] as [string, number]) : [];
+          for (const [name, quantity] of entries) allocated.set(name, (allocated.get(name) || 0) + Math.max(0, Number(quantity) || 0));
+        }
+      }
+      const importedQuantities = new Map(imported.map((card) => [card.name, Math.max(0, Number(card.quantity) || 0)]));
+      const conflicts = [...allocated.entries()].filter(([name, quantity]) => quantity > (importedQuantities.get(name) || 0));
+      if (conflicts.length) {
+        const details = conflicts.slice(0, 4).map(([name, quantity]) => name + " (" + quantity + " assigned)").join(", ");
+        throw new Error("This import has fewer copies than your decks currently use: " + details + ". Remove those cards from your decks first, then import again. Your current collection was not changed.");
+      }
       setCards(imported.map((card) => ({...card})));
       try {
         const metadata = await enrich(imported.map((card) => card.name));
@@ -334,17 +353,23 @@ export default function CollectionPage() {
     setStatus("Saved " + selected.name + " as " + (pendingPrinting.set_name || "the selected printing") + ".");
   }
   function clearCollection() {
+    const savedDecks = JSON.parse(localStorage.getItem("vectra-decks") || "[]");
+    const hasAllocations = Array.isArray(savedDecks) && savedDecks.some((deck: any) =>
+      deck?.allocations && Object.values(deck.allocations).some((quantity: any) => Number(quantity) > 0) ||
+      Array.isArray(deck?.cardNames) && deck.cardNames.length > 0 ||
+      Array.isArray(deck?.cards) && deck.cards.length > 0
+    );
+    if (hasAllocations) {
+      setStatus("Your collection contains cards assigned to decks. Remove those deck allocations before clearing the collection.");
+      return;
+    }
     if (!window.confirm("Clear the collection saved in this browser?")) return;
     setCards([]); setStatus("Collection cleared.");
   }
 
   return (
     <main className="shell">
-      <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a><a href="/portfolio">Portfolio</a></nav>
-        <span className="status">Collection</span>
-      </header>
+      <SiteNav status="Collection" />
       <section className="hero"><div className="eyebrow">Your cards / MTG</div><h1>My collection</h1><p className="sub">Filter by color, type, set, and rarity. Select a card to choose the exact printing and compare TCGplayer Market Prices across versions.</p></section>
       {cards.length === 0 || showImport ? (
       <section className="panel">

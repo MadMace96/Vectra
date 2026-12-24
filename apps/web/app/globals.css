@@ -862,3 +862,20 @@
   .spec-change{font-size:8px}
   .spec-prices{display:grid;gap:1px}
 }
+
+
+/* Shared three-tab navigation: persistent and reachable on touch screens. */
+.topbar{position:sticky;top:0;z-index:50;background:var(--bg);padding-top:10px}
+@media(max-width:900px){
+  .topbar{display:flex;flex-wrap:wrap;gap:10px 14px;padding-bottom:10px}
+  .topbar .nav{display:flex;order:3;width:100%;gap:8px;overflow-x:auto;white-space:nowrap;padding:2px 0 4px;scrollbar-width:none}
+  .topbar .nav::-webkit-scrollbar{display:none}
+  .topbar .nav a{flex:none;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:#101827}
+  .topbar .nav a[aria-current="page"]{border-color:var(--accent);background:#24180f;color:var(--text)}
+  .topbar .status{margin-left:auto}
+}
+@media(max-width:560px){
+  .topbar .brand{font-size:16px;letter-spacing:.1em}
+  .topbar .brand-mark{width:32px;height:30px}
+  .topbar .nav{font-size:12px}
+}
