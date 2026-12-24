@@ -39,6 +39,10 @@ def base_candidate():
             "same_printing_current_price": 2.1,
             "same_printing_observations": 15,
             "price_observation_age_days": 1,
+            "comparison_window_days": 30,
+            "same_printing_start_observed_at": "2026-11-23T11:00:00+00:00",
+            "same_printing_current_observed_at": "2026-12-23T11:00:00+00:00",
+            "cheapest_nm_nonfoil_window_days": 7,
             "cheapest_nm_nonfoil_start_price": 1.5,
             "cheapest_nm_nonfoil_price": 1.95,
             "cheapest_nm_nonfoil_start_basis": "lowest_nm_nonfoil",
@@ -178,3 +182,13 @@ def test_price_freshness_does_not_upgrade_mismatched_printing_confidence():
     result = build_opportunity_thesis(candidate, AS_OF)
     assert result["market"]["evidence_quality_score"] == 0
     assert result["confidence"] != "high"
+
+
+
+def test_stale_same_printing_price_is_not_used_for_a_current_thesis():
+    candidate = base_candidate()
+    candidate["market"]["same_printing_current_observed_at"] = "2026-12-17T11:00:00+00:00"
+    candidate["market"]["price_observation_age_days"] = 6
+    result = build_opportunity_thesis(candidate, AS_OF)
+    assert result["market"]["same_printing_comparable"] is False
+    assert result["market"]["same_printing_change_pct"] is None
