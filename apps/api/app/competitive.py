@@ -5,6 +5,7 @@ IDs are never persisted; a one-way per-deck key is used for idempotent updates.
 All records retain provider event time and retrieval time to support as-of
 analysis and prevent future-data leakage.
 """
+import asyncio
 import hashlib
 import os
 import re
@@ -258,7 +259,9 @@ async def sync_spicerack(days: int = Query(default=14, ge=1, le=90), db: Session
     format_results: dict[str, dict[str, int]] = {}
     skipped_by_format: dict[str, int] = {}
     async with httpx.AsyncClient(timeout=45, headers={"Accept": "application/json", "User-Agent": "Vectra-MTG-Market-Research/1.0"}) as client:
-        for code, label in SPICERACK_FORMATS.items():
+        for index, (code, label) in enumerate(SPICERACK_FORMATS.items()):
+            if index:
+                await asyncio.sleep(1.1)  # keep public-source polling conservative
             try:
                 response = await client.get(SPICERACK_API, params={"num_days": days, "event_format": code, "decklist_as_text": "true"})
                 response.raise_for_status()
