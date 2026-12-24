@@ -62,9 +62,8 @@ def main() -> int:
 
     pages = []
     failures = []
-    for position, commander in enumerate(commanders):
-        if position:
-            time.sleep(1.1)  # stay below one request per second with a small buffer
+    for commander in commanders:
+        time.sleep(1.1)  # stay below one request per second with a small buffer, including after the index
         url = "https://json.edhrec.com/pages/commanders/" + commander["slug"] + ".json"
         try:
             payload = fetch_json(url)
