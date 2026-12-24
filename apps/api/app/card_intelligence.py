@@ -14,12 +14,12 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field, HttpUrl
 
 from app.database import get_db
-from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
+from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, CardSynergyObservation, utc_now
 from app.models import TrackedPrinting
 
 router = APIRouter(prefix="/api/v1/intelligence", tags=["card intelligence"])
@@ -518,4 +518,51 @@ def get_card_synergy_candidates(
         "candidates": results,
         "methodology": "Discovery heuristic: shared curated theme terms score 2 points each and complementary mechanical roles score 1.25 points each. Candidates outside the source card's color identity are excluded. Scores are ranking aids, not rules-engine judgments, deck recommendations, adoption measurements, or price forecasts.",
         "universe": "Only cards with refreshed Oracle profiles in the active tracked market universe are eligible. This is not yet the complete MTG catalog.",
+    }
+
+
+@router.get("/synergy-observations")
+def get_synergy_observations(
+    oracle_id: str = Query(min_length=1, max_length=36),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Read news-triggered relationship observations for either side of a card edge."""
+    rows = list(db.scalars(
+        select(CardSynergyObservation)
+        .where(or_(
+            CardSynergyObservation.source_oracle_id == oracle_id,
+            CardSynergyObservation.candidate_oracle_id == oracle_id,
+        ))
+        .order_by(CardSynergyObservation.first_seen_at.desc())
+        .limit(limit)
+    ).all())
+    profile_ids = list({
+        profile_id
+        for row in rows
+        for profile_id in (row.source_oracle_id, row.candidate_oracle_id)
+    })
+    profiles = list(db.scalars(
+        select(CardOracleProfile).where(CardOracleProfile.oracle_id.in_(profile_ids))
+    ).all()) if profile_ids else []
+    names = {profile.oracle_id: profile.name for profile in profiles}
+    return {
+        "oracle_id": oracle_id,
+        "count": len(rows),
+        "observations": [{
+            "source_oracle_id": row.source_oracle_id,
+            "source_name": names.get(row.source_oracle_id),
+            "candidate_oracle_id": row.candidate_oracle_id,
+            "candidate_name": names.get(row.candidate_oracle_id),
+            "source_event_hash": row.source_event_hash,
+            "source_url": row.source_url,
+            "source_title": row.source_title,
+            "first_seen_at": row.first_seen_at.isoformat(),
+            "score": float(row.score),
+            "shared_themes": row.shared_themes,
+            "complementary_roles": row.complementary_roles,
+            "methodology_version": row.methodology_version,
+            "observed_at": row.observed_at.isoformat(),
+        } for row in rows],
+        "note": "These are persisted, first-seen news-triggered relationship hints. They are not verified adoption, market demand, price direction, or forecasts.",
     }

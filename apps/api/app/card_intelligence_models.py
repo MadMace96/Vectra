@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, JSON, Numeric, String, Text, Integer, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -114,3 +115,27 @@ class CardCulturalSignal(Base):
     sentiment: Mapped[float | None] = mapped_column(Numeric(5, 4))
     evidence_confidence: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False, default=0.5)
     metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class CardSynergyObservation(Base):
+    """News-triggered, explainable relationship evidence between two Oracle cards."""
+    __tablename__ = "card_synergy_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_oracle_id", "candidate_oracle_id", "source_event_hash",
+            name="uq_card_synergy_source_candidate_event",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_oracle_id: Mapped[str] = mapped_column(ForeignKey("card_oracle_profiles.oracle_id", ondelete="CASCADE"), nullable=False, index=True)
+    candidate_oracle_id: Mapped[str] = mapped_column(ForeignKey("card_oracle_profiles.oracle_id", ondelete="CASCADE"), nullable=False, index=True)
+    source_event_hash: Mapped[str] = mapped_column(ForeignKey("market_news_events.url_hash", ondelete="CASCADE"), nullable=False, index=True)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_title: Mapped[str] = mapped_column(String(700), nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    score: Mapped[Decimal] = mapped_column(Numeric(8, 3), nullable=False)
+    shared_themes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    complementary_roles: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    methodology_version: Mapped[str] = mapped_column(String(40), nullable=False, default="theme-role-heuristic-v1")
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

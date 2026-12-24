@@ -2,12 +2,15 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.market import get_market_research, router
-from app.models import CardbaseWorkerLease, NewsEvent
+from app.models import CardbaseWorkerLease, NewsEvent, TrackedPrinting
+from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile, CardSynergyObservation
+from app.card_intelligence import get_synergy_observations
+from app.research_candidates import refresh_from_news_synergies, router as research_candidates_router
 
 
 class MarketResearchSeparationTests(unittest.TestCase):
@@ -87,6 +90,71 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertTrue(lease["active"])
         self.assertEqual(lease["job_id"], 42)
         self.assertNotIn("sensitive-worker-token", str(result))
+
+
+    def test_news_synergy_refresh_persists_neutral_idempotent_relationships(self):
+        self.session.add_all([
+            TrackedPrinting(scryfall_id="printing-1", name="Merfolk Commander", active=True, scope="market"),
+            TrackedPrinting(scryfall_id="printing-2", name="Merfolk Support", active=True, scope="market"),
+            CardOracleProfile(
+                oracle_id="oracle-source",
+                name="Merfolk Commander",
+                type_line="Legendary Creature — Merfolk",
+                oracle_text="Whenever a Merfolk enters the battlefield, draw a card.",
+                color_identity=["U"],
+                mechanical_roles=["creature_synergy"],
+            ),
+            CardOracleProfile(
+                oracle_id="oracle-candidate",
+                name="Merfolk Support",
+                type_line="Creature — Merfolk",
+                oracle_text="Merfolk you control get +1/+1.",
+                color_identity=["U"],
+                mechanical_roles=["creature_card"],
+            ),
+        ])
+        self.session.flush()
+        self.session.add_all([
+            CardPrintingProfile(
+                scryfall_id="printing-1",
+                oracle_id="oracle-source",
+                set_code="tst",
+                collector_number="1",
+                finishes=["nonfoil"],
+            ),
+            CardPrintingProfile(
+                scryfall_id="printing-2",
+                oracle_id="oracle-candidate",
+                set_code="tst",
+                collector_number="2",
+                finishes=["nonfoil"],
+            ),
+        ])
+        self.session.commit()
+
+        result = refresh_from_news_synergies(days=30, limit=100, per_source_limit=15, db=self.session)
+        self.assertEqual(result["synergy_observations_refreshed"], 1)
+        row = self.session.scalar(select(CardSynergyObservation))
+        self.assertEqual(row.source_oracle_id, "oracle-source")
+        self.assertEqual(row.candidate_oracle_id, "oracle-candidate")
+        self.assertEqual(row.source_event_hash, "a" * 64)
+        self.assertIn("merfolk", row.shared_themes)
+        visible = get_synergy_observations("oracle-candidate", 50, self.session)
+        self.assertEqual(visible["count"], 1)
+        self.assertEqual(visible["observations"][0]["source_name"], "Merfolk Commander")
+        self.assertEqual(visible["observations"][0]["candidate_name"], "Merfolk Support")
+
+        refreshed_again = refresh_from_news_synergies(days=30, limit=100, per_source_limit=15, db=self.session)
+        self.assertEqual(refreshed_again["synergy_observations_refreshed"], 1)
+        self.assertEqual(self.session.scalar(select(func.count()).select_from(CardSynergyObservation)), 1)
+
+    def test_news_synergy_refresh_is_a_protected_post_route(self):
+        routes = {
+            (route.path, method)
+            for route in research_candidates_router.routes
+            for method in (getattr(route, "methods", None) or set())
+        }
+        self.assertIn(("/api/v1/market/research-candidates/refresh-from-news-synergies", "POST"), routes)
 
     def test_external_collection_is_a_separate_authenticated_post_route(self):
         routes = {

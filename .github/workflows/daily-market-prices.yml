@@ -43,6 +43,16 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research/collect?limit=30" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+      - name: Discover card relationships from newly observed news
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-news-synergies?days=30&limit=100&per_source_limit=15" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
       - name: Turn archived news mentions into research candidates
         env:
           API_URL: https://merx-api-production.up.railway.app

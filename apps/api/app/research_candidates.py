@@ -16,6 +16,8 @@ from app.database import get_db
 from app.market import require_ingestion_token
 from app.market_driver_models import CardMarketDriverObservation
 from app.models import NewsEvent, TrackedPrinting
+from app.card_intelligence import rank_synergy_candidates
+from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile, CardSynergyObservation
 from app.research_models import MarketResearchCandidate, utc_now
 
 router = APIRouter(prefix="/api/v1/market/research-candidates", tags=["market research"])
@@ -355,4 +357,130 @@ def refresh_from_market_news(
         "unresolved_printing_matches": skipped,
         "classification": "neutral_research_leads",
         "note": "Only first-seen time is used for prospective evidence timing. A news mention alone never assigns upside/downside or proves price impact.",
+    }
+
+
+@router.post("/refresh-from-news-synergies", dependencies=[Depends(require_ingestion_token)])
+def refresh_from_news_synergies(
+    days: int = Query(default=30, ge=1, le=180),
+    limit: int = Query(default=100, ge=1, le=500),
+    per_source_limit: int = Query(default=15, ge=1, le=30),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Persist neutral, explainable card relationships triggered by first-seen news."""
+    cutoff = utc_now() - timedelta(days=days)
+    events = list(db.scalars(
+        select(NewsEvent)
+        .where(
+            NewsEvent.first_seen_at >= cutoff,
+            NewsEvent.match_type.in_(("title_mention", "body_mention")),
+        )
+        .order_by(NewsEvent.first_seen_at.desc())
+        .limit(limit)
+    ).all())
+    if not events:
+        return {
+            "status": "completed",
+            "news_events_read": 0,
+            "source_cards_found": 0,
+            "synergy_observations_refreshed": 0,
+            "note": "No matched first-seen news events are available in this lookback window.",
+        }
+
+    event_hashes = [event.url_hash for event in events]
+    printing_ids = list(dict.fromkeys(
+        str(match.get("scryfall_id") or "").strip()
+        for event in events
+        for match in (event.matched_printings if isinstance(event.matched_printings, list) else [])
+        if isinstance(match, dict) and match.get("scryfall_id")
+    ))
+    printing_rows = list(db.scalars(
+        select(CardPrintingProfile).where(CardPrintingProfile.scryfall_id.in_(printing_ids))
+    ).all()) if printing_ids else []
+    oracle_by_printing = {row.scryfall_id: row.oracle_id for row in printing_rows if row.oracle_id}
+
+    events_by_source: dict[str, list[NewsEvent]] = {}
+    for event in events:
+        matches = event.matched_printings if isinstance(event.matched_printings, list) else []
+        source_ids = {
+            oracle_by_printing.get(str(match.get("scryfall_id") or "").strip())
+            for match in matches
+            if isinstance(match, dict)
+        }
+        for oracle_id in source_ids:
+            if oracle_id:
+                events_by_source.setdefault(oracle_id, []).append(event)
+
+    source_ids = list(events_by_source)
+    profiles = list(db.scalars(
+        select(CardOracleProfile)
+        .where(CardOracleProfile.oracle_id.in_(source_ids))
+    ).all()) if source_ids else []
+    source_profiles = {profile.oracle_id: profile for profile in profiles}
+    candidate_profiles = list(db.scalars(
+        select(CardOracleProfile)
+        .join(CardPrintingProfile, CardPrintingProfile.oracle_id == CardOracleProfile.oracle_id)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == CardPrintingProfile.scryfall_id)
+        .where(TrackedPrinting.active.is_(True))
+        .distinct()
+        .order_by(CardOracleProfile.name.asc())
+        .limit(5000)
+    ).all())
+    if not candidate_profiles:
+        return {
+            "status": "completed",
+            "news_events_read": len(events),
+            "source_cards_found": len(source_profiles),
+            "synergy_observations_refreshed": 0,
+            "note": "No active tracked cards have gameplay profiles yet. Daily market-universe ingestion must populate those profiles first.",
+        }
+
+    existing_rows = list(db.scalars(
+        select(CardSynergyObservation).where(CardSynergyObservation.source_event_hash.in_(event_hashes))
+    ).all())
+    existing = {
+        (row.source_oracle_id, row.candidate_oracle_id, row.source_event_hash): row
+        for row in existing_rows
+    }
+    refreshed = 0
+    missing_source_profiles = 0
+    now = utc_now()
+    for source_oracle_id, source_events in events_by_source.items():
+        source = source_profiles.get(source_oracle_id)
+        if source is None:
+            missing_source_profiles += len(source_events)
+            continue
+        ranked = rank_synergy_candidates(source, candidate_profiles, limit=per_source_limit)
+        for event in source_events:
+            for candidate in ranked:
+                key = (source_oracle_id, candidate["oracle_id"], event.url_hash)
+                row = existing.get(key)
+                if row is None:
+                    row = CardSynergyObservation(
+                        source_oracle_id=source_oracle_id,
+                        candidate_oracle_id=candidate["oracle_id"],
+                        source_event_hash=event.url_hash,
+                    )
+                    db.add(row)
+                    existing[key] = row
+                row.source_url = event.url
+                row.source_title = event.title
+                row.first_seen_at = event.first_seen_at
+                row.score = Decimal(str(candidate["score"]))
+                row.shared_themes = candidate["shared_themes"]
+                row.complementary_roles = candidate["complementary_roles"]
+                row.methodology_version = "theme-role-heuristic-v1"
+                row.observed_at = now
+                refreshed += 1
+    db.commit()
+    return {
+        "status": "completed",
+        "news_events_read": len(events),
+        "source_cards_found": len(source_profiles),
+        "source_cards_with_news": len(events_by_source),
+        "synergy_observations_refreshed": refreshed,
+        "unique_relationships": len({(row.source_oracle_id, row.candidate_oracle_id) for row in existing.values()}),
+        "missing_source_profiles": missing_source_profiles,
+        "classification": "neutral_synergy_evidence",
+        "note": "These are relationship observations only. They do not establish adoption, price direction, scarcity segment, causation, or a forecast. Source first_seen_at is preserved for prospective evidence timing.",
     }
