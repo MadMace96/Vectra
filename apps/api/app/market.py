@@ -2145,6 +2145,68 @@ def snapshot_market_forecasts(
 
 
 
+def summarize_confidence_reliability(
+    samples: list[dict[str, Any]],
+    minimum_bin_samples: int = 30,
+) -> dict[str, Any]:
+    """Compare the current heuristic score with realized directional hit rates.
+
+    This is a diagnostic only: confidence_pct is not a probability until a
+    separate, prospective calibration mapping has been trained and validated.
+    """
+    buckets: dict[int, list[tuple[float, bool]]] = {index: [] for index in range(5)}
+    for sample in samples:
+        try:
+            score = float(sample.get("score_pct"))
+            correct = bool(sample.get("direction_correct"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(score):
+            continue
+        score = min(100.0, max(0.0, score))
+        bucket_index = min(4, int(score // 20))
+        buckets[bucket_index].append((score, correct))
+
+    bins = []
+    reliable = []
+    for index in range(5):
+        rows = buckets[index]
+        count = len(rows)
+        mean_score = mean([row[0] for row in rows]) if rows else None
+        hit_rate = (sum(1 for row in rows if row[1]) / count * 100.0) if count else None
+        is_reliable = count >= minimum_bin_samples
+        gap = (hit_rate - mean_score) if is_reliable and hit_rate is not None and mean_score is not None else None
+        if gap is not None:
+            reliable.append((count, abs(gap)))
+        bins.append({
+            "score_band": f"{index * 20}-{(index + 1) * 20}" if index < 4 else "80-100",
+            "sample_count": count,
+            "mean_heuristic_score_pct": round(mean_score, 2) if mean_score is not None else None,
+            "observed_directional_accuracy_pct": round(hit_rate, 2) if hit_rate is not None else None,
+            "calibration_gap_pct": round(gap, 2) if gap is not None else None,
+            "sample_gate": "passed" if is_reliable else "insufficient_sample",
+        })
+    reliable_count = sum(count for count, _ in reliable)
+    weighted_gap = (
+        sum(count * gap for count, gap in reliable) / reliable_count
+        if reliable_count else None
+    )
+    return {
+        "status": "diagnostic_only" if reliable else "insufficient_sample",
+        "sample_count": sum(len(rows) for rows in buckets.values()),
+        "minimum_bin_samples": minimum_bin_samples,
+        "reliable_bin_count": len(reliable),
+        "sample_count_in_reliable_bins": reliable_count,
+        "expected_absolute_calibration_gap_pct": round(
+            sum(count * gap for count, gap in reliable) / reliable_count, 2
+        ) if reliable_count else None,
+        "weighted_signed_calibration_gap_pct": round(weighted_gap, 2) if weighted_gap is not None else None,
+        "calibrated_probability_available": False,
+        "bins": bins,
+        "note": "The current confidence score is a heuristic, not a probability. These bins compare it with realized directional hit rates only. They must not be interpreted as calibrated odds; a separate mapping requires enough mature, time-separated outcomes and out-of-sample validation.",
+    }
+
+
 @router.get("/forecasts/snapshots/evaluation")
 def get_forecast_snapshot_evaluation(
     limit_runs: int = Query(default=40, ge=1, le=90),
@@ -2232,6 +2294,7 @@ def get_forecast_snapshot_evaluation(
             "news_overlay_lifts": [],
             "downside_classifications": {},
             "ranked_candidates": {},
+            "confidence_samples": [],
         })
         group["snapshot_count"] += 1
 
@@ -2314,6 +2377,15 @@ def get_forecast_snapshot_evaluation(
                     pass
             predicted_direction = 1 if final_forecast > 0 else -1 if final_forecast < 0 else 0
             actual_direction = 1 if actual_change > 0 else -1 if actual_change < 0 else 0
+            try:
+                confidence_score = float(snapshot.confidence_pct) if snapshot.confidence_pct is not None else None
+            except (TypeError, ValueError, OverflowError):
+                confidence_score = None
+            if confidence_score is not None and math.isfinite(confidence_score):
+                group["confidence_samples"].append({
+                    "score_pct": confidence_score,
+                    "direction_correct": predicted_direction == actual_direction,
+                })
 
             group["evaluated"] += 1
             group["final_errors"].append(final_error)
@@ -2430,6 +2502,7 @@ def get_forecast_snapshot_evaluation(
                 mean(group["zero_change_errors"]) - mean(group["price_only_errors"]), 3
             ) if n else None,
             "directional_accuracy_pct": round(group["direction_correct"] / n * 100, 1) if n else None,
+            "confidence_reliability": summarize_confidence_reliability(group["confidence_samples"]),
             "news_overlay_mae_lift_pct": round(mean(group["news_overlay_lifts"]), 3) if n else None,
             "candidate_rank_outcomes": rank_outcomes,
             "candidate_rank_method": "Ranked by saved impact_score within each daily run and direction; bands 1-5, 6-10, and 11-15 are descriptive and require adequate samples.",
