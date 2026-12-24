@@ -17,6 +17,13 @@ type Speculation = {
   projected_price?: number | null;
   projected_change_pct?: number | null;
   confidence_pct?: number | null;
+  prediction_engine?: {
+    engine_status?: string;
+    range_low_price?: number | null;
+    range_high_price?: number | null;
+    training_samples?: number;
+    probability_calibrated?: boolean;
+  };
   change_7d_pct?: number | null;
   change_30d_pct?: number | null;
   opportunity_direction?: "upside" | "downside" | "watch";
@@ -51,6 +58,7 @@ function SpeculationRow({ card, direction, index }: { card: Speculation; directi
       <div className="spec-prices">
         <span>Now <b>{money(card.latest_price)}</b></span>
         <span>30d estimate <b>{card.status === "research" ? "Not forecast yet" : money(card.projected_price)}</b></span>
+        {card.status !== "research" && card.prediction_engine?.engine_status === "active" ? <span>30d range <b>{money(card.prediction_engine.range_low_price)}–{money(card.prediction_engine.range_high_price)}</b></span> : null}
       </div>
       <details className="spec-thesis">
         <summary>Why it's on the list</summary>
