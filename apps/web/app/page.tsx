@@ -108,17 +108,7 @@ export default function Home() {
   }, []);
 
   return <main className="shell dashboard-shell spec-dashboard">
-    <header className="topbar">
-      <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a>
-      <nav className="nav" aria-label="Main navigation">
-        <a href="/" aria-current="page">Spec dashboard</a>
-        <a href="/play-signals">Play signals</a>
-        <a href="/collection">My collection</a>
-        <a href="/decks">My decks</a>
-        <a href="/portfolio">Portfolio</a>
-      </nav>
-      <span className="status">30-day market outlook</span>
-    </header>
+    <SiteNav status="30-day market outlook" />
 
     <section className="spec-dashboard-heading">
       <div>
