@@ -527,24 +527,24 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
 
     latest_day, latest = ordered[-1]
 
-    def prior_snapshot(days: int, minimum_gap: int) -> dict[str, Any] | None:
+    def prior_snapshot(target_days: int, minimum_gap: int, maximum_gap: int) -> dict[str, Any] | None:
         eligible = [
             (day, snapshot) for day, snapshot in ordered[:-1]
-            if minimum_gap <= (latest_day - day).days <= days
+            if minimum_gap <= (latest_day - day).days <= maximum_gap
         ]
         if not eligible:
             return None
-        # Choose the observation closest to the requested lookback (7 or 30
-        # days), rather than the most recent observation inside a broad window.
-        return min(eligible, key=lambda item: abs((latest_day - item[0]).days - days))[1]
+        # Choose the observation closest to the requested 7- or 30-day
+        # lookback, rather than the most recent observation in a broad window.
+        return min(eligible, key=lambda item: abs((latest_day - item[0]).days - target_days))[1]
 
     def relative_change(previous: dict[str, Any] | None) -> float | None:
         if previous is None or previous["inclusion_pct"] <= 0:
             return None
         return round((latest["inclusion_pct"] / previous["inclusion_pct"] - 1.0) * 100.0, 2)
 
-    previous_7 = prior_snapshot(10, 4)
-    previous_30 = prior_snapshot(40, 20)
+    previous_7 = prior_snapshot(7, 4, 10)
+    previous_30 = prior_snapshot(30, 20, 40)
     change_7 = relative_change(previous_7)
     change_30 = relative_change(previous_30)
     change_30_pp = (
