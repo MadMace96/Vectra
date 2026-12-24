@@ -499,14 +499,15 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
         try:
             deck_count = max(0, int(metadata.get("deck_count", 0)))
             sampled_decks = max(0, int(metadata.get("sampled_decks", 0)))
+            sampled_commanders = max(0, int(metadata.get("sampled_commander_count", 0) or 0))
         except (TypeError, ValueError, OverflowError):
             continue
-        if sampled_decks <= 0:
+        if sampled_decks <= 0 or deck_count > sampled_decks:
             continue
         snapshots[observed] = {
             "deck_count": deck_count,
             "sampled_decks": sampled_decks,
-            "sampled_commander_count": max(0, int(metadata.get("sampled_commander_count", 0) or 0)),
+            "sampled_commander_count": sampled_commanders,
             "inclusion_pct": deck_count / sampled_decks * 100.0,
         }
 
