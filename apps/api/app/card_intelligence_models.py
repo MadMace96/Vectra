@@ -54,6 +54,10 @@ class CardPrintingProfile(Base):
     digital: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     language: Mapped[str | None] = mapped_column(String(12))
     frame_effects: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    reserved_list: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_serialized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    collector_segment: Mapped[str] = mapped_column(String(24), nullable=False, default="ordinary")
+    collector_reasons: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     oracle_profile: Mapped[CardOracleProfile | None] = relationship(back_populates="printings")
 
