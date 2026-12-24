@@ -254,12 +254,12 @@ class MarketResearchSeparationTests(unittest.TestCase):
         payload = EdhrecAdoptionBatchIn(observations=[
             EdhrecAdoptionIn(
                 card_name="Unknown Card", deck_count=1, sampled_decks=10,
-                source_item_id="unknown", source_url="https://json.edhrec.com/pages/commanders/year.json",
+                source_item_id="daily:2026-12-22", source_url="https://json.edhrec.com/pages/commanders/year.json",
                 observed_at=observed,
             ),
             EdhrecAdoptionIn(
                 card_name="Duplicate Card", deck_count=1, sampled_decks=10,
-                source_item_id="ambiguous", source_url="https://json.edhrec.com/pages/commanders/year.json",
+                source_item_id="daily:2026-12-22", source_url="https://json.edhrec.com/pages/commanders/year.json",
                 observed_at=observed,
             ),
         ])
