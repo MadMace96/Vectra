@@ -163,31 +163,31 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.session.commit()
         day_1 = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
         day_2 = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
-        payload = EdhrecAdoptionBatchIn(observations=[
-            EdhrecAdoptionIn(
-                card_name="Example EDHREC Card",
-                deck_count=100,
-                sampled_decks=1000,
-                sampled_commander_count=35,
-                source_item_id="daily:2026-12-01",
-                source_url="https://json.edhrec.com/pages/commanders/year.json",
-                observed_at=day_1,
-            ),
-            EdhrecAdoptionIn(
-                card_name="Example EDHREC Card",
-                deck_count=125,
-                sampled_decks=1100,
-                sampled_commander_count=35,
-                source_item_id="daily:2026-12-22",
-                source_url="https://json.edhrec.com/pages/commanders/year.json",
-                observed_at=day_2,
-            ),
-        ])
-        first = ingest_edhrec_adoption(payload, self.session)
-        second = ingest_edhrec_adoption(payload, self.session)
+        first_payload = EdhrecAdoptionBatchIn(observations=[EdhrecAdoptionIn(
+            card_name="Example EDHREC Card",
+            deck_count=100,
+            sampled_decks=1000,
+            sampled_commander_count=35,
+            source_item_id="daily:2026-12-01",
+            source_url="https://json.edhrec.com/pages/commanders/year.json",
+            observed_at=day_1,
+        )])
+        second_payload = EdhrecAdoptionBatchIn(observations=[EdhrecAdoptionIn(
+            card_name="Example EDHREC Card",
+            deck_count=125,
+            sampled_decks=1100,
+            sampled_commander_count=35,
+            source_item_id="daily:2026-12-22",
+            source_url="https://json.edhrec.com/pages/commanders/year.json",
+            observed_at=day_2,
+        )])
+        first = ingest_edhrec_adoption(first_payload, self.session)
+        second = ingest_edhrec_adoption(second_payload, self.session)
+        repeated = ingest_edhrec_adoption(second_payload, self.session)
         rows = self.session.query(CardCulturalSignal).order_by(CardCulturalSignal.observed_at).all()
-        self.assertEqual(first["inserted"], 2)
-        self.assertEqual(second["updated"], 2)
+        self.assertEqual(first["inserted"], 1)
+        self.assertEqual(second["inserted"], 1)
+        self.assertEqual(repeated["updated"], 1)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[-1].metadata_json["metric_type"], "cumulative_deck_adoption")
         self.assertEqual(rows[-1].metadata_json["deck_count"], 125)
