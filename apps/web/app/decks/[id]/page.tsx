@@ -57,41 +57,16 @@ export default function DecksPage() {
     try {
       const rawDecks = localStorage.getItem(DECKS_KEY);
       const parsedDecks = rawDecks ? JSON.parse(rawDecks) : [];
-      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => ({id:d.id,name:d.name,cardNames:Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : [],cards:Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string").map((c: any) => ({name:c.name,quantity:Number(c.quantity) > 0 ? Number(c.quantity) : 1,printing:c.printing && typeof c.printing === "object" ? c.printing : undefined})) : undefined,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined,format:typeof d.format === "string" ? d.format : "Commander",commander:typeof d.commander === "string" ? d.commander : undefined})));
+      if (Array.isArray(parsedDecks)) setDecks(parsedDecks.filter((d: any) => d && typeof d.id === "string" && typeof d.name === "string").map((d: any) => { const cardNames = Array.isArray(d.cardNames) ? d.cardNames.filter((n: any) => typeof n === "string") : []; const legacyCards = Array.isArray(d.cards) ? d.cards.filter((c: any) => c && typeof c.name === "string") : []; const allocations = d.allocations && typeof d.allocations === "object" ? d.allocations : Object.fromEntries((legacyCards.length ? legacyCards.map((c: any) => [c.name, Math.max(1, Number(c.quantity) || 1)]) : cardNames.map((name: string) => [name, 1]))); return {id:d.id,name:d.name,cardNames:Object.keys(allocations),allocations,sourceUrl:typeof d.sourceUrl === "string" ? d.sourceUrl : undefined,format:typeof d.format === "string" ? d.format : "Commander",commander:typeof d.commander === "string" ? d.commander : undefined}; }));
     } catch { localStorage.removeItem(DECKS_KEY); }
     setReady(true);
   }, []);
 
   useEffect(() => {
-    if (ready) localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+    if (ready) localStorage.setItem(DECKS_KEY, JSON.stringify(decks.map(({ cards: _legacyCards, ...deck }) => ({ ...deck, cardNames: Object.keys(deck.allocations || {}) }))));
   }, [decks, ready]);
 
-  useEffect(() => {
-    if (!ready) return;
-    const pending = decks.filter((deck) => deck.cards?.length && !priceLookupAttempted.includes(deck.id) && deck.cards.some((card) => !card.printing || (!marketPriceOf(card.printing))));
-    if (!pending.length) return;
-    let cancelled = false;
-    setPriceLookupAttempted((current) => [...current, ...pending.map((deck) => deck.id)]);
-    (async () => {
-      for (const deck of pending) {
-        try {
-          const missing = (deck.cards || []).filter((card) => !card.printing || (!card.printing.prices?.usd && !card.printing.prices?.usd_foil)).map((card) => card.name);
-          const response = await fetch("/api/scryfall/collection", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({names:missing})});
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || "Scryfall lookup failed.");
-          const rows = Array.isArray(result.cards) ? result.cards : [];
-          const byName = new Map(rows.filter((p: any) => p && typeof p.name === "string").map((p: any) => [p.name.trim().toLowerCase(), p]));
-          if (!cancelled) {
-            setDecks((current) => current.map((item) => item.id === deck.id ? {...item,cards:item.cards?.map((card) => { const match = byName.get(card.name.trim().toLowerCase()) as Printing | undefined; return {...card,printing:marketPriceOf(match) ? match : card.printing || match}; })} : item));
-            setMessage("Loaded card details for " + deck.name + ". Cards without a listed TCGplayer market price will remain marked unavailable.");
-          }
-        } catch (error) {
-          if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load deck prices.");
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [ready, decks, priceLookupAttempted]);
+
 
 
   useEffect(() => {
@@ -131,7 +106,7 @@ export default function DecksPage() {
   }
 
   const activeDeck = decks.find((deck) => deck.id === activeId);
-  const deckCards = useMemo(() => cards.filter((card) => activeDeck?.cardNames.includes(card.name)), [cards, activeDeck]);
+  const deckCards = useMemo(() => Object.entries(activeDeck?.allocations || {}).flatMap(([name, quantity]) => { const owned = cards.find((card) => card.name === name); return owned && Number(quantity) > 0 ? [{ ...owned, quantity: Number(quantity) }] : []; }), [cards, activeDeck]);
   const sortedDeckCards = useMemo(() => [...deckCards].sort((a,b) => {
     if (deckSort === "price-high") return Number(marketPriceOf(b.printing) || 0) - Number(marketPriceOf(a.printing) || 0);
     if (deckSort === "price-low") return Number(marketPriceOf(a.printing) || 0) - Number(marketPriceOf(b.printing) || 0);
@@ -201,7 +176,7 @@ export default function DecksPage() {
   }
   function removeCard(cardName: string) {
     if (!activeId) return;
-    setDecks((current) => current.map((deck) => deck.id === activeId ? {...deck,cardNames:deck.cardNames.filter((name) => name !== cardName),cards:deck.cards?.filter((card) => card.name !== cardName)} : deck));
+    setDecks((current) => current.map((deck) => { if (deck.id !== activeId) return deck; const allocations = { ...(deck.allocations || {}) }; const remaining = Number(allocations[cardName] || 0) - 1; if (remaining > 0) allocations[cardName] = remaining; else delete allocations[cardName]; return { ...deck, allocations, cardNames: Object.keys(allocations) }; }));
   }
   function deleteDeck() {
     if (!activeDeck || !window.confirm("Delete " + activeDeck.name + "? Your collection cards will not be deleted.")) return;
