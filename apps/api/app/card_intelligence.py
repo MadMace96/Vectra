@@ -494,10 +494,15 @@ async def sync_tracked_printing_intelligence(
         row.scryfall_id: row.updated_at
         for row in db.scalars(select(CardPrintingProfile).where(CardPrintingProfile.scryfall_id.in_(ids))).all()
     }
-    stale_ids = [
-        scryfall_id for scryfall_id in ids
-        if force or scryfall_id not in existing or existing[scryfall_id] < cutoff
-    ]
+    def is_stale(scryfall_id: str) -> bool:
+        updated_at = existing.get(scryfall_id)
+        if force or updated_at is None:
+            return True
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        return updated_at < cutoff
+
+    stale_ids = [scryfall_id for scryfall_id in ids if is_stale(scryfall_id)]
     updated = 0
     not_found: list[str] = []
     errors: list[str] = []
