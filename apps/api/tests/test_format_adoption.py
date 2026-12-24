@@ -52,6 +52,20 @@ class FormatAdoptionTests(unittest.TestCase):
         self.assertEqual(result["by_format"]["modern"]["30d"]["sample_count"], 1)
         self.assertAlmostEqual(result["outcomes"]["30d"]["mean_forward_return_pct"], 20.0)
 
+    def test_backtest_can_detect_adoption_emerging_from_zero(self):
+        origin = date(2026, 1, 1)
+        signal = {"oracle_id": "o1", "format": "pioneer", "observed_at": origin,
+                  "inclusion_pct": 1.0, "previous_inclusion_pct": 0.0,
+                  "sample_cohort_hash": "same", "previous_sample_cohort_hash": "same"}
+        prices = {"printing": [
+            {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin - timedelta(days=30), "price": 10},
+            {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin, "price": 10},
+            {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin + timedelta(days=30), "price": 11},
+        ]}
+        result = backtest_adoption_lead([signal], prices, horizons=(30,))
+        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["outcomes"]["30d"]["sample_count"], 1)
+
     def test_backtest_rejects_adoption_change_across_different_cohorts(self):
         origin = date(2026, 1, 1)
         signal = {"oracle_id": "o1", "format": "modern", "observed_at": origin,
