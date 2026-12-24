@@ -134,7 +134,7 @@ def backtest_adoption_lead(
                 excluded_collector += 1
                 continue
             points = []
-            for p in series:
+            for p in matching:
                 pday = _day(p.get("observed_at"))
                 try:
                     price = float(p.get("price"))
@@ -149,16 +149,18 @@ def backtest_adoption_lead(
             origin_price = origin[-1][1]
             eligible += 1
             for horizon in horizons:
-                future = [(d, v) for d, v in points if d >= day.fromordinal(day.toordinal() + horizon)]
+                target_day = day.fromordinal(day.toordinal() + horizon)
+                tolerance_days = max(3, int(horizon * 0.1))
+                future = [(d, v) for d, v in points if target_day <= d <= target_day.fromordinal(target_day.toordinal() + tolerance_days)]
                 key = f"{horizon}d"
                 if future:
-                    outcomes[key].append((future[0][1] / origin_price - 1) * 100)
-                # Price-only baseline is the same printing's prior 30d momentum,
-                # evaluated against the same future horizon.
-                prior = [(d, v) for d, v in points if day.fromordinal(day.toordinal() - 30) <= d <= day]
-                if len(prior) >= 2 and future:
-                    momentum = (prior[-1][1] / prior[0][1] - 1) * 100
-                    baseline[key].append((future[0][1] / origin_price - 1) * 100 if momentum > 0 else 0.0)
+                    forward_return = (future[0][1] / origin_price - 1) * 100
+                    outcomes[key].append(forward_return)
+                    # Price-only baseline is a simple long-only 30d momentum rule.
+                    prior = [(d, v) for d, v in points if day.fromordinal(day.toordinal() - 30) <= d <= day]
+                    if len(prior) >= 2:
+                        momentum = (prior[-1][1] / prior[0][1] - 1) * 100
+                        baseline[key].append(forward_return if momentum > 0 else 0.0)
 
     summary = {}
     for key in outcomes:
@@ -168,6 +170,7 @@ def backtest_adoption_lead(
             "mean_forward_return_pct": round(mean(values), 3) if values else None,
             "median_forward_return_pct": round(median(values), 3) if values else None,
             "positive_return_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 2) if values else None,
+            "false_positive_rate_pct": round(sum(v <= 0 for v in values) / len(values) * 100, 2) if values else None,
             "price_only_baseline_sample_count": len(base),
             "price_only_baseline_mean_return_pct": round(mean(base), 3) if base else None,
             "predictive_lift_pp": round(mean(values) - mean(base), 3) if values and base else None,
