@@ -6,8 +6,8 @@ import { usePathname } from "next/navigation";
 export default function SiteNav({ status = "Market intelligence" }: { status?: string }) {
   const pathname = usePathname();
   const links = [
-    { href: "/", label: "Speculation" },
-    { href: "/decks", label: "My decks" },
+    { href: "/", label: "Spec dashboard" },
+    { href: "/decks", label: "Decks" },
     { href: "/collection", label: "Collection" },
   ];
   return (
