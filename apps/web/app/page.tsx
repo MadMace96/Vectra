@@ -23,6 +23,15 @@ type Speculation = {
   cultural_source_count_30d?: number;
   cultural_acceleration_pct?: number | null;
   cultural_mentions_7d?: number;
+  adoption_evidence_status?: string;
+  adoption_snapshot_count?: number;
+  adoption_deck_count?: number | null;
+  adoption_sampled_decks?: number | null;
+  adoption_sampled_commander_count?: number | null;
+  adoption_inclusion_pct?: number | null;
+  adoption_change_7d_pct?: number | null;
+  adoption_change_30d_pct?: number | null;
+  adoption_change_30d_pp?: number | null;
   prediction_engine?: {
     engine_status?: string;
     range_low_price?: number | null;
@@ -73,6 +82,7 @@ function SpeculationRow({ card, direction, index }: { card: Speculation; directi
         {card.news_catalysts?.[0] ? <a href={card.news_catalysts[0].url} target="_blank" rel="noreferrer">{card.news_catalysts[0].title} ↗</a> : null}
         <p>7-day move: {card.change_7d_pct == null ? "—" : (card.change_7d_pct > 0 ? "+" : "") + card.change_7d_pct.toFixed(1) + "%"} · 30-day move: {card.change_30d_pct == null ? "—" : (card.change_30d_pct > 0 ? "+" : "") + card.change_30d_pct.toFixed(1) + "%"}</p>
         {card.cultural_attention_score != null ? <p>Community attention: {card.cultural_attention_score.toFixed(0)}/100 ({card.cultural_evidence_status || "limited"}; {card.cultural_source_count_30d || 0} sources, {card.cultural_evidence_count_30d || 0} observations in 30d). {card.cultural_acceleration_pct == null ? "Acceleration unavailable." : "7-day mention-rate acceleration: " + (card.cultural_acceleration_pct > 0 ? "+" : "") + card.cultural_acceleration_pct.toFixed(0) + "%."}</p> : <p>Community demand evidence: not yet available.</p>}
+        {card.adoption_evidence_status && card.adoption_evidence_status !== "unavailable" ? <p>EDHREC sampled top-list inclusion: {card.adoption_inclusion_pct == null ? "—" : card.adoption_inclusion_pct.toFixed(2) + "%"} across {card.adoption_sampled_commander_count ?? "—"} commander pages and {card.adoption_sampled_decks ?? "—"} sampled decks. {card.adoption_change_7d_pct == null ? "Trend is still building." : "7-day change: " + (card.adoption_change_7d_pct > 0 ? "+" : "") + card.adoption_change_7d_pct.toFixed(1) + "%."} {card.adoption_change_30d_pct == null ? "" : "30-day change: " + (card.adoption_change_30d_pct > 0 ? "+" : "") + card.adoption_change_30d_pct.toFixed(1) + "% (" + (card.adoption_change_30d_pp! > 0 ? "+" : "") + card.adoption_change_30d_pp!.toFixed(2) + " percentage points)."} This is sampled top-list coverage, not total EDHREC adoption.</p> : <p>EDHREC adoption history: awaiting its first snapshots.</p>}
       </details>
     </div>
   </article>;
