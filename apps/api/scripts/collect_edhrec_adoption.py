@@ -91,11 +91,9 @@ def main() -> int:
         for item in sorted(aggregate.values(), key=lambda row: row["deck_count"], reverse=True)
     ]
 
-    totals = {"received": 0, "inserted": 0, "updated": 0, "skipped_unknown_card": 0, "skipped_ambiguous_card": 0}
-    for start in range(0, len(rows), 100):
-        result = post_batch(api_url, token, rows[start:start + 100])
-        for key in totals:
-            totals[key] += int(result.get(key) or 0)
+    if len(rows) > 2500:
+        raise RuntimeError(f"EDHREC sample produced {len(rows)} cards; refusing to split a complete daily snapshot")
+    totals = post_batch(api_url, token, rows)
 
     print(json.dumps({
         "provider": "EDHREC unofficial frontend JSON",
