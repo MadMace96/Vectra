@@ -1619,7 +1619,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     # The 90-day classifier needs the anchor observation 90 days before the
     # latest usable price. Keep an extra week so a briefly stale feed does not
     # silently disable that comparison.
-    cutoff = as_of_date - timedelta(days=max(int(days), 90) + 7)
+    cutoff = as_of_date - timedelta(days=max(int(days), 240) + 7)
     total_market_printings = int(db.scalar(
         select(func.count()).select_from(TrackedPrinting).where(
             TrackedPrinting.active.is_(True),
