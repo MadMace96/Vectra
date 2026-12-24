@@ -36,6 +36,7 @@ class FormatAdoptionTests(unittest.TestCase):
         self.assertEqual(result["status"], "evaluated")
         self.assertEqual(result["collector_printings_excluded"], 1)
         self.assertEqual(result["outcomes"]["30d"]["sample_count"], 1)
+        self.assertEqual(result["by_format"]["modern"]["30d"]["sample_count"], 1)
         self.assertAlmostEqual(result["outcomes"]["30d"]["mean_forward_return_pct"], 20.0)
 
     def test_insufficient_data_is_not_reported_as_zero_lift(self):
