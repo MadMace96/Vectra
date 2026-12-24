@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import SiteNav from "../site-nav";
 
 type Summary = { open_lots: number; cards_remaining: number; cash_basis_remaining: number; credit_basis_remaining: number; store_credit_balance: number; original_cash_invested?: number; original_credit_deployed?: number; realized_cash_proceeds?: number; realized_credit_received?: number; realized_cash_pnl?: number; realized_credit_pnl?: number; accounting_note: string };
 type Lot = { id?: number; lot_id: number; scryfall_id?: string | null; card_name: string; set_code?: string | null; finish: string; quantity: number; acquired_at?: string; acquisition_type?: string; cash_basis?: number; credit_basis?: number; cash_basis_remaining?: number; credit_basis_remaining?: number; market_price?: number | null; market_value?: number | null; unrealized_market_delta?: number | null; price_as_of?: string | null; price_status?: string; status?: string };
@@ -125,7 +126,7 @@ export default function PortfolioPage() {
   }
 
   return <main className="page-shell">
-    <header className="dashboard-header"><a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a><nav className="nav"><a href="/">Market Movers</a><a href="/collection">My collection</a><a href="/decks">My decks</a><a href="/portfolio" aria-current="page">Speculation portfolio</a></nav></header>
+    <SiteNav status="Portfolio" />
     <section className="dashboard-section">
       <div className="dashboard-section-head"><div><span className="eyebrow">CAPITAL COMPOUNDING</span><h1>Speculation portfolio</h1><p className="helper-text">Track every acquisition lot, preserve cost basis, and compare cash exits with deferred store-credit purchasing power.</p></div></div>
       {error ? <p role="alert" className="error-message">{error}</p> : null}
