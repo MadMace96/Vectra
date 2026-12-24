@@ -6,6 +6,7 @@ from app.market import MARKET_ANALYSIS_WINDOW_SIZE, MARKET_UNIVERSE_PAGES_PER_QU
 
 class MarketAnalysisWindowTests(unittest.TestCase):
     def test_daily_window_is_bounded_at_expanded_size(self):
+        # The scheduler uses (ordinal - 1) modulo window count; anchor tests at window zero.
         first_day = date(2026, 12, 24) - timedelta(days=(date(2026, 12, 24).toordinal() - 1) % 3)
         result = market_analysis_window(12000, first_day, page_size=MARKET_ANALYSIS_WINDOW_SIZE)
         self.assertEqual(MARKET_ANALYSIS_WINDOW_SIZE, 5000)
