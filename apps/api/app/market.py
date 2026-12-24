@@ -54,7 +54,7 @@ MARKET_UNIVERSE_QUERIES = (
 )
 # Most lanes stay deliberately bounded; recent releases and sub-dollar
 # Commander cards receive deeper pagination to reduce discovery blind spots.
-MARKET_UNIVERSE_PAGES_PER_QUERY = 4
+MARKET_UNIVERSE_PAGES_PER_QUERY = 5
 RECENT_RELEASE_LOOKBACK_DAYS = 365
 MARKET_ANALYSIS_WINDOW_SIZE = 2500
 MARKET_FORECAST_MODEL_VERSION = "adaptive-walk-forward-news-v1"
