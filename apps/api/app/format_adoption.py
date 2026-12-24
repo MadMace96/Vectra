@@ -175,8 +175,9 @@ def backtest_adoption_lead(
                 key = f"{horizon}d"
                 if future:
                     forward_return = (future[0][1] / origin_price - 1) * 100
-                    matched_outcomes[key].append(forward_return)
-                    # Price-only baseline is a simple long-only 30d momentum rule.
+                    # Compare adoption with momentum on the same rows only;
+                    # exclude an outcome when the price-only baseline lacks
+                    # enough 30-day history to be evaluated.
                     prior = [(d, v) for d, v in points if day.fromordinal(day.toordinal() - 30) <= d <= day]
                     if len(prior) >= 2:
                         momentum = (prior[-1][1] / prior[0][1] - 1) * 100
