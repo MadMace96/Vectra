@@ -303,7 +303,7 @@ def refresh_from_market_news(
         .order_by(NewsEvent.first_seen_at.desc())
         .limit(limit)
     ).all()
-    refreshed = 0
+    grouped: dict[str, list[tuple[NewsEvent, TrackedPrinting]]] = {}
     skipped = 0
     for event in events:
         matches = event.matched_printings if isinstance(event.matched_printings, list) else []
@@ -315,29 +315,38 @@ def refresh_from_market_news(
             if printing is None:
                 skipped += 1
                 continue
-            observed_at = event.first_seen_at
-            evidence = [EvidenceIn(
+            grouped.setdefault(printing_id, []).append((event, printing))
+    refreshed = 0
+    for printing_id, matches in grouped.items():
+        printing = matches[0][1]
+        evidence = [
+            EvidenceIn(
                 provider=event.source,
                 observation_id=event.url_hash,
-                observed_at=observed_at,
+                observed_at=event.first_seen_at,
                 metric_name="news_catalyst:" + str(event.category),
                 source_url=event.url,
                 note="First-seen news mention; this is a research lead, not proof of price causation.",
-            )]
-            payload = CandidateIn(
-                scryfall_id=printing.scryfall_id,
-                card_name=printing.name,
-                set_code=printing.set_code,
-                collector_number=printing.collector_number,
-                direction="watch",
-                catalyst=event.title,
-                thesis=event.summary,
-                evidence=evidence,
-                is_provisional=True,
-                expires_at=observed_at + timedelta(days=45),
             )
-            upsert_candidate(payload, db)
-            refreshed += 1
+            for event, _ in matches[:30]
+        ]
+        titles = list(dict.fromkeys(event.title for event, _ in matches))
+        summaries = list(dict.fromkeys(event.summary for event, _ in matches if event.summary))
+        latest_seen = max(event.first_seen_at for event, _ in matches)
+        payload = CandidateIn(
+            scryfall_id=printing.scryfall_id,
+            card_name=printing.name,
+            set_code=printing.set_code,
+            collector_number=printing.collector_number,
+            direction="watch",
+            catalyst="; ".join(titles[:5]),
+            thesis=" ".join(summaries[:3]),
+            evidence=evidence,
+            is_provisional=True,
+            expires_at=latest_seen + timedelta(days=45),
+        )
+        upsert_candidate(payload, db)
+        refreshed += 1
     db.commit()
     return {
         "status": "completed",
