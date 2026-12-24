@@ -2,6 +2,7 @@
 """Collect a bounded, polite daily sample of EDHREC Commander deck adoption."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -77,12 +78,16 @@ def main() -> int:
     aggregate = aggregate_commander_pages(pages)
     observed_at = datetime.now(timezone.utc).isoformat()
     source_item_id = "daily:" + datetime.now(timezone.utc).date().isoformat()
+    sample_cohort_hash = hashlib.sha256(
+        "|".join(sorted(slug for slug, _, _ in pages)).encode("utf-8")
+    ).hexdigest()
     rows = [
         {
             "card_name": item["card_name"],
             "deck_count": item["deck_count"],
             "sampled_decks": item["sampled_decks"],
             "sampled_commander_count": item["sampled_commander_count"],
+            "sample_cohort_hash": sample_cohort_hash,
             "source_item_id": source_item_id,
             "source_url": index_url,
             "observed_at": observed_at,
