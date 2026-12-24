@@ -11,12 +11,20 @@ export async function GET(request: NextRequest) {
   const limit = request.nextUrl.searchParams.get("limit") || "15";
   const days = request.nextUrl.searchParams.get("days") || "90";
   try {
-    const response = await fetch(
-      apiUrl.replace(/\/$/, "") + "/api/v1/market/signals?limit=" + encodeURIComponent(limit) + "&days=" + encodeURIComponent(days),
-      { headers: { "X-Vectra-Token": token, Accept: "application/json" }, cache: "no-store" },
-    );
-    const result = await response.json();
-    return NextResponse.json(result, { status: response.status });
+    const headers = { "X-Vectra-Token": token, Accept: "application/json" };
+    const base = apiUrl.replace(/\/$/, "");
+    const [signalsResponse, researchResponse] = await Promise.all([
+      fetch(base + "/api/v1/market/signals?limit=" + encodeURIComponent(limit) + "&days=" + encodeURIComponent(days), { headers, cache: "no-store" }),
+      fetch(base + "/api/v1/market/research-candidates?limit=100", { headers, cache: "no-store" }),
+    ]);
+    const result = await signalsResponse.json();
+    if (!signalsResponse.ok) return NextResponse.json(result, { status: signalsResponse.status });
+    const research = researchResponse.ok ? await researchResponse.json() : { candidates: [] };
+    return NextResponse.json({
+      ...result,
+      research_candidates: Array.isArray(research.candidates) ? research.candidates : [],
+      research_candidate_count: research.count || 0,
+    });
   } catch {
     return NextResponse.json({ error: "Could not connect to MERX market analysis." }, { status: 502 });
   }
