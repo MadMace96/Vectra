@@ -25,8 +25,8 @@ def fetch_json(url: str) -> dict:
     if len(raw) > MAX_RESPONSE_BYTES:
         raise ValueError("EDHREC response exceeded the 12 MiB safety cap")
     payload = json.loads(raw.decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError("EDHREC response was not a JSON object")
+    if not isinstance(payload, (dict, list)):
+        raise ValueError("EDHREC response was not a JSON object or list")
     return payload
 
 
