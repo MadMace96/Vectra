@@ -42,7 +42,7 @@ class AdaptivePredictionEngineTests(unittest.TestCase):
         result = adaptive_walk_forward_forecast(rows, date.fromisoformat(rows[-1]["date"]))
         self.assertEqual(result["engine_status"], "active")
         self.assertGreaterEqual(result["weight_fit_samples"], 6)
-        self.assertGreaterEqual(result["interval_calibration_samples"], 3)
+        self.assertGreaterEqual(result["interval_calibration_samples"], 5)
 
     def test_engine_warms_up_without_enough_matured_outcomes(self):
         rows = _series(days=110)
