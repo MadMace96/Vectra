@@ -78,8 +78,10 @@ def test_rising_adoption_before_repricing_is_emerging_opportunity():
     assert result["adoption"]["growth_pct"] == 100.0
     assert result["adoption"]["current_inclusion_pct"] == 4.8
     assert result["adoption"]["prior_inclusion_pct"] == 2.4
+    assert result["market"]["same_printing_change_usd"] == 0.1
     assert result["market"]["same_printing_change_pct"] == 5.0
     assert result["market"]["cheapest_nm_nonfoil_price"] == 1.95
+    assert result["market"]["cheapest_nm_nonfoil_change_usd"] == 0.45
     assert result["market"]["cheapest_nm_nonfoil_change_pct"] == 30.0
     assert result["market"]["cheapest_nm_nonfoil_printing_changed"] is False
     assert result["resting_price_forecast"]["range"] is None
