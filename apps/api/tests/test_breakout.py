@@ -185,6 +185,7 @@ class BreakoutScoringTests(unittest.TestCase):
                     "deck_count": 120,
                     "sampled_decks": 1000,
                     "sampled_commander_count": 35,
+                    "sample_cohort_hash": "a" * 64,
                 },
             },
         ]
