@@ -532,7 +532,11 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
             (day, snapshot) for day, snapshot in ordered[:-1]
             if minimum_gap <= (latest_day - day).days <= days
         ]
-        return eligible[-1][1] if eligible else None
+        if not eligible:
+            return None
+        # Choose the observation closest to the requested lookback (7 or 30
+        # days), rather than the most recent observation inside a broad window.
+        return min(eligible, key=lambda item: abs((latest_day - item[0]).days - days))[1]
 
     def relative_change(previous: dict[str, Any] | None) -> float | None:
         if previous is None or previous["inclusion_pct"] <= 0:
