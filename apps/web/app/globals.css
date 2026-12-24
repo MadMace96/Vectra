@@ -685,3 +685,83 @@
 .mover-evaluation-table th,.mover-evaluation-table td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
 .mover-evaluation-table th{color:var(--muted);font-weight:600}
 .mover-evaluation-note{margin:10px 0 0}
+
+
+/* Emerging play adoption dashboard */
+.adoption-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 1rem;
+}
+.adoption-card {
+  min-width: 0;
+  padding: 1rem;
+}
+.adoption-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.adoption-card-head img,
+.adoption-art-placeholder {
+  width: 92px;
+  min-width: 92px;
+  aspect-ratio: 5 / 7;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.adoption-art-placeholder {
+  display: grid;
+  place-items: center;
+  background: var(--panel-muted, rgba(127,127,127,.12));
+  color: var(--muted, #888);
+  font-size: .8rem;
+  font-weight: 700;
+}
+.adoption-card-head h3 {
+  margin: 0 0 .35rem;
+}
+.adoption-card-head p {
+  margin: 0 0 .5rem;
+  color: var(--muted, #888);
+  font-size: .82rem;
+}
+.adoption-provider-list {
+  display: grid;
+  gap: .75rem;
+  margin: 1rem 0;
+}
+.adoption-provider {
+  padding: .8rem;
+  border: 1px solid var(--border, rgba(127,127,127,.2));
+  border-radius: 10px;
+}
+.adoption-provider-title,
+.adoption-provider-metrics {
+  display: flex;
+  justify-content: space-between;
+  gap: .6rem;
+}
+.adoption-provider-title span,
+.adoption-provider small,
+.adoption-provider-metrics small {
+  color: var(--muted, #888);
+  font-size: .76rem;
+}
+.adoption-provider-metrics {
+  margin: .65rem 0;
+}
+.adoption-provider-metrics > div {
+  display: grid;
+  gap: .15rem;
+}
+@media (max-width: 480px) {
+  .adoption-card-head img,
+  .adoption-art-placeholder {
+    width: 76px;
+    min-width: 76px;
+  }
+  .adoption-provider-metrics {
+    flex-wrap: wrap;
+  }
+}
