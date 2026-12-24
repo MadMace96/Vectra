@@ -56,7 +56,7 @@ MARKET_UNIVERSE_QUERIES = (
 # Commander cards receive deeper pagination to reduce discovery blind spots.
 MARKET_UNIVERSE_PAGES_PER_QUERY = 4
 RECENT_RELEASE_LOOKBACK_DAYS = 365
-MARKET_ANALYSIS_WINDOW_SIZE = 2000
+MARKET_ANALYSIS_WINDOW_SIZE = 2500
 MARKET_FORECAST_MODEL_VERSION = "adaptive-walk-forward-news-v1"
 
 
@@ -2040,7 +2040,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "analysis_window_printings": analysis_window["window_printings"],
         "analysis_window_offset": analysis_window["offset"],
         "analysis_rotation_explanation": (
-            "The market universe is analyzed in deterministic daily windows of up to 2,000 printings. "
+            "The market universe is analyzed in deterministic daily windows of up to 2,500 printings. "
             "Newer discoveries are analyzed first; older catalog slices rotate through subsequent days. "
             "Each active printing receives a turn within one rotation cycle; coverage percentages in this response describe only the current window."
         ),
