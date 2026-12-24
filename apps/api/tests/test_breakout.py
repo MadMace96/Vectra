@@ -292,6 +292,34 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertAlmostEqual(result["adoption_change_30d_pct"], 20.0, places=2)
         self.assertAlmostEqual(result["adoption_change_30d_pp"], 2.0, places=2)
 
+    def test_adoption_does_not_compare_different_commander_cohorts(self):
+        as_of = date(2026, 12, 22)
+        evidence = [
+            {
+                "observed_at": as_of - timedelta(days=7),
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 100,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                    "sample_cohort_hash": "old-cohort",
+                },
+            },
+            {
+                "observed_at": as_of,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 150,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                    "sample_cohort_hash": "new-cohort",
+                },
+            },
+        ]
+        result = score_adoption_evidence(evidence, as_of)
+        self.assertEqual(result["adoption_evidence_status"], "baseline_only")
+        self.assertIsNone(result["adoption_change_7d_pct"])
+
     def test_adoption_snapshot_without_history_is_baseline_only(self):
         result = score_adoption_evidence([{
             "observed_at": date(2026, 12, 22),
