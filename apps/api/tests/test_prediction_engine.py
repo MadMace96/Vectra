@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.prediction_engine import adaptive_walk_forward_forecast, shift_empirical_interval
+from app.prediction_engine import _holdout_metrics, adaptive_walk_forward_forecast, shift_empirical_interval
 
 
 def _series(days: int = 300, drift: float = 0.0015) -> list[dict]:
@@ -16,6 +16,13 @@ def _series(days: int = 300, drift: float = 0.0015) -> list[dict]:
 
 
 class AdaptivePredictionEngineTests(unittest.TestCase):
+    def test_holdout_metrics_count_false_positives_and_missed_moves(self):
+        result = _holdout_metrics([5.0, -5.0, 0.0, 4.0], [4.0, 3.0, 0.0, -4.0])
+        self.assertEqual(result["sample_count"], 4)
+        self.assertEqual(result["directional_sample_count"], 3)
+        self.assertAlmostEqual(result["directional_accuracy_pct"], 33.3, places=1)
+        self.assertAlmostEqual(result["false_positive_rate_pct"], 66.7, places=1)
+        self.assertAlmostEqual(result["missed_opportunity_rate_pct"], 66.7, places=1)
     def test_walk_forward_engine_trains_only_on_matured_history(self):
         rows = _series()
         result = adaptive_walk_forward_forecast(rows, date.fromisoformat(rows[-1]["date"]))
