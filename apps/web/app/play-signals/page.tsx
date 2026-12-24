@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import SiteNav from "../site-nav";
 
 type AdoptionProviderTrend = {
   provider: string;
@@ -77,17 +78,7 @@ export default function PlaySignalsPage() {
 
   return (
     <main className="shell dashboard-shell">
-      <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt=""/><span>VECTRA OPTIMA</span></a>
-        <nav className="nav">
-          <a href="/">Market Movers</a>
-          <a href="/play-signals" aria-current="page">Play signals</a>
-          <a href="/collection">My collection</a>
-          <a href="/decks">My decks</a>
-          <a href="/portfolio">Speculation portfolio</a>
-        </nav>
-        <span className="status">Market-wide adoption</span>
-      </header>
+      <SiteNav status="Market-wide adoption" />
 
       <section className="dashboard-hero market-hero">
         <div>
