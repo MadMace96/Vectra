@@ -72,10 +72,18 @@ def main() -> int:
         except (HTTPError, URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
             failures.append({"commander": commander["name"], "error": str(exc)[:180]})
 
-    if not pages:
-        raise RuntimeError("No EDHREC commander pages could be collected")
+    minimum_successful_pages = max(5, (len(commanders) * 4 + 4) // 5)
+    if len(pages) < minimum_successful_pages:
+        raise RuntimeError(
+            f"Only {len(pages)} of {len(commanders)} EDHREC pages succeeded; "
+            f"need at least {minimum_successful_pages} before writing a complete daily sample"
+        )
 
     aggregate = aggregate_commander_pages(pages)
+    if len(aggregate) < 100:
+        raise RuntimeError(
+            f"EDHREC sample contained only {len(aggregate)} unique cards; refusing to zero-fill from a suspiciously small sample"
+        )
     now = datetime.now(timezone.utc)
     observed_at = now.isoformat()
     source_item_id = "daily:" + now.date().isoformat()
