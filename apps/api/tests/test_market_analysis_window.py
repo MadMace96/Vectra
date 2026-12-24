@@ -6,7 +6,7 @@ from app.market import MARKET_ANALYSIS_WINDOW_SIZE, MARKET_UNIVERSE_PAGES_PER_QU
 
 class MarketAnalysisWindowTests(unittest.TestCase):
     def test_daily_window_is_bounded_at_expanded_size(self):
-        result = market_analysis_window(12000, date(2026, 12, 24))
+        result = market_analysis_window(12000, date(2026, 12, 24), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
         self.assertEqual(MARKET_ANALYSIS_WINDOW_SIZE, 5000)
         self.assertEqual(result["window_size"], 5000)
         self.assertEqual(result["window_count"], 3)
@@ -18,7 +18,7 @@ class MarketAnalysisWindowTests(unittest.TestCase):
     def test_rotation_advances_without_overlapping_offsets(self):
         first_day = date(2026, 12, 24)
         windows = [
-            market_analysis_window(12000, first_day + timedelta(days=offset))
+            market_analysis_window(12000, first_day + timedelta(days=offset), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
             for offset in range(2)
         ]
         self.assertEqual(windows[1]["window_index"], (windows[0]["window_index"] + 1) % 3)
@@ -29,12 +29,12 @@ class MarketAnalysisWindowTests(unittest.TestCase):
         total = 12000
         first_day = date(2026, 12, 24)
         windows = [
-            market_analysis_window(total, first_day + timedelta(days=offset))
+            market_analysis_window(total, first_day + timedelta(days=offset), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
             for offset in range(3)
         ]
         self.assertEqual(sorted(item["offset"] for item in windows), [0, 5000, 10000])
         self.assertEqual(sorted(item["window_printings"] for item in windows), [2000, 5000, 5000])
-        wrapped = market_analysis_window(total, first_day + timedelta(days=3))
+        wrapped = market_analysis_window(total, first_day + timedelta(days=3), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
         self.assertEqual(wrapped["offset"], windows[0]["offset"])
 
     def test_empty_market_universe_returns_a_safe_empty_window(self):
