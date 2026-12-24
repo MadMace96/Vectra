@@ -74,6 +74,15 @@ jobs:
           EDHREC_MAX_COMMANDERS: "35"
         run: |
           python apps/api/scripts/collect_edhrec_adoption.py
+      - name: Collect competitive tournament adoption across formats
+        continue-on-error: true
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/competitive/sync/spicerack?days=14" \
+            -H "X-Vectra-Token: $API_TOKEN" -H "Accept: application/json"
       - name: Convert market-driver observations into research candidates
         env:
           API_URL: https://merx-api-production.up.railway.app
