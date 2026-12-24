@@ -111,6 +111,7 @@ class EdhrecAdoptionIn(BaseModel):
     source_item_id: str = Field(min_length=1, max_length=180)
     source_url: HttpUrl
     observed_at: datetime
+    sampled_commander_count: int = Field(default=1, ge=1, le=100)
 
     @model_validator(mode="after")
     def validate_snapshot(self):
@@ -873,7 +874,9 @@ def ingest_edhrec_adoption(
             "metric_type": "cumulative_deck_adoption",
             "deck_count": item.deck_count,
             "sampled_decks": item.sampled_decks,
-            "methodology": "sum of EDHREC card inclusion counts across sampled commander pages; cumulative snapshot, not new deck additions",
+            "sampled_commander_count": item.sampled_commander_count,
+            "coverage": "sampled_top_lists_lower_bound",
+            "methodology": "sum of EDHREC card inclusion counts across sampled commander pages; missing cards in top lists are treated as zero; cumulative snapshot, not new deck additions",
         }
         values = {
             "scryfall_id": None,
