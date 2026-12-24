@@ -66,8 +66,16 @@ def _canonical_price_points(points: list[dict[str, Any]]) -> list[dict[str, Any]
     return [selected[day][1] for day in sorted(selected)]
 
 
+DIRECTIONAL_WATCH_THRESHOLD_PCT = 2.0
+STRONG_DIRECTIONAL_FORECAST_THRESHOLD_PCT = 4.0
+
+
 def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
-    """Attach an explainable opportunity bucket and conservative dip taxonomy."""
+    """Attach an explainable opportunity bucket and conservative dip taxonomy.
+
+    The 2% threshold creates an explicitly lower-conviction early-watch tier;
+    it does not change the underlying projected return or imply calibrated odds.
+    """
     if signal.get("status") != "forecast":
         return signal
 
@@ -116,12 +124,22 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
         elif rank is not None and rank <= 1000 and total_prints <= 5:
             signal["supply_demand_profile"] = "high_interest_few_printings"
 
-    if projected >= 4.0:
+    if projected >= DIRECTIONAL_WATCH_THRESHOLD_PCT:
         direction = "upside"
+        forecast_tier = (
+            "directional_forecast"
+            if projected >= STRONG_DIRECTIONAL_FORECAST_THRESHOLD_PCT
+            else "early_watch"
+        )
         dip_type = None
         dip_explanation = None
-    elif projected <= -4.0:
+    elif projected <= -DIRECTIONAL_WATCH_THRESHOLD_PCT:
         direction = "downside"
+        forecast_tier = (
+            "directional_forecast"
+            if projected <= -STRONG_DIRECTIONAL_FORECAST_THRESHOLD_PCT
+            else "early_watch"
+        )
         change_7d = signal.get("change_7d_pct")
         change_30d = signal.get("change_30d_pct")
         change_90d = signal.get("change_90d_pct")
@@ -225,9 +243,17 @@ def classify_market_opportunity(signal: dict[str, Any]) -> dict[str, Any]:
             dip_explanation = "The decline does not yet have enough trend or supply evidence for a stronger classification."
     else:
         direction = "watch"
+        forecast_tier = "neutral_watch"
         dip_type = None
         dip_explanation = None
 
+    signal["signal"] = (
+        "upside_watch" if direction == "upside"
+        else "downside_watch" if direction == "downside"
+        else "neutral"
+    )
+    signal["forecast_tier"] = forecast_tier
+    signal["directional_watch_threshold_pct"] = DIRECTIONAL_WATCH_THRESHOLD_PCT
     try:
         confidence = max(0.0, min(100.0, float(signal.get("confidence_pct") or 0)))
     except (TypeError, ValueError, OverflowError):
