@@ -24,6 +24,8 @@ A catalyst is eligible for an as-of thesis only if Vectra's first-seen timestamp
 
 `apps/api/app/opportunity_thesis.py` is a pure, deterministic evidence-composition function. It can be unit-tested without a database, API key, network call, or migration. The input contract is intentionally provider-neutral so EDHREC/Commander, Moxfield/decklist, TopDeck/competitive, official Wizards, and market-price adapters can be added without coupling the scorer to any one provider.
 
+The existing `POST /api/v1/market-drivers/adoption-snapshots` endpoint now accepts a validated provider snapshot and persists its distinct-deck inclusion rate in the existing evidence ledger (no schema migration). It requires deck count, sampled-deck count, independent-builder count, equal-window metadata, provider identity, observation time, sampling method, and source URL. It rejects impossible sample counts and stores the underlying counts alongside the calculated percentage.
+
 The score is a triage score, not a probability of profit. It keeps adoption, catalyst, and price-quality components visible. It does not infer sales velocity from daily price observations or claim liquidity from listing counts.
 
 ## Forecast discipline
@@ -40,3 +42,25 @@ The engine intentionally returns `resting_price_forecast.status = not_calibrated
 ## Safety
 
 This module makes no database changes, does not change existing production rankings, does not start imports, and does not tune model weights. It is a testable foundation only.
+
+
+## Adoption snapshot ingestion payload
+
+```json
+{
+  "oracle_id": "Scryfall Oracle UUID",
+  "scryfall_id": "exact printing UUID",
+  "card_name": "Example Card",
+  "provider": "commander-deck-source",
+  "provider_observation_id": "source-specific-stable-id",
+  "observed_at": "2026-12-23T12:00:00Z",
+  "window_days": 30,
+  "distinct_deck_count": 24,
+  "sampled_deck_count": 500,
+  "independent_builder_count": 18,
+  "sampling_method": "public_decklists_rolling_30d_v1",
+  "source_url": "https://example.org/source"
+}
+```
+
+The endpoint calculates a 4.8% inclusion rate and persists the raw counts. A provider must send comparable snapshots for adjacent windows before the engine can calculate adoption acceleration. The endpoint is a data contract; it does not itself scrape EDHREC, Moxfield, or other providers.
