@@ -8,13 +8,13 @@ are stored with each live signal for auditability.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from math import isfinite, log
+from math import isfinite
 from statistics import median
 from typing import Any
 
 MODEL_VERSION = "adaptive-walk-forward-v1"
 HORIZON_DAYS = 30
-MIN_TRAINING_SAMPLES = 8
+MIN_TRAINING_SAMPLES = 12
 MAX_ABS_RETURN_PCT = 35.0
 
 
@@ -134,12 +134,27 @@ def adaptive_walk_forward_forecast(
             "reason": "The adaptive model needs at least eight matured, time-separated 30-day outcomes for this printing.",
         }
 
+    # Fit ensemble weights on the older portion, then estimate the interval
+    # from a later chronological holdout. Do not reuse fit residuals as if they
+    # were out-of-sample uncertainty.
+    split = max(6, int(len(samples) * 0.67))
+    fit_samples = samples[:split]
+    calibration_samples = samples[split:]
+    if len(calibration_samples) < 3:
+        return {
+            "engine_status": "warming_up",
+            "model_version": MODEL_VERSION,
+            "training_samples": len(samples),
+            "minimum_training_samples": MIN_TRAINING_SAMPLES,
+            "reason": "Not enough later holdout outcomes remain to estimate a stable residual range.",
+        }
+
     errors: dict[str, float] = {}
     for model in ("trend", "reversion", "flat"):
         errors[model] = sum(
             abs(sample["predictions"][model] - sample["actual"])
-            for sample in samples
-        ) / len(samples)
+            for sample in fit_samples
+        ) / len(fit_samples)
 
     inverse = {model: 1.0 / max(1.0, error) for model, error in errors.items()}
     total = sum(inverse.values())
@@ -158,7 +173,7 @@ def adaptive_walk_forward_forecast(
         sample["actual"] - sum(
             weights[model] * sample["predictions"][model] for model in weights
         )
-        for sample in samples
+        for sample in calibration_samples
     ]
     low_residual = _quantile(residuals, 0.20)
     high_residual = _quantile(residuals, 0.80)
@@ -178,6 +193,8 @@ def adaptive_walk_forward_forecast(
         "range_low_price": round(clean[-1]["price"] * (1.0 + low / 100.0), 2),
         "range_high_price": round(clean[-1]["price"] * (1.0 + high / 100.0), 2),
         "training_samples": len(samples),
+        "weight_fit_samples": len(fit_samples),
+        "interval_calibration_samples": len(calibration_samples),
         "model_mae_pct": {key: round(value, 2) for key, value in errors.items()},
         "ensemble_weights": {key: round(value, 3) for key, value in weights.items()},
         "interval_method": "empirical 20th–80th percentile of walk-forward ensemble residuals; not a calibrated probability interval",
