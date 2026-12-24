@@ -48,10 +48,10 @@ jobs:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \\
-            --retry 2 --retry-delay 10 \\
-            -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-news?days=30&limit=500" \\
-            -H "X-Vectra-Token: $API_TOKEN" \\
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-news?days=30&limit=500" \
+            -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
       - name: Refresh printing supply and Commander-interest evidence
         env:
@@ -69,10 +69,10 @@ jobs:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          curl --fail-with-body --silent --show-error \\
-            --retry 2 --retry-delay 10 \\
-            -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-drivers?days=30&limit=1000" \\
-            -H "X-Vectra-Token: $API_TOKEN" \\
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-drivers?days=30&limit=1000" \
+            -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
       - name: Snapshot daily forecast shortlist
         env:
