@@ -18,6 +18,18 @@ class FormatAdoptionTests(unittest.TestCase):
         self.assertIsNone(result["standard"]["change_7d_pct"])
         self.assertEqual(result["standard"]["status"], "baseline_only")
 
+    def test_same_day_provider_rows_remain_separate_cohorts(self):
+        day = date(2026, 12, 23)
+        rows = [
+            {"format": "modern", "observed_at": day - timedelta(days=7), "deck_count": 10, "sampled_decks": 100, "sample_cohort_hash": "a", "source": "source-a"},
+            {"format": "modern", "observed_at": day, "deck_count": 20, "sampled_decks": 100, "sample_cohort_hash": "a", "source": "source-a"},
+            {"format": "modern", "observed_at": day, "deck_count": 80, "sampled_decks": 100, "sample_cohort_hash": "b", "source": "source-b"},
+        ]
+        result = summarize_format_adoption(rows, day)
+        self.assertEqual(result["modern"]["source"], "source-b")
+        self.assertEqual(result["modern"]["sample_cohort_hash"], "b")
+        self.assertIsNone(result["modern"]["change_7d_pct"])
+
     def test_backtest_uses_exact_printing_and_excludes_collector_segment(self):
         origin = date(2026, 1, 1)
         prices = {
