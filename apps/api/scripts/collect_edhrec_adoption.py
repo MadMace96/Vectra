@@ -76,8 +76,9 @@ def main() -> int:
         raise RuntimeError("No EDHREC commander pages could be collected")
 
     aggregate = aggregate_commander_pages(pages)
-    observed_at = datetime.now(timezone.utc).isoformat()
-    source_item_id = "daily:" + datetime.now(timezone.utc).date().isoformat()
+    now = datetime.now(timezone.utc)
+    observed_at = now.isoformat()
+    source_item_id = "daily:" + now.date().isoformat()
     sample_cohort_hash = hashlib.sha256(
         "|".join(sorted(slug for slug, _, _ in pages)).encode("utf-8")
     ).hexdigest()
