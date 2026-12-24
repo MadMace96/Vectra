@@ -104,6 +104,7 @@ def backtest_adoption_lead(
     only; no future price is read as an input feature.
     """
     outcomes: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
+    matched_outcomes: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
     baseline: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
     by_format_outcomes: dict[str, dict[str, list[float]]] = defaultdict(lambda: {f"{h}d": [] for h in horizons})
     by_format_baseline: dict[str, dict[str, list[float]]] = defaultdict(lambda: {f"{h}d": [] for h in horizons})
@@ -121,6 +122,12 @@ def backtest_adoption_lead(
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             continue
         if delta is None or delta < minimum_adoption_change_pct:
+            continue
+        # A change is comparable only when both observations used the same
+        # source cohort. Missing provenance is not silently treated as a match.
+        current_cohort = str(signal.get("sample_cohort_hash") or "")
+        previous_cohort = str(signal.get("previous_sample_cohort_hash") or "")
+        if not current_cohort or current_cohort != previous_cohort:
             continue
         oracle_id = str(signal.get("oracle_id") or "")
         if not oracle_id:
@@ -163,8 +170,11 @@ def backtest_adoption_lead(
                     prior = [(d, v) for d, v in points if day.fromordinal(day.toordinal() - 30) <= d <= day]
                     if len(prior) >= 2:
                         momentum = (prior[-1][1] / prior[0][1] - 1) * 100
-                        baseline[key].append(forward_return if momentum > 0 else 0.0)
-                        by_format_baseline[fmt][key].append(forward_return if momentum > 0 else 0.0)
+                        matched_outcomes[key].append(forward_return)
+                        baseline_return = forward_return if momentum > 0 else 0.0
+                        baseline[key].append(baseline_return)
+                        by_format_outcomes[fmt][key].append(forward_return)
+                        by_format_baseline[fmt][key].append(baseline_return)
 
     def summarize(values_by_horizon: dict[str, list[float]], baseline_by_horizon: dict[str, list[float]]) -> dict[str, Any]:
         result = {}
@@ -182,7 +192,9 @@ def backtest_adoption_lead(
             }
         return result
 
-    summary = summarize(outcomes, baseline)
+    # Compare adoption and momentum on the identical subset with enough prior
+    # price history to evaluate the baseline; do not compare unequal samples.
+    summary = summarize(matched_outcomes, baseline)
     by_format = {fmt: summarize(values, by_format_baseline[fmt]) for fmt, values in by_format_outcomes.items()}
 
     return {
