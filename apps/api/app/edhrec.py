@@ -29,7 +29,7 @@ def _walk_cardviews(value: Any):
             yield from _walk_cardviews(child)
 
 
-def parse_commander_index(payload: dict[str, Any], limit: int = 40) -> list[dict[str, Any]]:
+def parse_commander_index(payload: Any, limit: int = 40) -> list[dict[str, Any]]:
     candidates = []
     seen: set[str] = set()
     for row in _walk_cardviews(payload):
