@@ -18,7 +18,7 @@ def test_walk_forward_engine_trains_only_on_matured_history():
     rows = _series()
     result = adaptive_walk_forward_forecast(rows, date.fromisoformat(rows[-1]["date"]))
     assert result["engine_status"] == "active"
-    assert result["training_samples"] >= 8
+    assert result["training_samples"] >= 12
     assert result["probability_calibrated"] is False
     assert 0 <= result["range_low_price"] <= result["range_high_price"]
     assert set(result["ensemble_weights"]) == {"trend", "reversion", "flat"}
@@ -29,7 +29,7 @@ def test_engine_warms_up_without_enough_matured_outcomes():
     rows = _series(days=110)
     result = adaptive_walk_forward_forecast(rows, date.fromisoformat(rows[-1]["date"]))
     assert result["engine_status"] == "warming_up"
-    assert result["training_samples"] < 8
+    assert result["training_samples"] < 12
 
 
 def test_future_prices_after_as_of_are_never_used():
