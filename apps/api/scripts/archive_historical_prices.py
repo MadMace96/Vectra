@@ -53,10 +53,30 @@ def row_signature(row: object) -> tuple:
     )
 
 
+def verify_archived_partition(archive: S3HistoricalPriceArchive, rows: list[object], month: date) -> int:
+    """Read an existing R2 partition and compare every source row without writing."""
+    if not rows:
+        raise ValueError(f"No source rows found for {month:%Y-%m}; nothing to verify.")
+    end = next_month(month)
+    archived_rows = archive.read_observations(
+        sorted({row.scryfall_id for row in rows}), month, end - timedelta(days=1)
+    )
+    expected = sorted(row_signature(row) for row in rows)
+    actual = sorted(row_signature(row) for row in archived_rows)
+    if expected != actual:
+        raise RuntimeError(
+            f"READ-BACK VERIFICATION FAILED for {month:%Y-%m}: "
+            f"source={len(expected)} archive={len(actual)}."
+        )
+    return len(actual)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--month", required=True, type=parse_month, help="Month to export (YYYY-MM).")
-    parser.add_argument("--write", action="store_true", help="Upload the archive; otherwise perform a read-only dry run.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="Upload the archive; otherwise perform a read-only dry run.")
+    mode.add_argument("--verify-existing", action="store_true", help="Read an existing R2 partition and compare it with PostgreSQL without writing.")
     parser.add_argument("--overwrite", action="store_true", help="Allow replacing an existing monthly object; requires --write.")
     args = parser.parse_args()
     if args.overwrite and not args.write:
@@ -89,8 +109,17 @@ def main() -> int:
         "rows": len(rows),
         "first_observed_on": min(row.observed_on for row in rows).isoformat(),
         "last_observed_on": max(row.observed_on for row in rows).isoformat(),
-        "mode": "write" if args.write else "dry_run",
+        "mode": "write" if args.write else ("verify_existing" if args.verify_existing else "dry_run"),
     }
+    if args.verify_existing:
+        archive = S3HistoricalPriceArchive.from_env()
+        verified_rows = verify_archived_partition(archive, rows, month)
+        summary.update({"read_back_verified": True,
+        "verified_rows": verified_rows, "verified_rows": verified_rows})
+        print(json.dumps(summary, indent=2))
+        print("Existing R2 archive verified against PostgreSQL. No writes or deletions were performed.")
+        return 0
+
     if not args.write:
         print(json.dumps(summary, indent=2))
         print("Dry run only. No object storage or database writes were performed.")
@@ -114,16 +143,10 @@ def main() -> int:
         )
 
     manifest = archive.write_month_partition(month, rows)
-    archived_rows = archive.read_observations(
-        sorted({row.scryfall_id for row in rows}), month, end - timedelta(days=1)
-    )
-    expected = sorted(row_signature(row) for row in rows)
-    actual = sorted(row_signature(row) for row in archived_rows)
-    if expected != actual:
-        raise SystemExit(
-            f"READ-BACK VERIFICATION FAILED for {key}: source={len(expected)} archive={len(actual)}. "
-            "PostgreSQL was not changed."
-        )
+    try:
+        verified_rows = verify_archived_partition(archive, rows, month)
+    except RuntimeError as exc:
+        raise SystemExit(f"{exc} PostgreSQL was not changed.") from exc
     summary.update({
         "object_key": key,
         "compressed_sha256": manifest["sha256_shards"],
