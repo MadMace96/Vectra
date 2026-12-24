@@ -8,32 +8,6 @@ from sqlalchemy.pool import StaticPool
 from app.competitive import competitive_card_adoption, competitive_card_partners, import_topdeck_event, parse_deck_cards, _event_payload
 from app.competitive_models import Base, CompetitiveDeck, CompetitiveDeckCard, CompetitiveEvent
 
-    def test_spicerack_decklist_text_imports_with_distinct_provider_identity(self):
-        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-        Base.metadata.create_all(engine)
-        factory = sessionmaker(bind=engine)
-        payload = {
-            "TID": "spicerack-event-1", "tournamentName": "Pioneer RCQ",
-            "format": "Pioneer", "startDate": time.time() - 86400,
-            "players": 32, "topCut": 8,
-            "standings": [
-                {"standing": 1, "wins": 5, "losses": 1, "draws": 0,
-                 "decklist_text": "4 Fatal Push\\n4 Thoughtseize\\nSideboard\\n2 Duress"}
-            ],
-        }
-        with factory() as db:
-            result = import_topdeck_event(db, payload, provider="spicerack")
-            self.assertEqual(result["decks"], 1)
-            event = db.scalar(select(CompetitiveEvent))
-            self.assertEqual(event.provider, "spicerack")
-            self.assertEqual(event.format, "Pioneer")
-            cards = db.scalars(select(CompetitiveDeckCard)).all()
-            self.assertEqual({row.card_name for row in cards}, {"Fatal Push", "Thoughtseize", "Duress"})
-            self.assertEqual(next(row.board for row in cards if row.card_name == "Duress"), "sideboard")
-        engine.dispose()
-
-
-
 class CompetitiveParsingTests(unittest.TestCase):
     def test_structured_deck_object_preserves_board_and_quantity(self):
         cards = parse_deck_cards({
@@ -148,6 +122,31 @@ class CompetitiveParsingTests(unittest.TestCase):
             self.assertEqual(partner["confidence_pct"], 100.0)
             self.assertEqual(partner["lift"], 1.5)
             self.assertEqual(partner["top_cut_share_pct"], 100.0)
+        engine.dispose()
+
+
+    def test_spicerack_decklist_text_imports_with_distinct_provider_identity(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(bind=engine)
+        payload = {
+            "TID": "spicerack-event-1", "tournamentName": "Pioneer RCQ",
+            "format": "Pioneer", "startDate": time.time() - 86400,
+            "players": 32, "topCut": 8,
+            "standings": [
+                {"standing": 1, "wins": 5, "losses": 1, "draws": 0,
+                 "decklist_text": "4 Fatal Push\n4 Thoughtseize\nSideboard\n2 Duress"}
+            ],
+        }
+        with factory() as db:
+            result = import_topdeck_event(db, payload, provider="spicerack")
+            self.assertEqual(result["decks"], 1)
+            event = db.scalar(select(CompetitiveEvent))
+            self.assertEqual(event.provider, "spicerack")
+            self.assertEqual(event.format, "Pioneer")
+            cards = db.scalars(select(CompetitiveDeckCard)).all()
+            self.assertEqual({row.card_name for row in cards}, {"Fatal Push", "Thoughtseize", "Duress"})
+            self.assertEqual(next(row.board for row in cards if row.card_name == "Duress"), "sideboard")
         engine.dispose()
 
 
