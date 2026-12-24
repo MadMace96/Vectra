@@ -548,7 +548,7 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
         if previous_30 is not None else None
     )
     return {
-        "adoption_evidence_status": "verified_trend" if previous_7 is not None else "baseline_only",
+        "adoption_evidence_status": "trend_available" if previous_7 is not None else "baseline_only",
         "adoption_snapshot_count": len(ordered),
         "adoption_deck_count": latest["deck_count"],
         "adoption_sampled_decks": latest["sampled_decks"],
@@ -571,8 +571,17 @@ def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
     recent_count = 0
     total_confidence = 0.0
     confidence_count = 0
+    # Cumulative deck-count snapshots are scored by score_adoption_evidence;
+    # never count them as social mentions or engagement events.
+    event_evidence = [
+        row for row in evidence
+        if not (
+            isinstance(row.get("metadata_json"), dict)
+            and row["metadata_json"].get("metric_type") == "cumulative_deck_adoption"
+        )
+    ]
 
-    for row in evidence:
+    for row in event_evidence:
         timestamp = _parse_day(row.get("published_at") or row.get("observed_at"))
         if timestamp is None or timestamp < cutoff_30 or timestamp > now:
             continue
@@ -595,7 +604,7 @@ def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
             prior_mentions += mention_count
 
     evidence_count = recent_count + sum(
-        1 for row in evidence
+        1 for row in event_evidence
         if (day := _parse_day(row.get("published_at") or row.get("observed_at"))) is not None
         and cutoff_30 <= day < cutoff_7
     )
