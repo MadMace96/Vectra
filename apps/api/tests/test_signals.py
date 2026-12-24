@@ -509,6 +509,17 @@ class OpportunityClassificationTests(unittest.TestCase):
         self.assertEqual(result["opportunity_direction"], "upside")
         self.assertEqual(result["forecast_tier"], "directional_forecast")
 
+    def test_directional_watch_threshold_is_inclusive_at_two_percent(self):
+        boundary = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": 2.0, "confidence_pct": 50,
+        })
+        below = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": 1.99, "confidence_pct": 50,
+        })
+        self.assertEqual(boundary["opportunity_direction"], "upside")
+        self.assertEqual(boundary["forecast_tier"], "early_watch")
+        self.assertEqual(below["opportunity_direction"], "watch")
+
     def test_neutral_forecast_is_not_promoted_to_candidate(self):
         result = classify_market_opportunity({
             "status": "forecast", "projected_change_pct": 1.2, "confidence_pct": 50,
