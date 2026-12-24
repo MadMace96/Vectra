@@ -7,8 +7,8 @@ export default function SiteNav({ status = "Market intelligence" }: { status?: s
   const pathname = usePathname();
   const links = [
     { href: "/", label: "Spec dashboard" },
-    { href: "/decks", label: "Decks" },
     { href: "/collection", label: "Collection" },
+    { href: "/decks", label: "Decks" },
   ];
   return (
     <header className="topbar">
