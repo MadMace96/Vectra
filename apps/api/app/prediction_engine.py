@@ -234,7 +234,7 @@ def adaptive_walk_forward_forecast(
         "weight_fit_samples": len(fit_samples),
         "interval_calibration_samples": len(calibration_samples),
         "holdout_evaluation": holdout_metrics,
-        "holdout_evaluation_note": "Untouched later chronological outcomes; directional moves use a +/-2% deadband. Small samples are descriptive, not proof of predictive edge.",
+        "holdout_evaluation_note": "Later chronological holdout outcomes, excluded from weight fitting and also used to estimate residual ranges; directional moves use a +/-2% deadband. Small samples are descriptive, not proof of predictive edge.",
         "model_mae_pct": {key: round(value, 2) for key, value in errors.items()},
         "ensemble_weights": {key: round(value, 3) for key, value in weights.items()},
         "interval_method": "empirical 20th–80th percentile of walk-forward ensemble residuals; not a calibrated probability interval",
