@@ -31,13 +31,26 @@ class FormatAdoptionTests(unittest.TestCase):
                 {"oracle_id": "o1", "market_segment": "collector", "observed_at": origin + timedelta(days=30), "price": 200},
             ],
         }
-        signal = {"oracle_id": "o1", "format": "modern", "observed_at": origin, "inclusion_pct": 20, "previous_inclusion_pct": 10, "sample_cohort_hash": "same"}
+        signal = {"oracle_id": "o1", "format": "modern", "observed_at": origin, "inclusion_pct": 20, "previous_inclusion_pct": 10, "sample_cohort_hash": "same", "previous_sample_cohort_hash": "same"}
         result = backtest_adoption_lead([signal], prices, horizons=(30, 60))
         self.assertEqual(result["status"], "evaluated")
         self.assertEqual(result["collector_printings_excluded"], 1)
         self.assertEqual(result["outcomes"]["30d"]["sample_count"], 1)
         self.assertEqual(result["by_format"]["modern"]["30d"]["sample_count"], 1)
         self.assertAlmostEqual(result["outcomes"]["30d"]["mean_forward_return_pct"], 20.0)
+
+    def test_backtest_rejects_adoption_change_across_different_cohorts(self):
+        origin = date(2026, 1, 1)
+        signal = {"oracle_id": "o1", "format": "modern", "observed_at": origin,
+                  "inclusion_pct": 20, "previous_inclusion_pct": 10,
+                  "sample_cohort_hash": "current", "previous_sample_cohort_hash": "previous"}
+        prices = {"printing": [
+            {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin, "price": 10},
+            {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin + timedelta(days=30), "price": 15},
+        ]}
+        result = backtest_adoption_lead([signal], prices, horizons=(30,))
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertEqual(result["adoption_trigger_count"], 0)
 
     def test_insufficient_data_is_not_reported_as_zero_lift(self):
         result = backtest_adoption_lead([], {}, horizons=(7, 30, 60))
