@@ -105,6 +105,10 @@ export default function DecksPage() {
     if (ready) localStorage.setItem(DECKS_KEY, JSON.stringify(decks.map(({ cards: _legacyCards, ...deck }) => ({ ...deck, cardNames: Object.keys(deck.allocations || {}) }))));
   }, [decks, ready]);
 
+  useEffect(() => {
+    if (ready) localStorage.setItem(COLLECTION_KEY, JSON.stringify(cards));
+  }, [cards, ready]);
+
 
 
 
