@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app.market_driver_models import CardMarketDriverObservation
-from app.market_drivers import AdoptionSnapshotIn, DriverObservationIn, card_market_drivers, record_adoption_snapshot, record_driver_observation
+from app.market_drivers import AdoptionSnapshotIn, DriverObservationIn, card_market_drivers, record_adoption_snapshot, record_driver_observation, summarize_adoption_trends
 
 
 class MarketDriverEvidenceTests(unittest.TestCase):
@@ -104,6 +104,37 @@ class MarketDriverEvidenceTests(unittest.TestCase):
             self.assertEqual(row.signal_type, "deck_adoption_snapshot")
             self.assertEqual(row.metadata_json["sampling_method"], "public_decklists_rolling_30d_v1")
             self.assertEqual(row.metadata_json["independent_builder_count"], 20)
+
+    def test_adoption_trend_requires_full_comparable_window_and_reports_inclusion_growth(self):
+        with self.factory() as db:
+            now = datetime.now(timezone.utc)
+            record_adoption_snapshot(
+                self.adoption_payload(
+                    provider_observation_id="adoption-prior",
+                    observed_at=now - timedelta(days=30),
+                    distinct_deck_count=10,
+                    sampled_deck_count=500,
+                    independent_builder_count=8,
+                ),
+                db,
+            )
+            record_adoption_snapshot(
+                self.adoption_payload(
+                    provider_observation_id="adoption-current",
+                    observed_at=now,
+                    distinct_deck_count=20,
+                    sampled_deck_count=500,
+                    independent_builder_count=15,
+                ),
+                db,
+            )
+            result = card_market_drivers("oracle-adoption", 180, 100, db)
+            self.assertEqual(len(result["adoption_trends"]), 1)
+            trend = result["adoption_trends"][0]
+            self.assertEqual(trend["status"], "accelerating")
+            self.assertEqual(trend["prior_inclusion_pct"], 2.0)
+            self.assertEqual(trend["current_inclusion_pct"], 4.0)
+            self.assertEqual(trend["growth_pct"], 100.0)
 
     def test_adoption_snapshot_rejects_impossible_sample_counts(self):
         with self.assertRaises(ValueError):
