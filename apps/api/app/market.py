@@ -57,7 +57,7 @@ MARKET_UNIVERSE_QUERIES = (
 MARKET_UNIVERSE_PAGES_PER_QUERY = 4
 RECENT_RELEASE_LOOKBACK_DAYS = 365
 MARKET_ANALYSIS_WINDOW_SIZE = 2000
-MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v7"
+MARKET_FORECAST_MODEL_VERSION = "adaptive-walk-forward-news-v1"
 
 
 class TrackPrinting(BaseModel):
@@ -2084,7 +2084,7 @@ def snapshot_market_forecasts(
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
                     "impact_score", "oracle_id", "edhrec_rank", "printings_count",
                     "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
-                    "recent_printings_share_pct", "supply_demand_profile",
+                    "recent_printings_share_pct", "supply_demand_profile", "prediction_engine",
                 )
             }
             feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")
