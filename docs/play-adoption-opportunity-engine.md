@@ -63,4 +63,4 @@ This module makes no database changes, does not change existing production ranki
 }
 ```
 
-The endpoint calculates a 4.8% inclusion rate and persists the raw counts. A provider must send comparable snapshots for adjacent windows before the engine can calculate adoption acceleration. The endpoint is a data contract; it does not itself scrape EDHREC, Moxfield, or other providers.
+The endpoint calculates a 4.8% inclusion rate and persists the raw counts. A provider must send comparable snapshots for adjacent windows before the engine can calculate adoption acceleration. The existing `GET /api/v1/market-drivers/cards/{oracle_id}` response now includes provider-specific `adoption_trends` when at least two snapshots exist at least one full window apart. It compares only matching provider, window length, and sampling method; it returns `building_history` until a valid prior window is available. The endpoint is a data contract; it does not itself scrape EDHREC, Moxfield, or other providers.
