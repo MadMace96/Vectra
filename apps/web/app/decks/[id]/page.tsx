@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import SiteNav from "../../site-nav";
 
 type Printing = {
   id?: string;
@@ -210,11 +211,7 @@ export default function DecksPage() {
 
   return (
     <main className="shell">
-      <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection">My collection</a><a href="/decks" aria-current="page">My decks</a><a href="/portfolio">Portfolio</a></nav>
-        <span className="status">Deck builder</span>
-      </header>
+      <SiteNav status="Deck builder" />
       <section className="hero"><a className="back-link" href="/decks">← All decks</a><div className="eyebrow">Deck workspace</div><h1>{activeDeck?.name || "Loading deck…"}</h1><p className="sub">Manage your cards, inspect printings, and track your deck's market value.</p></section>
       <div className="deck-detail-layout">
         <section className="deck-workspace">
