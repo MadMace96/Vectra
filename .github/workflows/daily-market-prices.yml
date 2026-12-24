@@ -1,0 +1,66 @@
+name: Daily market price ingestion
+
+# Avoid overlapping scheduled or manually retried collection runs.
+concurrency:
+  group: daily-market-prices-${{ github.ref }}
+  cancel-in-progress: false
+
+on:
+  schedule:
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate configuration
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+      - name: Collect daily TCGplayer-reported prices
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/ingest/daily" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Archive market news and match collection catalysts
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/research/collect?limit=30" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Refresh printing supply and Commander-interest evidence
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          # Refresh supply evidence after daily price and research ingestion.
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/supply/collect" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Snapshot daily forecast shortlist
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"

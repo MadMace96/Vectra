@@ -1,0 +1,65 @@
+name: Forecast readiness snapshot pilot
+
+# Run once on merge, with manual reruns available from Actions.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/forecast-snapshot-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forecast-readiness-snapshot-pilot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate configuration
+        env:
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: test -n "$API_TOKEN"
+      - name: Refresh supply and Commander-interest evidence
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/market/supply/collect" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Create forecast snapshot
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          for attempt in $(seq 1 30); do
+            response=$(curl --fail-with-body --silent --show-error \
+              -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
+              -H "X-Vectra-Token: $API_TOKEN" \
+              -H "Accept: application/json")
+            status=$(printf '%s' "$response" | jq -r '.status // empty')
+            if [ "$status" != "already_exists" ]; then
+              echo "$response"
+              exit 0
+            fi
+            echo "Waiting for the deployed API to support safe empty-snapshot rebuilds (attempt $attempt/30)."
+            sleep 10
+          done
+          echo "The API did not rebuild the empty daily snapshot within five minutes."
+          exit 1
+      - name: Capture forecast readiness
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            "${API_URL%/}/api/v1/market/status" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"

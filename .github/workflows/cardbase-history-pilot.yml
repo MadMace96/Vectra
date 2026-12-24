@@ -1,0 +1,70 @@
+name: MTGJSON history expansion
+
+# Import a bounded cohort weekly; manual dispatch is available for controlled runs.
+on:
+  # Run one bounded market-history cohort when this workflow is deliberately
+  # updated, so a newly expanded market universe can be seeded without waiting
+  # for the next weekly schedule. Subsequent imports remain weekly/manual.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cardbase-history-pilot.yml"
+  schedule:
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mtgjson-history-expansion
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate configuration
+        env:
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+      - uses: actions/checkout@v4
+      - name: Install streaming importer dependencies
+        run: python -m pip install --disable-pip-version-check requests ijson
+      - name: Compile streaming importer
+        run: python -m py_compile scripts/import_mtgjson_history.py
+      - name: Import recent TCGplayer history from MTGJSON
+        env:
+          VECTRA_API_URL: https://merx-api-production.up.railway.app
+          VECTRA_API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+          MTGJSON_SCOPE_LIMIT: 100
+        run: python scripts/import_mtgjson_history.py
+      - name: Refresh supply metrics for the expanded cohort
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -X POST "${API_URL%/}/api/v1/market/supply/collect" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Append new candidates to today's forecast snapshot
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -X POST "${API_URL%/}/api/v1/market/forecasts/snapshot?append_missing=true" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
+      - name: Capture market readiness after the pilot
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            "${API_URL%/}/api/v1/market/status" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
