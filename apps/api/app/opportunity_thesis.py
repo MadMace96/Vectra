@@ -176,6 +176,7 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         and window_is_comparable and current_price_is_fresh
     )
     market_change_pct = round((current_price / start_price - 1) * 100, 1) if same_printing_comparable else None
+    market_change_usd = round(current_price - start_price, 4) if same_printing_comparable else None
     market_quality = 0
     if same_printing_comparable and price_observations is not None:
         if price_observations >= 14:
@@ -218,6 +219,10 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     cheapest_copy_change_pct = (
         round((cheapest_nm_nonfoil / cheapest_start_price - 1) * 100, 1)
         if cheapest_is_verified and cheapest_start_price > 0 else None
+    )
+    cheapest_copy_change_usd = (
+        round(cheapest_nm_nonfoil - cheapest_start_price, 4)
+        if cheapest_is_verified else None
     )
     cheapest_printing_changed = bool(
         cheapest_is_verified and cheapest_start_printing_id != cheapest_current_printing_id
@@ -319,11 +324,13 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
             "price_basis": price_basis if same_printing_comparable else None,
             "same_printing_start_price": start_price if same_printing_comparable else None,
             "same_printing_current_price": current_price if same_printing_comparable else None,
+            "same_printing_change_usd": market_change_usd,
             "same_printing_change_pct": market_change_pct,
             "same_printing_observations": int(price_observations) if price_observations is not None else None,
             "price_observation_age_days": int(price_age) if price_age is not None else None,
             "cheapest_nm_nonfoil_start_price": cheapest_start_price if cheapest_is_verified else None,
             "cheapest_nm_nonfoil_price": cheapest_nm_nonfoil if cheapest_is_verified else None,
+            "cheapest_nm_nonfoil_change_usd": cheapest_copy_change_usd,
             "cheapest_nm_nonfoil_change_pct": cheapest_copy_change_pct,
             "cheapest_nm_nonfoil_start_printing_id": cheapest_start_printing_id if cheapest_is_verified else None,
             "cheapest_nm_nonfoil_current_printing_id": cheapest_current_printing_id if cheapest_is_verified else None,
