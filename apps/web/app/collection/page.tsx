@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import SiteNav from "../site-nav";
 
 type Printing = {
   id: string; name: string; set: string; set_name: string; collector_number: string;
@@ -340,11 +341,7 @@ export default function CollectionPage() {
 
   return (
     <main className="shell">
-      <header className="topbar">
-        <a className="brand" href="/"><img className="brand-mark" src="/vectra-mark.svg" alt="" /><span>VECTRA OPTIMA</span></a>
-        <nav className="nav"><a href="/">Dashboard</a><a href="/collection" aria-current="page">My collection</a><a href="/decks">My decks</a><a href="/portfolio">Speculation portfolio</a><a href="/portfolio">Portfolio</a></nav>
-        <span className="status">Collection</span>
-      </header>
+      <SiteNav status="Collection" />
       <section className="hero"><div className="eyebrow">Your cards / MTG</div><h1>My collection</h1><p className="sub">Filter by color, type, set, and rarity. Select a card to choose the exact printing and compare TCGplayer Market Prices across versions.</p></section>
       {cards.length === 0 || showImport ? (
       <section className="panel">
