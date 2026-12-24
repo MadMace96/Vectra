@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.prediction_engine import adaptive_walk_forward_forecast
+from app.prediction_engine import adaptive_walk_forward_forecast, shift_empirical_interval
 
 
 def _series(days: int = 300, drift: float = 0.0015) -> list[dict]:
@@ -40,6 +40,23 @@ class AdaptivePredictionEngineTests(unittest.TestCase):
         result = adaptive_walk_forward_forecast(rows, as_of)
         truncated = adaptive_walk_forward_forecast(rows[:251], as_of)
         self.assertEqual(result, truncated)
+
+    def test_news_adjustment_shifts_both_empirical_range_bounds(self):
+        forecast = {
+            "engine_status": "active",
+            "range_low_change_pct": -5.0,
+            "range_high_change_pct": 12.0,
+            "range_low_price": 9.5,
+            "range_high_price": 11.2,
+            "interval_method": "price-only interval",
+        }
+        result = shift_empirical_interval(forecast, 10.0, 2.5)
+        self.assertEqual(result["range_low_change_pct"], -2.5)
+        self.assertEqual(result["range_high_change_pct"], 14.5)
+        self.assertEqual(result["range_low_price"], 9.75)
+        self.assertEqual(result["range_high_price"], 11.45)
+        self.assertEqual(result["news_adjustment_pct_points"], 2.5)
+        self.assertIn("not a calibrated probability interval", result["interval_method"])
 
     def test_invalid_and_future_points_are_ignored(self):
         rows = _series()
