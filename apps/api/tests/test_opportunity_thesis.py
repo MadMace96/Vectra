@@ -39,8 +39,13 @@ def base_candidate():
             "same_printing_current_price": 2.1,
             "same_printing_observations": 15,
             "price_observation_age_days": 1,
+            "cheapest_nm_nonfoil_start_price": 1.5,
             "cheapest_nm_nonfoil_price": 1.95,
+            "cheapest_nm_nonfoil_start_basis": "lowest_nm_nonfoil",
             "cheapest_nm_nonfoil_basis": "lowest_nm_nonfoil",
+            "cheapest_nm_nonfoil_start_printing_id": "printing-1",
+            "cheapest_nm_nonfoil_current_printing_id": "printing-1",
+            "cheapest_nm_nonfoil_start_checked_at": "2026-12-16T11:00:00+00:00",
             "cheapest_nm_nonfoil_checked_at": "2026-12-23T11:00:00+00:00",
         },
         "catalysts": [
@@ -71,6 +76,8 @@ def test_rising_adoption_before_repricing_is_emerging_opportunity():
     assert result["adoption"]["prior_inclusion_pct"] == 2.4
     assert result["market"]["same_printing_change_pct"] == 5.0
     assert result["market"]["cheapest_nm_nonfoil_price"] == 1.95
+    assert result["market"]["cheapest_nm_nonfoil_change_pct"] == 30.0
+    assert result["market"]["cheapest_nm_nonfoil_printing_changed"] is False
     assert result["resting_price_forecast"]["range"] is None
     assert result["confidence"] == "high"
 
@@ -144,3 +151,30 @@ def test_timezone_naive_as_of_is_rejected():
         assert "timezone-aware" in str(exc)
     else:
         raise AssertionError("Expected timezone-naive as_of to be rejected.")
+
+
+
+def test_cheapest_copy_printing_substitution_is_explicit():
+    candidate = base_candidate()
+    candidate["market"]["cheapest_nm_nonfoil_current_printing_id"] = "printing-2"
+    result = build_opportunity_thesis(candidate, AS_OF)
+    assert result["market"]["cheapest_nm_nonfoil_change_pct"] == 30.0
+    assert result["market"]["cheapest_nm_nonfoil_printing_changed"] is True
+
+
+def test_adoption_uses_inclusion_rate_not_raw_deck_count():
+    candidate = base_candidate()
+    candidate["adoption"]["sampled_decks_current"] = 1000
+    result = build_opportunity_thesis(candidate, AS_OF)
+    assert result["adoption"]["current_inclusion_pct"] == 2.4
+    assert result["adoption"]["prior_inclusion_pct"] == 2.4
+    assert result["adoption"]["growth_pct"] == 0.0
+    assert result["adoption"]["state"] == "flat_or_early"
+
+
+def test_price_freshness_does_not_upgrade_mismatched_printing_confidence():
+    candidate = base_candidate()
+    candidate["market"]["scryfall_id"] = "another-printing"
+    result = build_opportunity_thesis(candidate, AS_OF)
+    assert result["market"]["evidence_quality_score"] == 0
+    assert result["confidence"] != "high"
