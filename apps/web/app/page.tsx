@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import SiteNav from "./site-nav";
 
 type Speculation = {
   name: string;
