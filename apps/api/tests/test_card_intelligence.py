@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.card_intelligence import _safe_mana_value, infer_mechanical_roles, upsert_scryfall_metadata
+from app.card_intelligence import _safe_mana_value, infer_mechanical_roles, infer_synergy_tags, rank_synergy_candidates, upsert_scryfall_metadata
 from app.card_intelligence_models import Base, CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile
 from app.models import TrackedPrinting
 
@@ -34,6 +34,54 @@ class CardIntelligenceTests(unittest.TestCase):
         self.assertIn("targeted_removal", roles)
         self.assertIn("artifact_card", roles)
         self.assertIn("creature_card", roles)
+
+
+    def test_theme_tags_capture_tribal_and_mechanical_relationships(self):
+        tags = infer_synergy_tags(
+            "Legendary Creature — Merfolk",
+            "Whenever another Merfolk enters the battlefield, create a Treasure token.",
+        )
+        self.assertIn("merfolk", tags)
+        self.assertIn("treasure", tags)
+        self.assertNotIn("creature", tags)
+
+    def test_synergy_ranking_explains_shared_themes_and_role_complements(self):
+        source = CardOracleProfile(
+            oracle_id="source",
+            name="Merfolk Commander",
+            type_line="Legendary Creature — Merfolk",
+            oracle_text="Whenever a Merfolk enters the battlefield, draw a card.",
+            color_identity=["U"],
+            mechanical_roles=["creature_synergy", "card_draw"],
+        )
+        compatible = CardOracleProfile(
+            oracle_id="compatible",
+            name="Merfolk Support",
+            type_line="Creature — Merfolk",
+            oracle_text="Create a Treasure token.",
+            color_identity=["U"],
+            mechanical_roles=["creature_card", "token_generation"],
+        )
+        off_color = CardOracleProfile(
+            oracle_id="off-color",
+            name="Red Merfolk",
+            type_line="Creature — Merfolk",
+            oracle_text="Create a Treasure token.",
+            color_identity=["R"],
+            mechanical_roles=["creature_card"],
+        )
+        unrelated = CardOracleProfile(
+            oracle_id="unrelated",
+            name="Unrelated Card",
+            type_line="Instant",
+            oracle_text="Counter target spell.",
+            color_identity=["U"],
+            mechanical_roles=["counterspell"],
+        )
+        ranked = rank_synergy_candidates(source, [compatible, off_color, unrelated])
+        self.assertEqual([row["oracle_id"] for row in ranked], ["compatible"])
+        self.assertIn("Shared theme: merfolk", ranked[0]["reasons"])
+        self.assertIn("Complementary role: creature card", ranked[0]["reasons"])
 
     def test_profile_and_exact_printing_upsert_idempotently(self):
         engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
