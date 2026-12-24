@@ -4,7 +4,7 @@ This layer deliberately stores source observations separately. It does not
 manufacture a universal desirability score until the inputs are measured and
 validated against subsequent market outcomes.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -136,6 +136,79 @@ def record_driver_observation(payload: DriverObservationIn, db: Session = Depend
     return {"status": "recorded", "observation_id": row.id, "dimension": row.dimension}
 
 
+def summarize_adoption_trends(rows: list[CardMarketDriverObservation]) -> list[dict[str, Any]]:
+    """Compare like-for-like provider snapshots separated by one full sample window."""
+    grouped: dict[tuple[str, int, str], list[CardMarketDriverObservation]] = {}
+    for row in rows:
+        if row.dimension != "play" or row.signal_type != "deck_adoption_snapshot":
+            continue
+        metadata = row.metadata_json or {}
+        try:
+            window_days = int(metadata.get("window_days"))
+        except (TypeError, ValueError):
+            continue
+        method = str(metadata.get("sampling_method") or "").strip()
+        if not 7 <= window_days <= 90 or not method:
+            continue
+        grouped.setdefault((row.provider, window_days, method), []).append(row)
+
+    trends: list[dict[str, Any]] = []
+    for (provider, window_days, method), observations in grouped.items():
+        observations.sort(key=lambda row: row.observed_at)
+        current = observations[-1]
+        cutoff = current.observed_at - timedelta(days=window_days)
+        prior_candidates = [row for row in observations if row.observed_at <= cutoff]
+        prior = prior_candidates[-1] if prior_candidates else None
+        current_meta = current.metadata_json or {}
+        current_rate = float(current.metric_value) if current.metric_value is not None else None
+        current_builders = int(current_meta.get("independent_builder_count") or 0)
+        trend = {
+            "provider": provider,
+            "window_days": window_days,
+            "sampling_method": method,
+            "current_observed_at": current.observed_at.isoformat(),
+            "current_inclusion_pct": current_rate,
+            "current_distinct_decks": int(current_meta.get("distinct_deck_count") or 0),
+            "current_sampled_decks": int(current_meta.get("sampled_deck_count") or 0),
+            "current_independent_builders": current_builders,
+            "prior_observed_at": None,
+            "prior_inclusion_pct": None,
+            "prior_distinct_decks": None,
+            "prior_sampled_decks": None,
+            "prior_independent_builders": None,
+            "growth_pct": None,
+            "status": "building_history",
+        }
+        if prior is not None:
+            prior_meta = prior.metadata_json or {}
+            prior_rate = float(prior.metric_value) if prior.metric_value is not None else None
+            prior_builders = int(prior_meta.get("independent_builder_count") or 0)
+            trend.update({
+                "prior_observed_at": prior.observed_at.isoformat(),
+                "prior_inclusion_pct": prior_rate,
+                "prior_distinct_decks": int(prior_meta.get("distinct_deck_count") or 0),
+                "prior_sampled_decks": int(prior_meta.get("sampled_deck_count") or 0),
+                "prior_independent_builders": prior_builders,
+            })
+            valid = (
+                current_rate is not None and prior_rate is not None
+                and current_builders >= 3 and prior_builders >= 3
+                and int(current_meta.get("sampled_deck_count") or 0) >= int(current_meta.get("distinct_deck_count") or 0)
+                and int(prior_meta.get("sampled_deck_count") or 0) >= int(prior_meta.get("distinct_deck_count") or 0)
+                and current_rate >= 0 and prior_rate >= 0
+            )
+            if valid and prior_rate > 0:
+                growth = round((current_rate / prior_rate - 1) * 100, 1)
+                trend["growth_pct"] = growth
+                trend["status"] = "accelerating" if growth >= 20 else "declining" if growth <= -20 else "flat_or_early"
+            elif valid and prior_rate == 0 and current_rate > 0:
+                trend["status"] = "newly_observed"
+            elif not valid:
+                trend["status"] = "insufficient_sample_quality"
+        trends.append(trend)
+    return sorted(trends, key=lambda item: (item["status"] in {"accelerating", "newly_observed"}, item["growth_pct"] or 0), reverse=True)
+
+
 @router.get("/cards/{oracle_id}")
 def card_market_drivers(
     oracle_id: str,
@@ -165,6 +238,7 @@ def card_market_drivers(
         "lookback_days": days,
         "observation_count": len(rows),
         "evidence_by_dimension": grouped,
+        "adoption_trends": summarize_adoption_trends(rows),
         "observations": [{
             "card_name": row.card_name,
             "dimension": row.dimension,
