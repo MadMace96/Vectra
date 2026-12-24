@@ -180,6 +180,7 @@ class MarketResearchSeparationTests(unittest.TestCase):
             sampled_commander_count=35,
             source_item_id="daily:2026-12-22",
             source_url="https://json.edhrec.com/pages/commanders/year.json",
+                sample_cohort_hash="a" * 64,
             observed_at=day_2,
         )])
         first = ingest_edhrec_adoption(first_payload, self.session)
@@ -234,6 +235,7 @@ class MarketResearchSeparationTests(unittest.TestCase):
             sampled_commander_count=35,
             source_item_id="daily:2026-12-22",
             source_url="https://json.edhrec.com/pages/commanders/year.json",
+                sample_cohort_hash="a" * 64,
             observed_at=today,
         )])
         result = ingest_edhrec_adoption(payload, self.session)
@@ -256,11 +258,13 @@ class MarketResearchSeparationTests(unittest.TestCase):
             EdhrecAdoptionIn(
                 card_name="Unknown Card", deck_count=1, sampled_decks=10,
                 source_item_id="daily:2026-12-22", source_url="https://json.edhrec.com/pages/commanders/year.json",
+                sample_cohort_hash="a" * 64,
                 observed_at=observed,
             ),
             EdhrecAdoptionIn(
                 card_name="Duplicate Card", deck_count=1, sampled_decks=10,
                 source_item_id="daily:2026-12-22", source_url="https://json.edhrec.com/pages/commanders/year.json",
+                sample_cohort_hash="a" * 64,
                 observed_at=observed,
             ),
         ])
@@ -277,6 +281,7 @@ class MarketResearchSeparationTests(unittest.TestCase):
                 sampled_decks=10,
                 source_item_id="daily:2026-12-22",
                 source_url="https://json.edhrec.com/pages/commanders/year.json",
+                sample_cohort_hash="a" * 64,
                 observed_at=datetime(2026, 12, 22, 12, tzinfo=timezone.utc),
             )
 
