@@ -25,7 +25,7 @@ from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_adoption_evidence, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
 from app.prediction_engine import adaptive_walk_forward_forecast
@@ -1802,6 +1802,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
                 CardCulturalSignal.mention_count,
                 CardCulturalSignal.sentiment,
                 CardCulturalSignal.evidence_confidence,
+                CardCulturalSignal.metadata_json,
             ).where(
                 CardCulturalSignal.oracle_id.in_(oracle_ids),
                 func.coalesce(CardCulturalSignal.published_at, CardCulturalSignal.observed_at) >= now - timedelta(days=30),
@@ -1816,6 +1817,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
                 "mention_count": row.mention_count,
                 "sentiment": row.sentiment,
                 "evidence_confidence": row.evidence_confidence,
+                "metadata_json": row.metadata_json,
             })
     for item in signals:
         supply = supply_by_printing.get(item.get("printing_id"))
@@ -1838,7 +1840,9 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         item["recent_printings_365d"] = supply.recent_printings_365d if fresh else None
         item["supply_checked_at"] = checked_at.isoformat() if checked_at is not None else None
         item["supply_data_fresh"] = bool(fresh)
-        item.update(score_cultural_evidence(cultural_by_oracle.get(item.get("oracle_id"), []), now))
+        cultural_evidence = cultural_by_oracle.get(item.get("oracle_id"), [])
+        item.update(score_cultural_evidence(cultural_evidence, now))
+        item.update(score_adoption_evidence(cultural_evidence, now))
 
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
@@ -2175,7 +2179,7 @@ def snapshot_market_forecasts(
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
                     "impact_score", "oracle_id", "edhrec_rank", "printings_count",
                     "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
-                    "recent_printings_share_pct", "supply_demand_profile", "cultural_attention_score", "cultural_evidence_status", "cultural_evidence_count_30d", "cultural_source_count_30d", "cultural_mentions_7d", "cultural_engagement_7d", "cultural_acceleration_pct", "cultural_sentiment", "prediction_engine",
+                    "recent_printings_share_pct", "supply_demand_profile", "cultural_attention_score", "cultural_evidence_status", "cultural_evidence_count_30d", "cultural_source_count_30d", "cultural_mentions_7d", "cultural_engagement_7d", "cultural_acceleration_pct", "cultural_sentiment", "adoption_evidence_status", "adoption_snapshot_count", "adoption_deck_count", "adoption_sampled_decks", "adoption_inclusion_pct", "adoption_change_7d_pct", "adoption_change_30d_pct", "adoption_change_30d_pp", "prediction_engine",
                 )
             }
             feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")
