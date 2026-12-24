@@ -33,6 +33,16 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/ingest/daily" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+      - name: Refresh gameplay roles and exact-printing intelligence
+        env:
+          API_URL: https://merx-api-production.up.railway.app
+          API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            -X POST "${API_URL%/}/api/v1/intelligence/sync-tracked-printings?limit=2000&refresh_days=7" \
+            -H "X-Vectra-Token: $API_TOKEN" \
+            -H "Accept: application/json"
       - name: Archive market news and match collection catalysts
         env:
           API_URL: https://merx-api-production.up.railway.app
