@@ -113,7 +113,7 @@ def _event_payload(payload: dict[str, Any], provider: str = "topdeck") -> tuple[
         "started_at": started_at,
         "participant_count": _positive_count(data.get("participantCount") or data.get("participants") or data.get("registeredCount") or data.get("players")),
         "top_cut_size": _positive_count(data.get("topCut")),
-        "source_url": (f"https://api.spicerack.gg/api/export-decklists/?event_id={event_id}" if provider == "spicerack" else f"https://topdeck.gg/event/{event_id}"),
+        "source_url": (str(data.get("bracketUrl") or f"https://api.spicerack.gg/api/export-decklists/?event_id={event_id}") if provider == "spicerack" else f"https://topdeck.gg/event/{event_id}"),
     }
     return event, standings
 
