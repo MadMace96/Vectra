@@ -174,7 +174,7 @@ export default function Home() {
             {selectedSpec.news_catalysts?.[0] ? <a href={selectedSpec.news_catalysts[0].url} target="_blank" rel="noreferrer">{selectedSpec.news_catalysts[0].title} ↗</a> : null}
           </div>
         </div>
-        <div className="spec-preview-actions"><button type="button" className="spec-preview-close" onClick={() => setSelectedSpec(null}>Close</button></div>
+        <div className="spec-preview-actions"><button type="button" className="spec-preview-close" onClick={() => setSelectedSpec(null)}>Close</button></div>
       </section>
     </div> : null}
 
