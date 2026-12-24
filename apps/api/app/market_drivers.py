@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,69 @@ class DriverObservationIn(BaseModel):
         if not self.oracle_id and not self.scryfall_id:
             raise ValueError("Provide oracle_id or scryfall_id to identify the card.")
         return self
+
+
+class AdoptionSnapshotIn(BaseModel):
+    """A source-specific snapshot of distinct-deck inclusion over a fixed window."""
+    oracle_id: str = Field(min_length=1, max_length=36)
+    scryfall_id: str | None = Field(default=None, max_length=36)
+    card_name: str = Field(min_length=1, max_length=300)
+    provider: str = Field(min_length=1, max_length=80)
+    provider_observation_id: str = Field(min_length=1, max_length=180)
+    observed_at: datetime
+    window_days: int = Field(ge=7, le=90)
+    distinct_deck_count: int = Field(ge=0)
+    sampled_deck_count: int = Field(gt=0)
+    independent_builder_count: int = Field(ge=1)
+    sampling_method: str = Field(min_length=1, max_length=100)
+    source_url: HttpUrl
+
+    @model_validator(mode="after")
+    def validate_sample(self):
+        if self.distinct_deck_count > self.sampled_deck_count:
+            raise ValueError("distinct_deck_count cannot exceed sampled_deck_count.")
+        if self.independent_builder_count > self.distinct_deck_count:
+            raise ValueError("independent_builder_count cannot exceed distinct_deck_count.")
+        return self
+
+
+@router.post("/adoption-snapshots", dependencies=[Depends(require_competitive_token)])
+def record_adoption_snapshot(payload: AdoptionSnapshotIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Persist a comparable deck-adoption sample without treating card copies as adoption."""
+    inclusion_pct = round(payload.distinct_deck_count / payload.sampled_deck_count * 100, 6)
+    observation = DriverObservationIn(
+        oracle_id=payload.oracle_id,
+        scryfall_id=payload.scryfall_id,
+        card_name=payload.card_name,
+        dimension="play",
+        signal_type="deck_adoption_snapshot",
+        provider=payload.provider,
+        provider_observation_id=payload.provider_observation_id,
+        observed_at=payload.observed_at,
+        metric_name="deck_inclusion_pct",
+        metric_value=inclusion_pct,
+        metric_unit="percent",
+        source_url=str(payload.source_url),
+        metadata={
+            "snapshot_version": "deck-adoption-v1",
+            "distinct_deck_count": payload.distinct_deck_count,
+            "sampled_deck_count": payload.sampled_deck_count,
+            "independent_builder_count": payload.independent_builder_count,
+            "window_days": payload.window_days,
+            "sampling_method": payload.sampling_method,
+        },
+    )
+    result = record_driver_observation(observation, db)
+    return {
+        **result,
+        "metric_name": "deck_inclusion_pct",
+        "metric_value": inclusion_pct,
+        "window_days": payload.window_days,
+        "distinct_deck_count": payload.distinct_deck_count,
+        "sampled_deck_count": payload.sampled_deck_count,
+        "independent_builder_count": payload.independent_builder_count,
+        "note": "This is a deck-inclusion rate, not card-copy count, tournament win rate, or proof of future price movement.",
+    }
 
 
 @router.post("/observations", dependencies=[Depends(require_competitive_token)])
