@@ -194,6 +194,56 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertEqual(rows[-1].metadata_json["sampled_commander_count"], 35)
         self.assertEqual(rows[-1].target_key, "oracle:oracle-edhrec-1")
 
+    def test_complete_edhrec_snapshot_zero_fills_cards_missing_from_today_top_lists(self):
+        previous = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+        today = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        self.session.add_all([
+            CardOracleProfile(oracle_id="oracle-seen-yesterday", name="Previously Listed Card"),
+            CardOracleProfile(oracle_id="oracle-present-today", name="Present Today Card"),
+        ])
+        self.session.flush()
+        self.session.add(CardCulturalSignal(
+            oracle_id="oracle-seen-yesterday",
+            scryfall_id=None,
+            source="EDHREC",
+            source_item_id="daily:2026-12-21",
+            target_key="oracle:oracle-seen-yesterday",
+            source_url="https://json.edhrec.com/pages/commanders/year.json",
+            category="commander_adoption",
+            theme_tags=[],
+            headline="Yesterday inclusion",
+            published_at=previous,
+            observed_at=previous,
+            engagement_count=None,
+            mention_count=None,
+            sentiment=None,
+            evidence_confidence=0.7,
+            metadata_json={
+                "metric_type": "cumulative_deck_adoption",
+                "deck_count": 50,
+                "sampled_decks": 1000,
+                "sampled_commander_count": 35,
+            },
+        ))
+        self.session.commit()
+        payload = EdhrecAdoptionBatchIn(observations=[EdhrecAdoptionIn(
+            card_name="Present Today Card",
+            deck_count=80,
+            sampled_decks=1100,
+            sampled_commander_count=35,
+            source_item_id="daily:2026-12-22",
+            source_url="https://json.edhrec.com/pages/commanders/year.json",
+            observed_at=today,
+        )])
+        result = ingest_edhrec_adoption(payload, self.session)
+        zero_row = self.session.query(CardCulturalSignal).filter_by(
+            source_item_id="daily:2026-12-22",
+            oracle_id="oracle-seen-yesterday",
+        ).one()
+        self.assertEqual(result["zero_filled_previous_cards"], 1)
+        self.assertEqual(zero_row.metadata_json["deck_count"], 0)
+        self.assertEqual(zero_row.metadata_json["sampled_decks"], 1100)
+
     def test_edhrec_ingestion_skips_unknown_and_ambiguous_card_names(self):
         self.session.add_all([
             CardOracleProfile(oracle_id="oracle-ambiguous-a", name="Duplicate Card"),
