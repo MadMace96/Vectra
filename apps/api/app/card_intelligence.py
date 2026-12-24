@@ -4,6 +4,7 @@ Mechanical roles are transparent text-pattern hints, not rules-engine judgments
 or proof that a card is good in a format. The model stores its classifier version
 so future improvements can be measured and backtested independently.
 """
+import asyncio
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation
@@ -13,6 +14,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,6 +22,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from app.database import get_db
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardOracleSnapshot, CardPrintingProfile, utc_now
+from app.models import TrackedPrinting
 
 router = APIRouter(prefix="/api/v1/intelligence", tags=["card intelligence"])
 ROLE_VERSION = "oracle-text-rules-v1"
@@ -221,6 +224,78 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
 
 
 
+# Curated, explainable theme vocabulary. These are discovery hints, not a
+# Magic rules engine; ambiguous/generic words are intentionally omitted.
+_THEME_TERMS = (
+    "merfolk", "sea monster", "kraken", "leviathan", "serpent", "octopus",
+    "whale", "fish", "pirate", "dragon", "dinosaur", "elf", "goblin",
+    "zombie", "vampire", "angel", "demon", "wizard", "warrior", "knight",
+    "sliver", "elemental", "horror", "spirit", "faerie", "cat", "dog",
+    "artifact", "equipment", "aura", "treasure", "food", "clue", "landfall",
+    "graveyard", "sacrifice", "token", "counter", "historic", "energy",
+    "saga", "vehicle", "mount", "instant", "sorcery", "enchantment",
+)
+
+_ROLE_COMPLEMENTS = {
+    "token_generation": {"creature_card", "sacrifice_synergy", "card_draw"},
+    "mana_ramp": {"card_draw", "tutor", "land_synergy"},
+    "graveyard_synergy": {"graveyard_recursion", "sacrifice_synergy"},
+    "land_synergy": {"mana_ramp", "card_draw", "tutor"},
+    "artifact_synergy": {"artifact_card", "sacrifice_synergy"},
+    "enchantment_synergy": {"enchantment_card", "tutor"},
+    "creature_synergy": {"creature_card", "protection", "card_draw"},
+    "sacrifice_synergy": {"token_generation", "graveyard_recursion"},
+    "card_draw": {"mana_ramp", "protection", "targeted_removal"},
+}
+
+
+def infer_synergy_tags(type_line: str | None, oracle_text: str | None) -> list[str]:
+    """Extract broad, human-readable themes for candidate discovery."""
+    combined = ((type_line or "") + " " + (oracle_text or "")).casefold()
+    tags = []
+    for term in _THEME_TERMS:
+        if re.search(r"(?<![a-z])" + re.escape(term) + r"(?![a-z])", combined):
+            tags.append(term.replace(" ", "_"))
+    return sorted(set(tags))
+
+
+def rank_synergy_candidates(source: CardOracleProfile, candidates: list[CardOracleProfile], limit: int = 20) -> list[dict[str, Any]]:
+    """Rank candidates using shared themes and complementary gameplay roles."""
+    source_tags = set(infer_synergy_tags(source.type_line, source.oracle_text))
+    source_roles = set(source.mechanical_roles or [])
+    source_identity = {str(color) for color in (source.color_identity or [])}
+    ranked: list[dict[str, Any]] = []
+    for candidate in candidates:
+        if candidate.oracle_id == source.oracle_id:
+            continue
+        candidate_identity = {str(color) for color in (candidate.color_identity or [])}
+        if not candidate_identity.issubset(source_identity):
+            continue
+        candidate_tags = set(infer_synergy_tags(candidate.type_line, candidate.oracle_text))
+        shared = sorted(source_tags & candidate_tags)
+        candidate_roles = set(candidate.mechanical_roles or [])
+        complements = sorted({
+            role
+            for source_role in source_roles
+            for role in _ROLE_COMPLEMENTS.get(source_role, set())
+            if role in candidate_roles
+        })
+        score = len(shared) * 2.0 + len(complements) * 1.25
+        if not score:
+            continue
+        reasons = ["Shared theme: " + tag.replace("_", " ") for tag in shared[:5]]
+        reasons.extend("Complementary role: " + role.replace("_", " ") for role in complements[:4])
+        ranked.append({
+            "oracle_id": candidate.oracle_id,
+            "name": candidate.name,
+            "score": round(score, 2),
+            "shared_themes": shared,
+            "complementary_roles": complements,
+            "reasons": reasons,
+        })
+    ranked.sort(key=lambda row: (-row["score"], row["name"].casefold(), row["oracle_id"]))
+    return ranked[:limit]
+
 
 class CulturalSignalInput(BaseModel):
     scryfall_id: str | None = Field(default=None, min_length=1, max_length=36)
@@ -392,4 +467,124 @@ def get_card_intelligence(oracle_id: str, db: Session = Depends(get_db)) -> dict
         } for row in printings],
         "methodology": "Mechanical roles are transparent Oracle-text pattern hints. Format legality is taken from Scryfall's current legality snapshot; neither field is a prediction of demand or competitive play.",
         "source": {"name": "Scryfall", "url": "https://scryfall.com"},
+    }
+
+
+
+@router.post("/sync-tracked-printings", dependencies=[Depends(require_intelligence_token)])
+async def sync_tracked_printing_intelligence(
+    limit: int = Query(default=2000, ge=1, le=5000),
+    refresh_days: int = Query(default=7, ge=1, le=365),
+    force: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Refresh Scryfall Oracle/printing metadata for the bounded active market universe."""
+    cutoff = utc_now() - timedelta(days=refresh_days)
+    tracked = list(db.scalars(
+        select(TrackedPrinting)
+        .where(TrackedPrinting.active.is_(True))
+        .order_by(TrackedPrinting.name.asc())
+        .limit(limit)
+    ).all())
+    if not tracked:
+        return {"status": "ok", "tracked_checked": 0, "requested": 0, "updated": 0, "not_found": 0, "errors": []}
+
+    ids = [row.scryfall_id for row in tracked]
+    existing = {
+        row.scryfall_id: row.updated_at
+        for row in db.scalars(select(CardPrintingProfile).where(CardPrintingProfile.scryfall_id.in_(ids))).all()
+    }
+    stale_ids = [
+        scryfall_id for scryfall_id in ids
+        if force or scryfall_id not in existing or existing[scryfall_id] < cutoff
+    ]
+    updated = 0
+    not_found: list[str] = []
+    errors: list[str] = []
+    headers = {"User-Agent": "Vectra-Optima/1.0 (market intelligence)", "Accept": "application/json"}
+    async with httpx.AsyncClient(timeout=25, headers=headers) as client:
+        for offset in range(0, len(stale_ids), 75):
+            batch = stale_ids[offset:offset + 75]
+            try:
+                response = await client.post(
+                    "https://api.scryfall.com/cards/collection",
+                    json={"identifiers": [{"id": card_id} for card_id in batch]},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                cards = payload.get("data", []) if isinstance(payload, dict) else []
+                for card in cards:
+                    if isinstance(card, dict) and upsert_scryfall_metadata(db, card):
+                        updated += 1
+                missing = payload.get("not_found", []) if isinstance(payload, dict) else []
+                not_found.extend(str(row.get("id") or row.get("name") or "unknown") for row in missing if isinstance(row, dict))
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                errors.append("batch " + str(offset // 75 + 1) + ": " + str(exc)[:180])
+            if offset + 75 < len(stale_ids):
+                await asyncio.sleep(0.1)
+
+    return {
+        "status": "ok" if not errors else "partial",
+        "tracked_checked": len(tracked),
+        "requested": len(stale_ids),
+        "updated": updated,
+        "not_found": len(not_found),
+        "not_found_ids": not_found[:50],
+        "errors": errors,
+        "refresh_days": refresh_days,
+        "note": "This sync enriches the active tracked market universe only; it does not claim complete Scryfall catalog coverage or create historical price observations.",
+    }
+
+
+@router.get("/cards/{oracle_id}/synergies")
+def get_card_synergy_candidates(
+    oracle_id: str,
+    limit: int = Query(default=20, ge=1, le=50),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Discover theme and role connections among cards already in the tracked intelligence universe."""
+    source = db.get(CardOracleProfile, oracle_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Card gameplay profile not found; sync tracked printing intelligence first.")
+    candidates = list(db.scalars(
+        select(CardOracleProfile)
+        .where(CardOracleProfile.oracle_id != oracle_id)
+        .order_by(CardOracleProfile.name.asc())
+        .limit(5000)
+    ).all())
+    ranked = rank_synergy_candidates(source, candidates, limit=limit)
+    candidate_ids = [row["oracle_id"] for row in ranked]
+    printing_rows = list(db.scalars(
+        select(CardPrintingProfile)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == CardPrintingProfile.scryfall_id)
+        .where(
+            CardPrintingProfile.oracle_id.in_(candidate_ids) if candidate_ids else False,
+            TrackedPrinting.active.is_(True),
+        )
+        .order_by(CardPrintingProfile.released_at.desc().nullslast())
+    ).all()) if candidate_ids else []
+    by_oracle: dict[str, list[dict[str, Any]]] = {}
+    for printing in printing_rows:
+        by_oracle.setdefault(str(printing.oracle_id), []).append({
+            "scryfall_id": printing.scryfall_id,
+            "set_code": printing.set_code,
+            "set_name": printing.set_name,
+            "collector_number": printing.collector_number,
+            "finishes": printing.finishes,
+            "released_at": printing.released_at.isoformat() if printing.released_at else None,
+        })
+    results = []
+    for row in ranked:
+        results.append({
+            **row,
+            "tracked_printings": by_oracle.get(row["oracle_id"], []),
+        })
+    return {
+        "source": {"oracle_id": source.oracle_id, "name": source.name},
+        "candidate_count": len(results),
+        "candidates": results,
+        "methodology": "Discovery heuristic: shared curated theme terms score 2 points each and complementary mechanical roles score 1.25 points each. Candidates outside the source card's color identity are excluded. Scores are ranking aids, not rules-engine judgments, deck recommendations, adoption measurements, or price forecasts.",
+        "universe": "Only cards with refreshed Oracle profiles in the active tracked market universe are eligible. This is not yet the complete MTG catalog.",
     }
