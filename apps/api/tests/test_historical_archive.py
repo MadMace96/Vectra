@@ -14,7 +14,7 @@ from app.historical_archive import (
     _shard_for_printing,
     archive_store_from_env,
 )
-from scripts.archive_historical_prices import next_month, parse_month
+from scripts.archive_historical_prices import next_month, parse_month, verify_archived_partition
 
 
 class HistoricalArchiveTests(unittest.TestCase):
@@ -148,6 +148,37 @@ class HistoricalArchiveTests(unittest.TestCase):
             self.client.put_object.call_args_list[-1].kwargs["Key"],
             self.archive.month_manifest_key(month),
         )
+
+    def test_existing_archive_verification_is_read_only_and_lossless(self):
+        archive = Mock()
+        archive.read_observations.return_value = [
+            SimpleNamespace(
+                scryfall_id=self.row.scryfall_id,
+                vendor=self.row.vendor,
+                finish=self.row.finish,
+                price_type=self.row.price_type,
+                currency=self.row.currency,
+                observed_on=self.row.observed_on,
+                raw_price=self.row.raw_price,
+                provider=self.row.provider,
+                captured_at=self.row.captured_at,
+            )
+        ]
+        verified = verify_archived_partition(archive, [self.row], date(2026, 7, 1))
+        self.assertEqual(verified, 1)
+        archive.read_observations.assert_called_once()
+        archive.write_month_partition.assert_not_called()
+
+    def test_existing_archive_verification_rejects_missing_or_changed_rows(self):
+        archive = Mock()
+        archive.read_observations.return_value = []
+        with self.assertRaisesRegex(RuntimeError, "VERIFICATION FAILED"):
+            verify_archived_partition(archive, [self.row], date(2026, 7, 1))
+        archive.write_month_partition.assert_not_called()
+
+    def test_existing_archive_verification_rejects_empty_source_partition(self):
+        with self.assertRaisesRegex(ValueError, "No source rows"):
+            verify_archived_partition(Mock(), [], date(2026, 7, 1))
 
     def test_exporter_month_parser_and_year_rollover(self):
         self.assertEqual(parse_month("2026-12"), date(2026, 12, 1))
