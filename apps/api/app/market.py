@@ -125,7 +125,19 @@ class EdhrecAdoptionIn(BaseModel):
 
 
 class EdhrecAdoptionBatchIn(BaseModel):
-    observations: list[EdhrecAdoptionIn] = Field(min_length=1, max_length=100)
+    observations: list[EdhrecAdoptionIn] = Field(min_length=1, max_length=2500)
+
+    @model_validator(mode="after")
+    def validate_single_daily_batch(self):
+        if len({item.source_item_id for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must contain one daily source_item_id.")
+        if len({item.observed_at for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one observed_at timestamp.")
+        if len({item.sampled_decks for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one sampled_decks denominator.")
+        if len({item.sampled_commander_count for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one sampled commander count.")
+        return self
 
 
 def require_ingestion_token(x_vectra_token: str | None = Header(default=None, alias="X-Vectra-Token")) -> None:
@@ -864,30 +876,47 @@ def ingest_edhrec_adoption(
     payload: EdhrecAdoptionBatchIn,
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
-    """Persist daily EDHREC inclusion snapshots against unambiguous Oracle profiles."""
-    inserted = updated = skipped_unknown = skipped_ambiguous = 0
-    for item in payload.observations:
-        matches = list(db.scalars(select(CardOracleProfile).where(
-            func.lower(CardOracleProfile.name) == item.card_name.strip().lower()
-        )).all())
-        if not matches:
-            skipped_unknown += 1
-            continue
-        if len(matches) != 1:
-            skipped_ambiguous += 1
-            continue
-        oracle = matches[0]
-        target_key = "oracle:" + oracle.oracle_id
-        row = db.scalar(select(CardCulturalSignal).where(
+    """Persist a complete daily EDHREC top-list sample against unambiguous Oracle profiles."""
+    source_item_id = payload.observations[0].source_item_id
+    observed_at = payload.observations[0].observed_at
+    sampled_decks = payload.observations[0].sampled_decks
+    sampled_commanders = payload.observations[0].sampled_commander_count
+    source_url = str(payload.observations[0].source_url)
+    names = {item.card_name.strip().lower() for item in payload.observations}
+    known_oracle_ids = set(db.scalars(
+        select(CardCulturalSignal.oracle_id).where(
             CardCulturalSignal.source == "EDHREC",
-            CardCulturalSignal.source_item_id == item.source_item_id,
-            CardCulturalSignal.target_key == target_key,
-        ))
+            CardCulturalSignal.oracle_id.is_not(None),
+        ).distinct()
+    ).all())
+    profiles = list(db.scalars(select(CardOracleProfile).where(
+        or_(
+            func.lower(CardOracleProfile.name).in_(names),
+            CardOracleProfile.oracle_id.in_(known_oracle_ids) if known_oracle_ids else False,
+        )
+    )).all())
+    profiles_by_name: dict[str, list[CardOracleProfile]] = {}
+    profiles_by_id = {profile.oracle_id: profile for profile in profiles}
+    for profile in profiles:
+        profiles_by_name.setdefault(profile.name.casefold(), []).append(profile)
+
+    existing_rows = list(db.scalars(select(CardCulturalSignal).where(
+        CardCulturalSignal.source == "EDHREC",
+        CardCulturalSignal.source_item_id == source_item_id,
+    )).all())
+    existing_by_target = {row.target_key: row for row in existing_rows}
+    seen_oracle_ids: set[str] = set()
+    ambiguous_oracle_ids: set[str] = set()
+    inserted = updated = skipped_unknown = skipped_ambiguous = 0
+
+    def persist_snapshot(oracle: CardOracleProfile, deck_count: int, headline: str) -> None:
+        nonlocal inserted, updated
+        target_key = "oracle:" + oracle.oracle_id
         metadata = {
             "metric_type": "cumulative_deck_adoption",
-            "deck_count": item.deck_count,
-            "sampled_decks": item.sampled_decks,
-            "sampled_commander_count": item.sampled_commander_count,
+            "deck_count": deck_count,
+            "sampled_decks": sampled_decks,
+            "sampled_commander_count": sampled_commanders,
             "coverage": "sampled_top_lists_lower_bound",
             "methodology": "sum of EDHREC card inclusion counts across sampled commander pages; missing cards in top lists are treated as zero; cumulative snapshot, not new deck additions",
         }
@@ -895,32 +924,61 @@ def ingest_edhrec_adoption(
             "scryfall_id": None,
             "oracle_id": oracle.oracle_id,
             "source": "EDHREC",
-            "source_item_id": item.source_item_id,
+            "source_item_id": source_item_id,
             "target_key": target_key,
-            "source_url": str(item.source_url),
+            "source_url": source_url,
             "category": "commander_adoption",
             "theme_tags": [],
-            "headline": "EDHREC sampled Commander deck inclusion for " + oracle.name,
-            "published_at": item.observed_at,
-            "observed_at": item.observed_at,
+            "headline": headline,
+            "published_at": observed_at,
+            "observed_at": observed_at,
             "engagement_count": None,
             "mention_count": None,
             "sentiment": None,
             "evidence_confidence": 0.7,
             "metadata_json": metadata,
         }
+        row = existing_by_target.get(target_key)
         if row is None:
-            db.add(CardCulturalSignal(**values))
+            row = CardCulturalSignal(**values)
+            db.add(row)
+            existing_by_target[target_key] = row
             inserted += 1
         else:
             for key, value in values.items():
                 setattr(row, key, value)
             updated += 1
+
+    for item in payload.observations:
+        matches = profiles_by_name.get(item.card_name.strip().casefold(), [])
+        if not matches:
+            skipped_unknown += 1
+            continue
+        if len(matches) != 1:
+            ambiguous_oracle_ids.update(profile.oracle_id for profile in matches)
+            skipped_ambiguous += 1
+            continue
+        oracle = matches[0]
+        seen_oracle_ids.add(oracle.oracle_id)
+        persist_snapshot(oracle, item.deck_count, "EDHREC sampled Commander inclusion for " + oracle.name)
+
+    # A complete daily sample also records zero top-list inclusion for cards
+    # observed on earlier runs but absent from today's sampled top lists. This
+    # prevents stale positive counts from looking current forever.
+    zero_filled = 0
+    for oracle_id in known_oracle_ids - seen_oracle_ids - ambiguous_oracle_ids:
+        oracle = profiles_by_id.get(oracle_id)
+        if oracle is None:
+            continue
+        persist_snapshot(oracle, 0, "No inclusion in today's sampled EDHREC top lists: " + oracle.name)
+        zero_filled += 1
+
     db.commit()
     return {
         "received": len(payload.observations),
         "inserted": inserted,
         "updated": updated,
+        "zero_filled_previous_cards": zero_filled,
         "skipped_unknown_card": skipped_unknown,
         "skipped_ambiguous_card": skipped_ambiguous,
     }
