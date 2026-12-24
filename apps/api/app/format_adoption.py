@@ -105,6 +105,8 @@ def backtest_adoption_lead(
     """
     outcomes: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
     baseline: dict[str, list[float]] = {f"{h}d": [] for h in horizons}
+    by_format_outcomes: dict[str, dict[str, list[float]]] = defaultdict(lambda: {f"{h}d": [] for h in horizons})
+    by_format_baseline: dict[str, dict[str, list[float]]] = defaultdict(lambda: {f"{h}d": [] for h in horizons})
     eligible = 0
     excluded_collector = 0
     for signal in adoption_snapshots:
@@ -156,31 +158,40 @@ def backtest_adoption_lead(
                 if future:
                     forward_return = (future[0][1] / origin_price - 1) * 100
                     outcomes[key].append(forward_return)
+                    by_format_outcomes[fmt][key].append(forward_return)
                     # Price-only baseline is a simple long-only 30d momentum rule.
                     prior = [(d, v) for d, v in points if day.fromordinal(day.toordinal() - 30) <= d <= day]
                     if len(prior) >= 2:
                         momentum = (prior[-1][1] / prior[0][1] - 1) * 100
                         baseline[key].append(forward_return if momentum > 0 else 0.0)
+                        by_format_baseline[fmt][key].append(forward_return if momentum > 0 else 0.0)
 
-    summary = {}
-    for key in outcomes:
-        values, base = outcomes[key], baseline[key]
-        summary[key] = {
-            "sample_count": len(values),
-            "mean_forward_return_pct": round(mean(values), 3) if values else None,
-            "median_forward_return_pct": round(median(values), 3) if values else None,
-            "positive_return_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 2) if values else None,
-            "false_positive_rate_pct": round(sum(v <= 0 for v in values) / len(values) * 100, 2) if values else None,
-            "price_only_baseline_sample_count": len(base),
-            "price_only_baseline_mean_return_pct": round(mean(base), 3) if base else None,
-            "predictive_lift_pp": round(mean(values) - mean(base), 3) if values and base else None,
-        }
+    def summarize(values_by_horizon: dict[str, list[float]], baseline_by_horizon: dict[str, list[float]]) -> dict[str, Any]:
+        result = {}
+        for key, values in values_by_horizon.items():
+            base = baseline_by_horizon.get(key, [])
+            result[key] = {
+                "sample_count": len(values),
+                "mean_forward_return_pct": round(mean(values), 3) if values else None,
+                "median_forward_return_pct": round(median(values), 3) if values else None,
+                "positive_return_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 2) if values else None,
+                "false_positive_rate_pct": round(sum(v <= 0 for v in values) / len(values) * 100, 2) if values else None,
+                "price_only_baseline_sample_count": len(base),
+                "price_only_baseline_mean_return_pct": round(mean(base), 3) if base else None,
+                "predictive_lift_pp": round(mean(values) - mean(base), 3) if values and base else None,
+            }
+        return result
+
+    summary = summarize(outcomes, baseline)
+    by_format = {fmt: summarize(values, by_format_baseline[fmt]) for fmt, values in by_format_outcomes.items()}
+
     return {
         "status": "evaluated" if any(row["sample_count"] for row in summary.values()) else "insufficient_data",
         "adoption_trigger_count": eligible,
         "collector_printings_excluded": excluded_collector,
         "format_scope": sorted({str(row.get("format")).lower() for row in adoption_snapshots if str(row.get("format")).lower() in SUPPORTED_FORMATS}),
         "outcomes": summary,
+        "by_format": by_format,
         "forecast_influence_enabled": False,
         "methodology": "Oracle-level adoption trigger; exact-printing ordinary-market returns; chronological forward outcomes only; no calibrated probability claim.",
     }
