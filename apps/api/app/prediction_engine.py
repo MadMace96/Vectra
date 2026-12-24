@@ -93,6 +93,30 @@ def _quantile(values: list[float], fraction: float) -> float:
     return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
 
 
+def _holdout_metrics(predictions: list[float], actuals: list[float], threshold: float = 2.0) -> dict[str, Any]:
+    """Score directional usefulness on untouched chronological holdout outcomes."""
+    if not predictions or len(predictions) != len(actuals):
+        return {"sample_count": 0, "mae_pct": None}
+    errors = [abs(predicted - actual) for predicted, actual in zip(predictions, actuals)]
+    def direction(value: float) -> int:
+        return 1 if value > threshold else -1 if value < -threshold else 0
+    pairs = [(direction(predicted), direction(actual)) for predicted, actual in zip(predictions, actuals)]
+    actionable = [(predicted, actual) for predicted, actual in pairs if predicted != 0]
+    directional = [(predicted, actual) for predicted, actual in pairs if actual != 0]
+    false_positives = sum(1 for predicted, actual in actionable if predicted != actual)
+    missed = sum(1 for predicted, actual in directional if predicted != actual)
+    correct_direction = sum(1 for predicted, actual in directional if predicted == actual)
+    return {
+        "sample_count": len(predictions),
+        "mae_pct": round(sum(errors) / len(errors), 2),
+        "directional_sample_count": len(directional),
+        "directional_accuracy_pct": round(100.0 * correct_direction / len(directional), 1) if directional else None,
+        "actionable_prediction_count": len(actionable),
+        "false_positive_rate_pct": round(100.0 * false_positives / len(actionable), 1) if actionable else None,
+        "missed_opportunity_rate_pct": round(100.0 * missed / len(directional), 1) if directional else None,
+        "direction_threshold_pct": threshold,
+    }
+
 def adaptive_walk_forward_forecast(
     points: list[dict[str, Any]],
     as_of: date,
@@ -140,13 +164,13 @@ def adaptive_walk_forward_forecast(
     split = max(6, int(len(samples) * 0.67))
     fit_samples = samples[:split]
     calibration_samples = samples[split:]
-    if len(calibration_samples) < 3:
+    if len(calibration_samples) < 5:
         return {
             "engine_status": "warming_up",
             "model_version": MODEL_VERSION,
             "training_samples": len(samples),
             "minimum_training_samples": MIN_TRAINING_SAMPLES,
-            "reason": "Not enough later holdout outcomes remain to estimate a stable residual range.",
+            "reason": "Not enough later holdout outcomes remain to estimate a useful residual range and evaluate directional errors.",
         }
 
     errors: dict[str, float] = {}
@@ -169,12 +193,26 @@ def adaptive_walk_forward_forecast(
         }
     predicted = sum(weights[model] * current_candidates[model] for model in weights)
     predicted = max(-MAX_ABS_RETURN_PCT, min(MAX_ABS_RETURN_PCT, predicted))
-    residuals = [
-        sample["actual"] - sum(
-            weights[model] * sample["predictions"][model] for model in weights
-        )
+    holdout_predictions = {
+        model: [sample["predictions"][model] for sample in calibration_samples]
+        for model in ("trend", "reversion", "flat")
+    }
+    ensemble_predictions = [
+        sum(weights[model] * sample["predictions"][model] for model in weights)
         for sample in calibration_samples
     ]
+    actuals = [sample["actual"] for sample in calibration_samples]
+    holdout_metrics = {
+        model: _holdout_metrics(values, actuals)
+        for model, values in holdout_predictions.items()
+    }
+    holdout_metrics["adaptive_ensemble"] = _holdout_metrics(ensemble_predictions, actuals)
+    flat_mae = holdout_metrics["flat"]["mae_pct"]
+    ensemble_mae = holdout_metrics["adaptive_ensemble"]["mae_pct"]
+    holdout_metrics["adaptive_ensemble"]["beats_flat_baseline"] = ensemble_mae < flat_mae if flat_mae is not None and ensemble_mae is not None else None
+    trend_mae = holdout_metrics["trend"]["mae_pct"]
+    holdout_metrics["adaptive_ensemble"]["beats_trend_baseline"] = ensemble_mae < trend_mae if trend_mae is not None and ensemble_mae is not None else None
+    residuals = [actual - predicted for actual, predicted in zip(actuals, ensemble_predictions)]
     low_residual = _quantile(residuals, 0.20)
     high_residual = _quantile(residuals, 0.80)
     low = max(-MAX_ABS_RETURN_PCT, predicted + low_residual)
@@ -195,6 +233,8 @@ def adaptive_walk_forward_forecast(
         "training_samples": len(samples),
         "weight_fit_samples": len(fit_samples),
         "interval_calibration_samples": len(calibration_samples),
+        "holdout_evaluation": holdout_metrics,
+        "holdout_evaluation_note": "Untouched later chronological outcomes; directional moves use a +/-2% deadband. Small samples are descriptive, not proof of predictive edge.",
         "model_mae_pct": {key: round(value, 2) for key, value in errors.items()},
         "ensemble_weights": {key: round(value, 3) for key, value in weights.items()},
         "interval_method": "empirical 20th–80th percentile of walk-forward ensemble residuals; not a calibrated probability interval",
