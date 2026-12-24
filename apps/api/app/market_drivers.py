@@ -209,6 +209,63 @@ def summarize_adoption_trends(rows: list[CardMarketDriverObservation]) -> list[d
     return sorted(trends, key=lambda item: (item["status"] in {"accelerating", "newly_observed"}, item["growth_pct"] or 0), reverse=True)
 
 
+@router.get("/adoption-trends")
+def market_adoption_trends(
+    days: int = 180,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return market-wide provider adoption trends; no collection ownership filter."""
+    if not 30 <= days <= 365 or not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="days must be 30–365 and limit must be 1–100.")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(
+        select(CardMarketDriverObservation)
+        .where(
+            CardMarketDriverObservation.dimension == "play",
+            CardMarketDriverObservation.signal_type == "deck_adoption_snapshot",
+            CardMarketDriverObservation.observed_at >= cutoff,
+        )
+        .order_by(CardMarketDriverObservation.observed_at.desc())
+        .limit(5000)
+    ).all()
+    grouped: dict[str, list[CardMarketDriverObservation]] = {}
+    for row in rows:
+        if row.oracle_id:
+            grouped.setdefault(row.oracle_id, []).append(row)
+
+    cards: list[dict[str, Any]] = []
+    for oracle_id, observations in grouped.items():
+        trends = summarize_adoption_trends(observations)
+        latest = max(observations, key=lambda item: item.observed_at)
+        cards.append({
+            "oracle_id": oracle_id,
+            "card_name": latest.card_name,
+            "scryfall_id": latest.scryfall_id,
+            "latest_observed_at": latest.observed_at.isoformat(),
+            "providers": trends,
+            "best_growth_pct": max(
+                (trend["growth_pct"] for trend in trends if trend["growth_pct"] is not None),
+                default=None,
+            ),
+        })
+    cards.sort(
+        key=lambda item: (
+            item["best_growth_pct"] is not None,
+            item["best_growth_pct"] if item["best_growth_pct"] is not None else -1,
+        ),
+        reverse=True,
+    )
+    return {
+        "lookback_days": days,
+        "cards": cards[:limit],
+        "cards_with_adoption_evidence": len(cards),
+        "observations_considered": len(rows),
+        "market_wide": True,
+        "note": "Adoption trends are provider-specific inclusion-rate changes. They are not price forecasts, sales velocity, or proof of liquidity. Cards without a full comparable prior window remain in building_history.",
+    }
+
+
 @router.get("/cards/{oracle_id}")
 def card_market_drivers(
     oracle_id: str,
