@@ -1666,6 +1666,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             CardPrintingProfile.finishes,
             CardPrintingProfile.frame_effects,
             CardPrintingProfile.promo,
+            CardPrintingProfile.reserved_list,
+            CardPrintingProfile.is_serialized,
+            CardPrintingProfile.collector_segment,
+            CardPrintingProfile.collector_reasons,
             CardOracleProfile.edhrec_rank,
             CardOracleProfile.printings_count,
             CardOracleProfile.recent_printings_365d,
@@ -1721,6 +1725,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         item["printing_finishes"] = supply.finishes if supply is not None else []
         item["printing_frame_effects"] = supply.frame_effects if supply is not None else []
         item["printing_promo"] = bool(supply.promo) if supply is not None else False
+        item["printing_reserved_list"] = bool(supply.reserved_list) if supply is not None else False
+        item["is_serialized"] = bool(supply.is_serialized) if supply is not None else False
+        item["printing_collector_segment"] = supply.collector_segment if supply is not None else "ordinary"
+        item["printing_collector_reasons"] = supply.collector_reasons if supply is not None else []
         item["collectible_full_art"] = bool(supply.full_art) if supply is not None else False
         item["collectible_textless"] = bool(supply.textless) if supply is not None else False
         item["collectible_variation"] = bool(supply.variation) if supply is not None else False

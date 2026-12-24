@@ -196,3 +196,16 @@ class CardIntelligenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrintingCollectorClassificationTests(unittest.TestCase):
+    def test_reserved_list_and_serialized_are_exact_printing_attributes(self):
+        self.assertEqual(classify_printing_collector_segment({"reserved": True}), ("premium_collector", ["reserved_list_printing"]))
+        self.assertEqual(classify_printing_collector_segment({"promo_types": ["serialized"]}), ("premium_collector", ["serialized_printing"]))
+
+    def test_ordinary_foil_showcase_and_generic_promo_are_not_automatically_collectors(self):
+        card = {"finishes": ["nonfoil", "foil"], "frame_effects": ["showcase"], "promo": True, "promo_types": ["boosterfun"]}
+        self.assertEqual(classify_printing_collector_segment(card), ("ordinary", []))
+
+    def test_scarce_special_foil_treatment_is_separate(self):
+        self.assertEqual(classify_printing_collector_segment({"promo_types": ["fracturefoil"]}), ("premium_collector", ["scarce_special_treatment:fracturefoil"]))

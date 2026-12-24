@@ -57,23 +57,25 @@ def measure_price_data_quality(points: list[dict[str, Any]], as_of: date | datet
 
 
 def classify_market_segment(signal: dict[str, Any]) -> str:
-    """Separate premium collector printings from ordinary market breakouts."""
-    premium_finish_terms = {"foil", "etched", "surge", "textured", "gilded"}
-    frame_terms = {"showcase", "extendedart", "borderless", "inverted", "etched", "textless"}
-    frames = {str(value).lower().replace("_", "").replace("-", "") for value in (signal.get("printing_frame_effects") or [])}
-    promo_types = {str(value).lower() for value in (signal.get("collectible_promo_types") or [])}
-    premium = (
-        bool(signal.get("is_serialized"))
-        or bool(signal.get("is_premium_collectible"))
-        or bool(signal.get("printing_promo"))
-        or bool(signal.get("collectible_full_art"))
-        or bool(signal.get("collectible_variation"))
-        or bool(signal.get("collectible_textless"))
-        or bool(frames & frame_terms)
-        or bool(promo_types)
-        or str(signal.get("price_finish") or "").lower() in premium_finish_terms
-    )
-    return "premium_collector" if premium else "ordinary"
+    """Use explicit scarcity evidence for the exact printing; ordinary premium-looking art is not enough."""
+    explicit_segment = str(signal.get("printing_collector_segment") or "").casefold()
+    if explicit_segment == "premium_collector":
+        return "premium_collector"
+    if bool(signal.get("printing_reserved_list")) or bool(signal.get("is_serialized")):
+        return "premium_collector"
+    promo_types = {
+        str(value).casefold().replace("-", "").replace("_", "")
+        for value in (signal.get("collectible_promo_types") or [])
+    }
+    scarce_treatments = {
+        "surgefoil", "textured", "galaxyfoil", "halofoil", "fracturefoil",
+        "confettifoil", "neonink", "ripplefoil", "raisedfoil", "serialized",
+    }
+    if promo_types & scarce_treatments:
+        return "premium_collector"
+    # Generic foil, etched, promo, full-art, showcase, borderless, textless,
+    # and variation flags alone do not establish restricted accessibility.
+    return "ordinary"
 
 
 def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
