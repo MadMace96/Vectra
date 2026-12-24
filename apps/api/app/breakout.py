@@ -506,6 +506,7 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
         snapshots[observed] = {
             "deck_count": deck_count,
             "sampled_decks": sampled_decks,
+            "sampled_commander_count": max(0, int(metadata.get("sampled_commander_count", 0) or 0)),
             "inclusion_pct": deck_count / sampled_decks * 100.0,
         }
 
@@ -516,6 +517,7 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
             "adoption_snapshot_count": 0,
             "adoption_deck_count": None,
             "adoption_sampled_decks": None,
+            "adoption_sampled_commander_count": None,
             "adoption_inclusion_pct": None,
             "adoption_change_7d_pct": None,
             "adoption_change_30d_pct": None,
@@ -549,6 +551,7 @@ def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | dateti
         "adoption_snapshot_count": len(ordered),
         "adoption_deck_count": latest["deck_count"],
         "adoption_sampled_decks": latest["sampled_decks"],
+        "adoption_sampled_commander_count": latest["sampled_commander_count"],
         "adoption_inclusion_pct": round(latest["inclusion_pct"], 3),
         "adoption_change_7d_pct": change_7,
         "adoption_change_30d_pct": change_30,
