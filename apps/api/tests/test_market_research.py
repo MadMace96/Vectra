@@ -170,6 +170,7 @@ class MarketResearchSeparationTests(unittest.TestCase):
             sampled_commander_count=35,
             source_item_id="daily:2026-12-01",
             source_url="https://json.edhrec.com/pages/commanders/year.json",
+                sample_cohort_hash="a" * 64,
             observed_at=day_1,
         )])
         second_payload = EdhrecAdoptionBatchIn(observations=[EdhrecAdoptionIn(
