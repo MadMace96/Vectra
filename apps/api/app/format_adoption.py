@@ -99,7 +99,8 @@ def backtest_adoption_lead(
     """Test whether adoption acceleration precedes returns on exact ordinary printings.
 
     Each adoption row must include oracle_id, format, observed_at, inclusion_pct,
-    previous_inclusion_pct, sample_cohort_hash. Prices are keyed by exact
+    previous_inclusion_pct, sample_cohort_hash, previous_sample_cohort_hash.
+    The two cohort hashes must match. Prices are keyed by exact
     scryfall_id and contain dated price observations. Future prices are outcomes
     only; no future price is read as an input feature.
     """
@@ -165,15 +166,14 @@ def backtest_adoption_lead(
                 if future:
                     forward_return = (future[0][1] / origin_price - 1) * 100
                     outcomes[key].append(forward_return)
-                    by_format_outcomes[fmt][key].append(forward_return)
                     # Price-only baseline is a simple long-only 30d momentum rule.
                     prior = [(d, v) for d, v in points if day.fromordinal(day.toordinal() - 30) <= d <= day]
                     if len(prior) >= 2:
                         momentum = (prior[-1][1] / prior[0][1] - 1) * 100
                         matched_outcomes[key].append(forward_return)
+                        by_format_outcomes[fmt][key].append(forward_return)
                         baseline_return = forward_return if momentum > 0 else 0.0
                         baseline[key].append(baseline_return)
-                        by_format_outcomes[fmt][key].append(forward_return)
                         by_format_baseline[fmt][key].append(baseline_return)
 
     def summarize(values_by_horizon: dict[str, list[float]], baseline_by_horizon: dict[str, list[float]]) -> dict[str, Any]:
@@ -195,7 +195,7 @@ def backtest_adoption_lead(
     # Compare adoption and momentum on the identical subset with enough prior
     # price history to evaluate the baseline; do not compare unequal samples.
     summary = summarize(matched_outcomes, baseline)
-    by_format = {fmt: summarize(values, by_format_baseline[fmt]) for fmt, values in by_format_outcomes.items()}
+    by_format = {fmt: summarize({key: matched for key, matched in values.items()}, by_format_baseline[fmt]) for fmt, values in by_format_outcomes.items()}
 
     return {
         "status": "evaluated" if any(row["sample_count"] for row in summary.values()) else "insufficient_data",
