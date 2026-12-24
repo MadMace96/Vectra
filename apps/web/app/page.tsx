@@ -35,11 +35,11 @@ const cardArt = (card: Speculation) => card.printing_id
   ? "https://api.scryfall.com/cards/" + encodeURIComponent(card.printing_id) + "?format=image&version=small"
   : "https://api.scryfall.com/cards/named?exact=" + encodeURIComponent(card.name) + "&format=image&version=small";
 
-function SpeculationRow({ card, direction, index }: { card: Speculation; direction: "upside" | "downside"; index: number }) {
+function SpeculationRow({ card, direction, index, onOpen }: { card: Speculation; direction: "upside" | "downside"; index: number; onOpen: (card: Speculation) => void }) {
   const change = card.projected_change_pct;
   const thesis = card.drivers?.[0] || card.news_catalysts?.[0]?.label;
   return <article className="spec-row">
-    <img className="spec-thumb" src={cardArt(card)} alt={card.name + " card"} loading="lazy"/>
+    <button className="spec-thumb-button" type="button" onClick={() => onOpen(card)} aria-label={"Enlarge " + card.name + " card"}><img className="spec-thumb" src={cardArt(card)} alt={card.name + " card"} loading="lazy"/></button>
     <div className="spec-row-main">
       <div className="spec-row-top">
         <span className="spec-rank">{index + 1}.</span>
@@ -69,6 +69,16 @@ export default function Home() {
   const [downside, setDownside] = useState<Speculation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedSpec, setSelectedSpec] = useState<Speculation | null>(null);
+
+  useEffect(() => {
+    if (!selectedSpec) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setSelectedSpec(null); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
+  }, [selectedSpec]);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,7 +141,7 @@ export default function Home() {
           <div><span className="spec-heading-mark spec-positive-bg">↗</span><div><h2>Potential to rise</h2><p>Forecasts first, then emerging research leads</p></div></div>
           <b>{upside.length}/15</b>
         </header>
-        {upside.length ? <div className="spec-list">{upside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="upside" index={index}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No positive forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
+        {upside.length ? <div className="spec-list">{upside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="upside" index={index} onOpen={setSelectedSpec}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No positive forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
       </section>
 
       <section className="spec-panel">
@@ -139,9 +149,34 @@ export default function Home() {
           <div><span className="spec-heading-mark spec-negative-bg">↘</span><div><h2>Potential to fall</h2><p>Forecasts first, then emerging research leads</p></div></div>
           <b>{downside.length}/15</b>
         </header>
-        {downside.length ? <div className="spec-list">{downside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="downside" index={index}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No negative forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
+        {downside.length ? <div className="spec-list">{downside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="downside" index={index} onOpen={setSelectedSpec}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No negative forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
       </section>
     </section>
+
+    {selectedSpec ? <div className="spec-preview-backdrop" role="presentation" onClick={() => setSelectedSpec(null)}>
+      <section className="spec-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="spec-preview-title" onClick={(event) => event.stopPropagation()}>
+        <div className="spec-preview-content">
+          <div className="spec-preview-art-wrap"><img className="spec-preview-art" src={cardArt(selectedSpec)} alt={selectedSpec.name + " enlarged card"} /></div>
+          <div className="spec-preview-details">
+            <div className="eyebrow">Card details · {selectedSpec.status === "research" ? "Research lead" : "Forecast"}</div>
+            <h2 id="spec-preview-title">{selectedSpec.name}</h2>
+            <p>{(selectedSpec.set_code || "Unknown set").toUpperCase()} · {selectedSpec.price_finish || "market"} printing</p>
+            <div className="spec-preview-metrics">
+              <div><span>Current market</span><b>{money(selectedSpec.latest_price)}</b></div>
+              <div><span>30-day estimate</span><b>{selectedSpec.status === "research" ? "Not forecast yet" : money(selectedSpec.projected_price)}</b></div>
+              <div><span>Projected change</span><b>{selectedSpec.projected_change_pct == null ? "—" : (selectedSpec.projected_change_pct > 0 ? "+" : "") + selectedSpec.projected_change_pct.toFixed(1) + "%"}</b></div>
+              <div><span>Model confidence</span><b>{selectedSpec.confidence_pct == null ? "Building" : Math.round(selectedSpec.confidence_pct) + "%"}</b></div>
+              <div><span>7-day movement</span><b>{selectedSpec.change_7d_pct == null ? "—" : (selectedSpec.change_7d_pct > 0 ? "+" : "") + selectedSpec.change_7d_pct.toFixed(1) + "%"}</b></div>
+              <div><span>30-day movement</span><b>{selectedSpec.change_30d_pct == null ? "—" : (selectedSpec.change_30d_pct > 0 ? "+" : "") + selectedSpec.change_30d_pct.toFixed(1) + "%"}</b></div>
+            </div>
+            <p className="spec-preview-thesis">{selectedSpec.catalyst || selectedSpec.drivers?.[0] || selectedSpec.news_catalysts?.[0]?.label || "Vectra is monitoring this printing as a potential market opportunity."}</p>
+            {selectedSpec.quality_flags?.length ? <p className="spec-preview-note">Quality checks: {selectedSpec.quality_flags.join(", ")}</p> : null}
+            {selectedSpec.news_catalysts?.[0] ? <a href={selectedSpec.news_catalysts[0].url} target="_blank" rel="noreferrer">{selectedSpec.news_catalysts[0].title} ↗</a> : null}
+          </div>
+        </div>
+        <div className="spec-preview-actions"><button type="button" className="spec-preview-close" onClick={() => setSelectedSpec(null}>Close</button></div>
+      </section>
+    </div> : null}
 
     <footer className="notice">Forecasts are speculative estimates based on available market data. They are not financial advice, guaranteed prices, or confirmed buy/sell signals.</footer>
   </main>;
