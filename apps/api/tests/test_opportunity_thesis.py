@@ -20,12 +20,15 @@ def base_candidate():
         "adoption": {
             "provider": "edhrec_sample",
             "independent_providers": ["edhrec_sample", "moxfield_sample"],
+            "sampling_method": "recent_public_decklists_v1",
             "current_window_days": 30,
             "prior_window_days": 30,
             "current_decks": 24,
             "prior_decks": 12,
             "independent_builders_current": 18,
+            "independent_builders_prior": 15,
             "sampled_decks_current": 500,
+            "sampled_decks_prior": 500,
             "observed_at": "2026-12-22T12:00:00+00:00",
         },
         "market": {
@@ -64,6 +67,8 @@ def test_rising_adoption_before_repricing_is_emerging_opportunity():
     result = build_opportunity_thesis(base_candidate(), AS_OF)
     assert result["lane"] == "emerging_play_opportunity"
     assert result["adoption"]["growth_pct"] == 100.0
+    assert result["adoption"]["current_inclusion_pct"] == 4.8
+    assert result["adoption"]["prior_inclusion_pct"] == 2.4
     assert result["market"]["same_printing_change_pct"] == 5.0
     assert result["market"]["cheapest_nm_nonfoil_price"] == 1.95
     assert result["resting_price_forecast"]["range"] is None
