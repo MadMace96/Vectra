@@ -159,6 +159,41 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertIsNone(result["cultural_attention_score"])
         self.assertEqual(result["cultural_evidence_status"], "unavailable")
 
+    def test_cumulative_deck_snapshots_are_not_counted_as_social_mentions(self):
+        as_of = date(2026, 12, 22)
+        adoption = [
+            {
+                "source": "EDHREC",
+                "published_at": as_of - timedelta(days=7),
+                "mention_count": None,
+                "engagement_count": None,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 100,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                },
+            },
+            {
+                "source": "EDHREC",
+                "published_at": as_of,
+                "mention_count": None,
+                "engagement_count": None,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 120,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                },
+            },
+        ]
+        cultural = score_cultural_evidence(adoption, as_of)
+        adoption_score = score_adoption_evidence(adoption, as_of)
+        self.assertIsNone(cultural["cultural_attention_score"])
+        self.assertEqual(cultural["cultural_evidence_count_30d"], 0)
+        self.assertEqual(adoption_score["adoption_evidence_status"], "trend_available")
+        self.assertEqual(adoption_score["adoption_change_7d_pct"], 20.0)
+
     def test_walk_forward_breakout_backtest_reports_7_30_90_day_realized_returns(self):
         start = date(2026, 1, 1)
         points = []
