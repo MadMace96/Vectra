@@ -44,6 +44,15 @@ export default function CollectionPage() {
   const lastPriceRefreshDay = useRef("");
 
   useEffect(() => {
+    if (!selected) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setSelected(null); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
+  }, [selected]);
+
+  useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -443,7 +452,7 @@ export default function CollectionPage() {
         <div className="printing-list">{printings.map((printing)=><button type="button" className={(pendingPrinting?.id || selected.printing?.id)===printing.id?"printing-option active":"printing-option"} key={printing.id} onClick={()=>choosePrinting(printing)}>
           <img src={imageOf(printing,printing.name)} alt="" loading="lazy"/><span><b>{printing.set_name}</b><small>{printing.released_at || "Release date n/a"} · #{printing.collector_number} · {printing.rarity}{printing.finishes?.includes("foil")?" · Foil available":""}</small></span><strong>{printing.prices?.usd || printing.prices?.usd_foil || printing.prices?.usd_etched ? "$"+(printing.prices.usd || printing.prices.usd_foil || printing.prices.usd_etched) : "—"}</strong>
         </button>)}</div>
-        <button className="primary-button" type="button" disabled={!pendingPrinting || pendingPrinting.id===selected.printing?.id} onClick={saveSelectedPrinting}>Save selected printing</button>
+        <button className="primary-button" type="button" disabled={!pendingPrinting || pendingPrinting.id===selected.printing?.id} onClick={saveSelectedPrinting}>Save selected printing</button><div className="card-viewer-bottom-actions"><button type="button" className="card-viewer-bottom-close" onClick={()=>setSelected(null)}>Close</button></div>
         {selected.printing?.purchase_uris?.tcgplayer && <a className="scryfall-link" href={selected.printing.purchase_uris.tcgplayer} target="_blank" rel="noreferrer">View on TCGplayer ↗</a>} <a className="scryfall-link" href={"https://scryfall.com/search?q="+encodeURIComponent('!"'+selected.name+'"')} target="_blank" rel="noreferrer">View all printings on Scryfall ↗</a>
       </div></div>}
       <footer className="notice">Card metadata and TCGplayer Market Price is supplied through Scryfall, with TCGCSV daily market-price fallback when Scryfall has no quote. Price history is stored in Vectra PostgreSQL when connected; browser-local snapshots remain a fallback. Collection quantities and selected printings are still stored in this browser. Vectra does not execute trades.</footer>
