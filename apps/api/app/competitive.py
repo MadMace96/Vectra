@@ -331,15 +331,24 @@ def competitive_card_adoption(
         )
         .join(CompetitiveDeck, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
         .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
-        .where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
         .group_by(CompetitiveDeckCard.card_name, CompetitiveDeckCard.card_name_key)
         .order_by(func.count(func.distinct(CompetitiveDeck.id)).desc(), func.sum(CompetitiveDeckCard.quantity).desc())
         .limit(limit)
     ).all()
     total_decks = int(db.scalar(
-        select(func.count(CompetitiveDeck.id))
+        select(func.count(func.distinct(CompetitiveDeck.id)))
+        .join(CompetitiveDeckCard, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
         .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
-        .where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
     ) or 0)
     events = int(db.scalar(
         select(func.count(CompetitiveEvent.id)).where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
@@ -358,8 +367,8 @@ def competitive_card_adoption(
             "top_cut_decks": int(row.top_cut_decks or 0),
             "top_cut_share_pct": round(int(row.top_cut_decks or 0) / int(row.deck_count or 1) * 100, 2) if row.deck_count else None,
         } for row in rows],
-        "methodology": "Adoption is the share of imported decklists containing a card in the selected format and window. It is not the share of all tournament entrants unless all entrants submitted public decklists. Top-cut share is descriptive and not a causal win-rate estimate.",
-        "source": TOPDECK_CREDIT,
+        "methodology": "Adoption is the share of imported mainboard decklists containing a card in the selected format and window; sideboards are excluded. It is not the share of all tournament entrants unless all entrants submitted public decklists. Top-cut share is descriptive and not a causal win-rate estimate.",
+        "sources": [TOPDECK_CREDIT, {"name": "Spicerack", "url": "https://docs.spicerack.gg/api-reference/public-decklist-database"}],
     }
 
 
