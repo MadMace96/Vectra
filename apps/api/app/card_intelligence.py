@@ -95,6 +95,31 @@ def _safe_mana_value(value: Any) -> float | None:
     return float(parsed)
 
 
+
+
+COLLECTOR_TREATMENT_PROMO_TYPES = {
+    "serialized", "surgefoil", "textured", "galaxyfoil", "halofoil",
+    "fracturefoil", "confettifoil", "neonink", "ripplefoil", "raisedfoil",
+}
+
+
+def classify_printing_collector_segment(card: dict[str, Any]) -> tuple[str, list[str]]:
+    """Conservative exact-printing classification; ordinary foil/showcase is not enough."""
+    promo_types = {
+        str(value).casefold().replace("-", "").replace("_", "")
+        for value in (card.get("promo_types") or [])
+    }
+    normalized_special = {value.replace("-", "").replace("_", "") for value in COLLECTOR_TREATMENT_PROMO_TYPES}
+    reasons: list[str] = []
+    if bool(card.get("reserved", False)):
+        reasons.append("reserved_list_printing")
+    if "serialized" in promo_types:
+        reasons.append("serialized_printing")
+    special = sorted(promo_types & normalized_special - {"serialized"})
+    reasons.extend(f"scarce_special_treatment:{value}" for value in special)
+    return ("premium_collector", reasons) if reasons else ("ordinary", [])
+
+
 def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
     """Upsert one Scryfall card object; returns False when no usable printing ID exists."""
     scryfall_id = str(card.get("id") or "")
@@ -168,6 +193,8 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
         released_at = date.fromisoformat(str(released)) if released else None
     except ValueError:
         released_at = None
+    collector_segment, collector_reasons = classify_printing_collector_segment(card)
+    promo_types_for_printing = card.get("promo_types") if isinstance(card.get("promo_types"), list) else []
     printing_values = {
         "oracle_id": oracle_id,
         "set_code": str(card.get("set") or "unknown")[:20],
@@ -181,6 +208,10 @@ def upsert_scryfall_metadata(db: Session, card: dict[str, Any]) -> bool:
         "digital": bool(card.get("digital", False)),
         "language": str(card.get("lang") or "")[:12] or None,
         "frame_effects": card.get("frame_effects") if isinstance(card.get("frame_effects"), list) else [],
+        "reserved_list": bool(card.get("reserved", False)),
+        "is_serialized": any(str(value).casefold() == "serialized" for value in promo_types_for_printing),
+        "collector_segment": collector_segment,
+        "collector_reasons": collector_reasons,
         "updated_at": now,
     }
     if printing is None:
