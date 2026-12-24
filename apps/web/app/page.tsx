@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 type Speculation = {
   name: string;
   status?: string;
+  research_score?: number;
+  quality_flags?: string[];
+  catalyst?: string;
+  price_metric?: string | null;
+  is_provisional?: boolean;
   printing_id?: string;
   set_code?: string;
   price_finish?: string | null;
@@ -42,14 +47,15 @@ function SpeculationRow({ card, direction, index }: { card: Speculation; directi
           {change == null ? "—" : (change > 0 ? "+" : "") + change.toFixed(1) + "%"}
         </strong>
       </div>
-      <div className="spec-meta">{(card.set_code || "Unknown set").toUpperCase()} · {card.price_finish || "market"} · {card.confidence_pct == null ? "Confidence building" : Math.round(card.confidence_pct) + "% confidence"}</div>
+      <div className="spec-meta">{(card.set_code || "Unknown set").toUpperCase()} · {card.price_finish || "market"} · {card.status === "research" ? "Research lead · score " + (card.research_score ?? "—") : card.confidence_pct == null ? "Confidence building" : Math.round(card.confidence_pct) + "% model confidence"}</div>
       <div className="spec-prices">
         <span>Now <b>{money(card.latest_price)}</b></span>
-        <span>30d estimate <b>{money(card.projected_price)}</b></span>
+        <span>30d estimate <b>{card.status === "research" ? "Not forecast yet" : money(card.projected_price)}</b></span>
       </div>
       <details className="spec-thesis">
         <summary>Why it's on the list</summary>
-        {thesis ? <p>{thesis}</p> : <p>The model identified a {direction === "upside" ? "positive" : "negative"} price setup from available market history. A stronger catalyst explanation is not yet available.</p>}
+        {card.status === "research" ? <p>{card.catalyst || thesis || "Source-backed market evidence has surfaced this printing for review."}</p> : thesis ? <p>{thesis}</p> : <p>The model identified a {direction === "upside" ? "positive" : "negative"} price setup from available market history. A stronger catalyst explanation is not yet available.</p>}
+        {card.status === "research" ? <p>Research lead only. {card.price_metric ? "Price metric: " + card.price_metric + "." : "A comparable current price has not yet been verified."} {card.quality_flags?.length ? "Quality checks: " + card.quality_flags.join(", ") + "." : ""}</p> : null}
         {card.news_catalysts?.[0] ? <a href={card.news_catalysts[0].url} target="_blank" rel="noreferrer">{card.news_catalysts[0].title} ↗</a> : null}
         <p>7-day move: {card.change_7d_pct == null ? "—" : (card.change_7d_pct > 0 ? "+" : "") + card.change_7d_pct.toFixed(1) + "%"} · 30-day move: {card.change_30d_pct == null ? "—" : (card.change_30d_pct > 0 ? "+" : "") + card.change_30d_pct.toFixed(1) + "%"}</p>
       </details>
@@ -77,8 +83,19 @@ export default function Home() {
         const all = Array.isArray(result.signals) ? result.signals as Speculation[] : [];
         const up = Array.isArray(groups.upside) ? groups.upside as Speculation[] : all.filter((item) => item.opportunity_direction === "upside");
         const down = Array.isArray(groups.downside) ? groups.downside as Speculation[] : all.filter((item) => item.opportunity_direction === "downside");
-        setUpside(up.filter((item) => item.status === "forecast").slice(0, 15));
-        setDownside(down.filter((item) => item.status === "forecast").slice(0, 15));
+        const research = Array.isArray(result.research_candidates) ? result.research_candidates as Speculation[] : [];
+        const mergeLane = (forecastRows: Speculation[], direction: "upside" | "downside") => {
+          const rows = [...forecastRows.filter((item) => item.status === "forecast"), ...research.filter((item) => item.opportunity_direction === direction && item.status === "research")];
+          const seen = new Set<string>();
+          return rows.filter((item) => {
+            const key = item.printing_id || item.name;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          }).slice(0, 15);
+        };
+        setUpside(mergeLane(up, "upside"));
+        setDownside(mergeLane(down, "downside"));
         setLoading(false);
       })
       .catch((reason) => {
@@ -106,7 +123,7 @@ export default function Home() {
       <div>
         <div className="eyebrow">Vectra market intelligence</div>
         <h1>Speculation dashboard</h1>
-        <p>15 potential gainers and 15 potential decliners, ranked separately. These are model estimates—not confirmed movers or guaranteed outcomes.</p>
+        <p>Up to 15 candidates in each direction. Forecasts and early research leads are labeled separately; neither is a confirmed mover or guaranteed outcome.</p>
       </div>
       <div className="spec-dashboard-counts">
         <div><b>{upside.length}/15</b><span>Positive outlooks</span></div>
@@ -120,7 +137,7 @@ export default function Home() {
     <section className="spec-board" aria-label="Market speculation rankings">
       <section className="spec-panel">
         <header className="spec-panel-heading">
-          <div><span className="spec-heading-mark spec-positive-bg">↗</span><div><h2>Potential to rise</h2><p>Positive 30-day price outlook</p></div></div>
+          <div><span className="spec-heading-mark spec-positive-bg">↗</span><div><h2>Potential to rise</h2><p>Forecasts first, then emerging research leads</p></div></div>
           <b>{upside.length}/15</b>
         </header>
         {upside.length ? <div className="spec-list">{upside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="upside" index={index}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No positive forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
@@ -128,7 +145,7 @@ export default function Home() {
 
       <section className="spec-panel">
         <header className="spec-panel-heading">
-          <div><span className="spec-heading-mark spec-negative-bg">↘</span><div><h2>Potential to fall</h2><p>Negative 30-day price outlook</p></div></div>
+          <div><span className="spec-heading-mark spec-negative-bg">↘</span><div><h2>Potential to fall</h2><p>Forecasts first, then emerging research leads</p></div></div>
           <b>{downside.length}/15</b>
         </header>
         {downside.length ? <div className="spec-list">{downside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="downside" index={index}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No negative forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}

@@ -14,6 +14,7 @@ from app.youtube_signals import router as youtube_signals_router
 from app.x_signals import router as x_signals_router
 from app.evidence_coverage import router as evidence_coverage_router
 from app.portfolio import router as portfolio_router
+from app.research_candidates import router as research_candidates_router
 
 
 origins = [origin.strip() for origin in os.getenv("VECTRA_WEB_ORIGIN", "http://localhost:3000").split(",") if origin.strip()]
@@ -39,6 +40,7 @@ app.include_router(youtube_signals_router)
 app.include_router(x_signals_router)
 app.include_router(evidence_coverage_router)
 app.include_router(portfolio_router)
+app.include_router(research_candidates_router)
 
 
 @app.on_event("startup")
