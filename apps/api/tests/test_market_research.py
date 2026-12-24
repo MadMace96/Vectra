@@ -9,6 +9,7 @@ from app.database import Base
 from app.market import get_market_research, router
 from app.models import CardbaseWorkerLease, NewsEvent, TrackedPrinting
 from app.card_intelligence_models import CardOracleProfile, CardPrintingProfile, CardSynergyObservation
+from app.card_intelligence import get_synergy_observations
 from app.research_candidates import refresh_from_news_synergies, router as research_candidates_router
 
 
@@ -138,6 +139,10 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertEqual(row.candidate_oracle_id, "oracle-candidate")
         self.assertEqual(row.source_event_hash, "a" * 64)
         self.assertIn("merfolk", row.shared_themes)
+        visible = get_synergy_observations("oracle-candidate", 50, self.session)
+        self.assertEqual(visible["count"], 1)
+        self.assertEqual(visible["observations"][0]["source_name"], "Merfolk Commander")
+        self.assertEqual(visible["observations"][0]["candidate_name"], "Merfolk Support")
 
         refreshed_again = refresh_from_news_synergies(days=30, limit=100, per_source_limit=15, db=self.session)
         self.assertEqual(refreshed_again["synergy_observations_refreshed"], 1)
