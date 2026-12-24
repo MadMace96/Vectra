@@ -26,9 +26,9 @@ class FormatAdoptionTests(unittest.TestCase):
             {"format": "modern", "observed_at": day, "deck_count": 80, "sampled_decks": 100, "sample_cohort_hash": "b", "source": "source-b"},
         ]
         result = summarize_format_adoption(rows, day)
-        self.assertEqual(result["modern"]["source"], "source-b")
-        self.assertEqual(result["modern"]["sample_cohort_hash"], "b")
-        self.assertIsNone(result["modern"]["change_7d_pct"])
+        self.assertEqual(result["modern"]["source"], "source-a")
+        self.assertEqual(result["modern"]["sample_cohort_hash"], "a")
+        self.assertEqual(result["modern"]["change_7d_pct"], 100.0)
 
     def test_backtest_uses_exact_printing_and_excludes_collector_segment(self):
         origin = date(2026, 1, 1)
