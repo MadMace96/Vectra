@@ -31,6 +31,12 @@ class MarketAnalysisWindowTests(unittest.TestCase):
         wrapped = market_analysis_window(total, first_day + timedelta(days=3))
         self.assertEqual(wrapped["offset"], 0)
 
+    def test_empty_market_universe_returns_a_safe_empty_window(self):
+        result = market_analysis_window(0, date(2026, 12, 24))
+        self.assertEqual(result["window_count"], 1)
+        self.assertEqual(result["offset"], 0)
+        self.assertEqual(result["window_printings"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
