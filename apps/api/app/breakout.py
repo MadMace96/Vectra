@@ -485,6 +485,77 @@ def summarize_breakout_backtests(results: list[dict[str, Any]], printings_consid
     }
 
 
+def score_adoption_evidence(evidence: list[dict[str, Any]], as_of: date | datetime | None = None) -> dict[str, Any]:
+    """Compare cumulative EDHREC deck-inclusion snapshots without treating stock counts as event mentions."""
+    now = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
+    snapshots: dict[date, dict[str, Any]] = {}
+    for row in evidence:
+        metadata = row.get("metadata_json")
+        if not isinstance(metadata, dict) or metadata.get("metric_type") != "cumulative_deck_adoption":
+            continue
+        observed = _parse_day(row.get("published_at") or row.get("observed_at"))
+        if observed is None or observed > now:
+            continue
+        try:
+            deck_count = max(0, int(metadata.get("deck_count", 0)))
+            sampled_decks = max(0, int(metadata.get("sampled_decks", 0)))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if sampled_decks <= 0:
+            continue
+        snapshots[observed] = {
+            "deck_count": deck_count,
+            "sampled_decks": sampled_decks,
+            "inclusion_pct": deck_count / sampled_decks * 100.0,
+        }
+
+    ordered = sorted(snapshots.items())
+    if not ordered:
+        return {
+            "adoption_evidence_status": "unavailable",
+            "adoption_snapshot_count": 0,
+            "adoption_deck_count": None,
+            "adoption_sampled_decks": None,
+            "adoption_inclusion_pct": None,
+            "adoption_change_7d_pct": None,
+            "adoption_change_30d_pct": None,
+            "adoption_change_30d_pp": None,
+        }
+
+    latest_day, latest = ordered[-1]
+
+    def prior_snapshot(days: int, minimum_gap: int) -> dict[str, Any] | None:
+        eligible = [
+            (day, snapshot) for day, snapshot in ordered[:-1]
+            if minimum_gap <= (latest_day - day).days <= days
+        ]
+        return eligible[-1][1] if eligible else None
+
+    def relative_change(previous: dict[str, Any] | None) -> float | None:
+        if previous is None or previous["inclusion_pct"] <= 0:
+            return None
+        return round((latest["inclusion_pct"] / previous["inclusion_pct"] - 1.0) * 100.0, 2)
+
+    previous_7 = prior_snapshot(10, 4)
+    previous_30 = prior_snapshot(40, 20)
+    change_7 = relative_change(previous_7)
+    change_30 = relative_change(previous_30)
+    change_30_pp = (
+        round(latest["inclusion_pct"] - previous_30["inclusion_pct"], 3)
+        if previous_30 is not None else None
+    )
+    return {
+        "adoption_evidence_status": "verified_trend" if previous_7 is not None else "baseline_only",
+        "adoption_snapshot_count": len(ordered),
+        "adoption_deck_count": latest["deck_count"],
+        "adoption_sampled_decks": latest["sampled_decks"],
+        "adoption_inclusion_pct": round(latest["inclusion_pct"], 3),
+        "adoption_change_7d_pct": change_7,
+        "adoption_change_30d_pct": change_30,
+        "adoption_change_30d_pp": change_30_pp,
+    }
+
+
 def score_cultural_evidence(evidence: list[dict[str, Any]], as_of: date | datetime | None = None) -> dict[str, Any]:
     """Score sourced cultural attention separately from verified purchase-demand evidence."""
     now = as_of.date() if isinstance(as_of, datetime) else as_of or date.today()
