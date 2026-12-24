@@ -686,6 +686,13 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     snapshot_rows = int(db.scalar(select(func.count()).select_from(ForecastSnapshot)) or 0)
     research_events = int(db.scalar(select(func.count()).select_from(NewsEvent)) or 0)
     latest_research_seen_at = db.scalar(select(func.max(NewsEvent.first_seen_at)))
+    cultural_observations = int(db.scalar(select(func.count()).select_from(CardCulturalSignal)) or 0)
+    edhrec_observations = int(db.scalar(
+        select(func.count()).select_from(CardCulturalSignal).where(CardCulturalSignal.source == "EDHREC")
+    ) or 0)
+    latest_edhrec_observed_at = db.scalar(
+        select(func.max(CardCulturalSignal.observed_at)).where(CardCulturalSignal.source == "EDHREC")
+    )
     oracle_profiles = int(db.scalar(select(func.count()).select_from(CardOracleProfile)) or 0)
     fresh_oracle_profiles = int(db.scalar(
         select(func.count()).select_from(CardOracleProfile)
@@ -766,6 +773,12 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "oracle_profiles": oracle_profiles,
                 "fresh_oracle_profiles": fresh_oracle_profiles,
                 "freshness_window_days": 30,
+            },
+            "cultural_demand": {
+                "observations": cultural_observations,
+                "edhrec_snapshots": edhrec_observations,
+                "latest_edhrec_observed_at": latest_edhrec_observed_at.isoformat() if latest_edhrec_observed_at else None,
+                "edhrec_source_note": "Unofficial EDHREC frontend JSON; sampled top Commander lists only.",
             },
             "historical_prices": {
                 "latest_tcgplayer_usd_retail_observed_on": latest_external_observed_on.isoformat() if latest_external_observed_on else None,
