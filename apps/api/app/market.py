@@ -1669,7 +1669,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             CardPrintingProfile.reserved_list,
             CardPrintingProfile.is_serialized,
             CardPrintingProfile.collector_segment,
-            CardCollectibleProfile.collector_reasons,
+            CardPrintingProfile.collector_reasons,
             CardOracleProfile.edhrec_rank,
             CardOracleProfile.printings_count,
             CardOracleProfile.recent_printings_365d,
