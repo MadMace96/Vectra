@@ -4,7 +4,7 @@ import ServiceWorkerRegistration from "./sw-register";
 
 export const metadata: Metadata = {
   title: "Vectra Optima — MTG Speculation Intelligence",
-  description: "Find evidence-backed card entries, manage positions, and compare profitable exits.",
+  description: "MTG market speculation intelligence, with linked collection and deck management.",
   applicationName: "Vectra Optima",
   manifest: "/manifest.webmanifest",
   icons: { icon: "/vectra-mark.svg", apple: "/vectra-mark.svg" },
