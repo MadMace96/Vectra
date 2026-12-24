@@ -54,9 +54,9 @@ MARKET_UNIVERSE_QUERIES = (
 )
 # Most lanes stay deliberately bounded; recent releases and sub-dollar
 # Commander cards receive deeper pagination to reduce discovery blind spots.
-MARKET_UNIVERSE_PAGES_PER_QUERY = 4
+MARKET_UNIVERSE_PAGES_PER_QUERY = 5
 RECENT_RELEASE_LOOKBACK_DAYS = 365
-MARKET_ANALYSIS_WINDOW_SIZE = 2000
+MARKET_ANALYSIS_WINDOW_SIZE = 5000
 MARKET_FORECAST_MODEL_VERSION = "adaptive-walk-forward-news-v1"
 
 
@@ -172,6 +172,23 @@ def market_analysis_window(total_market_printings: int, as_of: date, page_size: 
         "window_index": window_index,
         "offset": window_index * size,
         "window_printings": min(size, max(0, total - window_index * size)),
+    }
+
+
+def summarize_analysis_window(total_market_printings: int, as_of: date) -> dict[str, int | float]:
+    """Expose the current fair-rotation target and estimated full-universe cycle."""
+    window = market_analysis_window(total_market_printings, as_of)
+    total = max(0, int(total_market_printings))
+    return {
+        "eligible_market_printings": total,
+        "daily_analysis_target": min(window["window_size"], total),
+        "window_size": window["window_size"],
+        "windows_per_full_rotation": window["window_count"] if total else 0,
+        "estimated_full_rotation_days": window["window_count"] if total else 0,
+        "current_window_index": window["window_index"],
+        "current_window_offset": window["offset"],
+        "printings_in_current_window": window["window_printings"],
+        "discovery_pages_per_standard_lane": MARKET_UNIVERSE_PAGES_PER_QUERY,
     }
 
 
@@ -740,10 +757,10 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         and lease_expires_at is not None
         and lease_expires_at > now
     )
-    return {
+    analysis_coverage = summarize_analysis_window(market_universe, now.date())\n    return {
         "tracked_printings": tracked,
         "user_tracked_printings": user_tracked,
-        "market_universe_printings": market_universe,
+        "market_universe_printings": market_universe,\n        "market_analysis_coverage": analysis_coverage,
         "printings_with_history": with_history,
         "price_observations": observations,
         "cardbase_historical_price_points": cardbase_observations,
@@ -2040,7 +2057,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "analysis_window_printings": analysis_window["window_printings"],
         "analysis_window_offset": analysis_window["offset"],
         "analysis_rotation_explanation": (
-            "The market universe is analyzed in deterministic daily windows of up to 2,000 printings. "
+            "The market universe is analyzed in deterministic daily windows of up to 2,500 printings. "
             "Newer discoveries are analyzed first; older catalog slices rotate through subsequent days. "
             "Each active printing receives a turn within one rotation cycle; coverage percentages in this response describe only the current window."
         ),
