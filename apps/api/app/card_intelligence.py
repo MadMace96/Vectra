@@ -4,7 +4,6 @@ Mechanical roles are transparent text-pattern hints, not rules-engine judgments
 or proof that a card is good in a format. The model stores its classifier version
 so future improvements can be measured and backtested independently.
 """
-import asyncio
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation
@@ -14,7 +13,6 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -469,78 +467,6 @@ def get_card_intelligence(oracle_id: str, db: Session = Depends(get_db)) -> dict
         "source": {"name": "Scryfall", "url": "https://scryfall.com"},
     }
 
-
-
-@router.post("/sync-tracked-printings", dependencies=[Depends(require_intelligence_token)])
-async def sync_tracked_printing_intelligence(
-    limit: int = Query(default=2000, ge=1, le=5000),
-    refresh_days: int = Query(default=7, ge=1, le=365),
-    force: bool = Query(default=False),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    """Refresh Scryfall Oracle/printing metadata for the bounded active market universe."""
-    cutoff = utc_now() - timedelta(days=refresh_days)
-    tracked = list(db.scalars(
-        select(TrackedPrinting)
-        .where(TrackedPrinting.active.is_(True))
-        .order_by(TrackedPrinting.name.asc())
-        .limit(limit)
-    ).all())
-    if not tracked:
-        return {"status": "ok", "tracked_checked": 0, "requested": 0, "updated": 0, "not_found": 0, "errors": []}
-
-    ids = [row.scryfall_id for row in tracked]
-    existing = {
-        row.scryfall_id: row.updated_at
-        for row in db.scalars(select(CardPrintingProfile).where(CardPrintingProfile.scryfall_id.in_(ids))).all()
-    }
-    def is_stale(scryfall_id: str) -> bool:
-        updated_at = existing.get(scryfall_id)
-        if force or updated_at is None:
-            return True
-        if updated_at.tzinfo is None:
-            updated_at = updated_at.replace(tzinfo=timezone.utc)
-        return updated_at < cutoff
-
-    stale_ids = [scryfall_id for scryfall_id in ids if is_stale(scryfall_id)]
-    updated = 0
-    not_found: list[str] = []
-    errors: list[str] = []
-    headers = {"User-Agent": "Vectra-Optima/1.0 (market intelligence)", "Accept": "application/json"}
-    async with httpx.AsyncClient(timeout=25, headers=headers) as client:
-        for offset in range(0, len(stale_ids), 75):
-            batch = stale_ids[offset:offset + 75]
-            try:
-                response = await client.post(
-                    "https://api.scryfall.com/cards/collection",
-                    json={"identifiers": [{"id": card_id} for card_id in batch]},
-                )
-                response.raise_for_status()
-                payload = response.json()
-                cards = payload.get("data", []) if isinstance(payload, dict) else []
-                for card in cards:
-                    if isinstance(card, dict) and upsert_scryfall_metadata(db, card):
-                        updated += 1
-                missing = payload.get("not_found", []) if isinstance(payload, dict) else []
-                not_found.extend(str(row.get("id") or row.get("name") or "unknown") for row in missing if isinstance(row, dict))
-                db.commit()
-            except Exception as exc:
-                db.rollback()
-                errors.append("batch " + str(offset // 75 + 1) + ": " + str(exc)[:180])
-            if offset + 75 < len(stale_ids):
-                await asyncio.sleep(0.1)
-
-    return {
-        "status": "ok" if not errors else "partial",
-        "tracked_checked": len(tracked),
-        "requested": len(stale_ids),
-        "updated": updated,
-        "not_found": len(not_found),
-        "not_found_ids": not_found[:50],
-        "errors": errors,
-        "refresh_days": refresh_days,
-        "note": "This sync enriches the active tracked market universe only; it does not claim complete Scryfall catalog coverage or create historical price observations.",
-    }
 
 
 @router.get("/cards/{oracle_id}/synergies")
