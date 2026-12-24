@@ -175,6 +175,23 @@ def market_analysis_window(total_market_printings: int, as_of: date, page_size: 
     }
 
 
+def summarize_analysis_window(total_market_printings: int, as_of: date) -> dict[str, int | float]:
+    """Expose the current fair-rotation target and estimated full-universe cycle."""
+    window = market_analysis_window(total_market_printings, as_of)
+    total = max(0, int(total_market_printings))
+    return {
+        "eligible_market_printings": total,
+        "daily_analysis_target": min(window["window_size"], total),
+        "window_size": window["window_size"],
+        "windows_per_full_rotation": window["window_count"] if total else 0,
+        "estimated_full_rotation_days": window["window_count"] if total else 0,
+        "current_window_index": window["window_index"],
+        "current_window_offset": window["offset"],
+        "printings_in_current_window": window["window_printings"],
+        "discovery_pages_per_standard_lane": MARKET_UNIVERSE_PAGES_PER_QUERY,
+    }
+
+
 def summarize_market_coverage(total_market_printings: int, analyzed_signals: list[dict[str, Any]], forecasts: list[dict[str, Any]]) -> dict[str, Any]:
     """Expose the actual breadth and price-quality gates behind Market Movers."""
     analyzed = len(analyzed_signals)
@@ -740,10 +757,10 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         and lease_expires_at is not None
         and lease_expires_at > now
     )
-    return {
+    analysis_coverage = summarize_analysis_window(market_universe, now.date())\n    return {
         "tracked_printings": tracked,
         "user_tracked_printings": user_tracked,
-        "market_universe_printings": market_universe,
+        "market_universe_printings": market_universe,\n        "market_analysis_coverage": analysis_coverage,
         "printings_with_history": with_history,
         "price_observations": observations,
         "cardbase_historical_price_points": cardbase_observations,
