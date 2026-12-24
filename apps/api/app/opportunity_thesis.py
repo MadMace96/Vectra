@@ -153,12 +153,27 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     current_price = _number(market.get("same_printing_current_price"))
     price_observations = _number(market.get("same_printing_observations"))
     price_age = _number(market.get("price_observation_age_days"))
+    start_observed = _datetime(market.get("same_printing_start_observed_at"))
+    current_observed = _datetime(market.get("same_printing_current_observed_at"))
+    comparison_window_days = _number(market.get("comparison_window_days"))
+    if price_age is None and current_observed is not None:
+        price_age = (cutoff - current_observed).total_seconds() / 86400
+    window_is_comparable = bool(
+        start_observed and current_observed and comparison_window_days is not None
+        and 7 <= comparison_window_days <= 90
+        and abs((current_observed - start_observed).total_seconds() / 86400 - comparison_window_days) <= 3
+    )
+    current_price_is_fresh = bool(
+        current_observed and current_observed <= cutoff
+        and 0 <= (cutoff - current_observed).total_seconds() / 86400 <= 3
+    )
     same_printing_comparable = bool(
         printing_id and same_printing_id == printing_id
         and market_finish == str(identity.get("finish") or "").strip().lower()
         and price_basis in VALID_PRICE_BASES
         and start_price is not None and current_price is not None
         and start_price > 0 and current_price >= 0
+        and window_is_comparable and current_price_is_fresh
     )
     market_change_pct = round((current_price / start_price - 1) * 100, 1) if same_printing_comparable else None
     market_quality = 0
@@ -181,14 +196,23 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     cheapest_start_basis = str(market.get("cheapest_nm_nonfoil_start_basis") or "").strip().lower()
     cheapest_checked = _datetime(market.get("cheapest_nm_nonfoil_checked_at"))
     cheapest_start_checked = _datetime(market.get("cheapest_nm_nonfoil_start_checked_at"))
+    cheapest_window_days = _number(market.get("cheapest_nm_nonfoil_window_days")) or 7
+    cheapest_current_fresh = bool(
+        cheapest_checked and cheapest_checked <= cutoff
+        and 0 <= (cutoff - cheapest_checked).total_seconds() / 86400 <= 3
+    )
+    cheapest_start_in_window = bool(
+        cheapest_start_checked and cheapest_start_checked <= cutoff
+        and 4 <= (cutoff - cheapest_start_checked).total_seconds() / 86400 <= 10
+        and 4 <= cheapest_window_days <= 10
+    )
     cheapest_start_printing_id = str(market.get("cheapest_nm_nonfoil_start_printing_id") or "").strip() or None
     cheapest_current_printing_id = str(market.get("cheapest_nm_nonfoil_current_printing_id") or "").strip() or None
     cheapest_is_verified = bool(
         cheapest_nm_nonfoil is not None and cheapest_nm_nonfoil >= 0
         and cheapest_start_price is not None and cheapest_start_price >= 0
         and cheapest_basis == "lowest_nm_nonfoil" and cheapest_start_basis == "lowest_nm_nonfoil"
-        and cheapest_checked and cheapest_start_checked
-        and cheapest_checked <= cutoff and cheapest_start_checked <= cutoff
+        and cheapest_current_fresh and cheapest_start_in_window
         and cheapest_start_printing_id and cheapest_current_printing_id
     )
     cheapest_copy_change_pct = (
@@ -248,9 +272,9 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     if not adoption_eligible:
         warnings.append("Comparable, sufficiently broad deck-adoption evidence is not available.")
     if same_printing_comparable is False:
-        warnings.append("Same-printing price history is unavailable or mismatched; no price-change claim is made.")
+        warnings.append("Same-printing price history is missing, stale, mismatched, or outside the declared comparison window; no price-change claim is made.")
     if not cheapest_is_verified:
-        warnings.append("Cheapest credible NM nonfoil listing has not been independently verified.")
+        warnings.append("Cheapest credible NM nonfoil listing snapshots are missing, stale, or outside the seven-day comparison window.")
     elif cheapest_printing_changed:
         warnings.append("The cheapest NM nonfoil printing changed between snapshots; its price delta is not a same-printing return.")
     if not catalysts:
