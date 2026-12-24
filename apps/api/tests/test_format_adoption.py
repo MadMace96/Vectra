@@ -34,6 +34,7 @@ class FormatAdoptionTests(unittest.TestCase):
         origin = date(2026, 1, 1)
         prices = {
             "ordinary-printing": [
+                {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin - timedelta(days=30), "price": 9},
                 {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin, "price": 10},
                 {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin + timedelta(days=30), "price": 12},
                 {"oracle_id": "o1", "market_segment": "ordinary", "observed_at": origin + timedelta(days=60), "price": 15},
