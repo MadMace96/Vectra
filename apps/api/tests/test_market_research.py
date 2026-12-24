@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import CulturalSignalBatchIn, CulturalSignalIn, get_market_research, ingest_cultural_signals, router
+from app.market import CulturalSignalBatchIn, CulturalSignalIn, EdhrecAdoptionBatchIn, EdhrecAdoptionIn, get_market_research, ingest_cultural_signals, ingest_edhrec_adoption, router
 from app.models import CardbaseWorkerLease, NewsEvent, TrackedPrinting
 from app.card_intelligence_models import CardCulturalSignal, CardOracleProfile
 
@@ -155,6 +155,77 @@ class MarketResearchSeparationTests(unittest.TestCase):
         row = self.session.query(CardCulturalSignal).one()
         self.assertEqual(row.target_key, "oracle:oracle-cultural-1")
 
+    def test_edhrec_snapshots_are_persisted_as_cumulative_adoption_metrics(self):
+        self.session.add(CardOracleProfile(oracle_id="oracle-edhrec-1", name="Example EDHREC Card"))
+        self.session.commit()
+        day_1 = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+        day_2 = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        payload = EdhrecAdoptionBatchIn(observations=[
+            EdhrecAdoptionIn(
+                card_name="Example EDHREC Card",
+                deck_count=100,
+                sampled_decks=1000,
+                sampled_commander_count=35,
+                source_item_id="daily:2026-12-01",
+                source_url="https://json.edhrec.com/pages/commanders/year.json",
+                observed_at=day_1,
+            ),
+            EdhrecAdoptionIn(
+                card_name="Example EDHREC Card",
+                deck_count=125,
+                sampled_decks=1100,
+                sampled_commander_count=35,
+                source_item_id="daily:2026-12-22",
+                source_url="https://json.edhrec.com/pages/commanders/year.json",
+                observed_at=day_2,
+            ),
+        ])
+        first = ingest_edhrec_adoption(payload, self.session)
+        second = ingest_edhrec_adoption(payload, self.session)
+        rows = self.session.query(CardCulturalSignal).order_by(CardCulturalSignal.observed_at).all()
+        self.assertEqual(first["inserted"], 2)
+        self.assertEqual(second["updated"], 2)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1].metadata_json["metric_type"], "cumulative_deck_adoption")
+        self.assertEqual(rows[-1].metadata_json["deck_count"], 125)
+        self.assertEqual(rows[-1].metadata_json["sampled_commander_count"], 35)
+        self.assertEqual(rows[-1].target_key, "oracle:oracle-edhrec-1")
+
+    def test_edhrec_ingestion_skips_unknown_and_ambiguous_card_names(self):
+        self.session.add_all([
+            CardOracleProfile(oracle_id="oracle-ambiguous-a", name="Duplicate Card"),
+            CardOracleProfile(oracle_id="oracle-ambiguous-b", name="Duplicate Card"),
+        ])
+        self.session.commit()
+        observed = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+        payload = EdhrecAdoptionBatchIn(observations=[
+            EdhrecAdoptionIn(
+                card_name="Unknown Card", deck_count=1, sampled_decks=10,
+                source_item_id="unknown", source_url="https://json.edhrec.com/pages/commanders/year.json",
+                observed_at=observed,
+            ),
+            EdhrecAdoptionIn(
+                card_name="Duplicate Card", deck_count=1, sampled_decks=10,
+                source_item_id="ambiguous", source_url="https://json.edhrec.com/pages/commanders/year.json",
+                observed_at=observed,
+            ),
+        ])
+        result = ingest_edhrec_adoption(payload, self.session)
+        self.assertEqual(result["skipped_unknown_card"], 1)
+        self.assertEqual(result["skipped_ambiguous_card"], 1)
+        self.assertEqual(self.session.query(CardCulturalSignal).count(), 0)
+
+    def test_edhrec_snapshot_schema_rejects_invalid_sample_counts(self):
+        with self.assertRaises(ValueError):
+            EdhrecAdoptionIn(
+                card_name="Example Card",
+                deck_count=20,
+                sampled_decks=10,
+                source_item_id="daily:2026-12-22",
+                source_url="https://json.edhrec.com/pages/commanders/year.json",
+                observed_at=datetime(2026, 12, 22, 12, tzinfo=timezone.utc),
+            )
+
     def test_cultural_signal_schema_rejects_missing_target_or_naive_timestamp(self):
         with self.assertRaises(ValueError):
             CulturalSignalIn(
@@ -185,6 +256,7 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertIn(("/api/v1/market/research", "GET"), routes)
         self.assertIn(("/api/v1/market/research/collect", "POST"), routes)
         self.assertIn(("/api/v1/market/cultural-signals/ingest", "POST"), routes)
+        self.assertIn(("/api/v1/market/cultural-signals/ingest-edhrec", "POST"), routes)
 
 
 if __name__ == "__main__":
