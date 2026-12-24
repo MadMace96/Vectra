@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app.market_driver_models import CardMarketDriverObservation
-from app.market_drivers import DriverObservationIn, card_market_drivers, record_driver_observation
+from app.market_drivers import AdoptionSnapshotIn, DriverObservationIn, card_market_drivers, record_adoption_snapshot, record_driver_observation
 
 
 class MarketDriverEvidenceTests(unittest.TestCase):
@@ -73,6 +73,43 @@ class MarketDriverEvidenceTests(unittest.TestCase):
             fandom = next(row for row in result["observations"] if row["dimension"] == "fandom")
             self.assertEqual(fandom["metric_value"], 91.0)
             self.assertEqual(fandom["normalized_score"], 0.85)
+
+    def adoption_payload(self, **overrides):
+        values = {
+            "oracle_id": "oracle-adoption",
+            "scryfall_id": "printing-adoption",
+            "card_name": "Emerging Card",
+            "provider": "commander-deck-sample",
+            "provider_observation_id": "adoption-001",
+            "observed_at": datetime.now(timezone.utc),
+            "window_days": 30,
+            "distinct_deck_count": 25,
+            "sampled_deck_count": 500,
+            "independent_builder_count": 20,
+            "sampling_method": "public_decklists_rolling_30d_v1",
+            "source_url": "https://example.org/decks",
+        }
+        values.update(overrides)
+        return AdoptionSnapshotIn(**values)
+
+    def test_adoption_snapshot_records_normalized_distinct_deck_inclusion(self):
+        with self.factory() as db:
+            result = record_adoption_snapshot(self.adoption_payload(), db)
+            self.assertEqual(result["status"], "recorded")
+            self.assertEqual(result["metric_name"], "deck_inclusion_pct")
+            self.assertEqual(result["metric_value"], 5.0)
+            self.assertEqual(result["distinct_deck_count"], 25)
+            row = db.scalar(select(CardMarketDriverObservation))
+            self.assertEqual(row.dimension, "play")
+            self.assertEqual(row.signal_type, "deck_adoption_snapshot")
+            self.assertEqual(row.metadata_json["sampling_method"], "public_decklists_rolling_30d_v1")
+            self.assertEqual(row.metadata_json["independent_builder_count"], 20)
+
+    def test_adoption_snapshot_rejects_impossible_sample_counts(self):
+        with self.assertRaises(ValueError):
+            self.adoption_payload(distinct_deck_count=501)
+        with self.assertRaises(ValueError):
+            self.adoption_payload(independent_builder_count=26)
 
     def test_unbounded_scores_are_rejected_by_schema(self):
         with self.assertRaises(ValueError):
