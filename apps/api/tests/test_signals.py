@@ -487,11 +487,34 @@ class OpportunityClassificationTests(unittest.TestCase):
         })
         self.assertEqual(elvish_like["supply_demand_profile"], "high_interest_low_price_many_printings")
 
+    def test_two_to_four_percent_moves_enter_an_explicit_early_watch_tier(self):
+        upside = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": 2.8, "confidence_pct": 48,
+        })
+        downside = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": -3.1, "confidence_pct": 52,
+        })
+        self.assertEqual(upside["opportunity_direction"], "upside")
+        self.assertEqual(upside["forecast_tier"], "early_watch")
+        self.assertEqual(upside["signal"], "upside_watch")
+        self.assertEqual(upside["directional_watch_threshold_pct"], 2.0)
+        self.assertEqual(downside["opportunity_direction"], "downside")
+        self.assertEqual(downside["forecast_tier"], "early_watch")
+        self.assertEqual(downside["signal"], "downside_watch")
+
+    def test_four_percent_or_larger_moves_keep_the_stronger_forecast_tier(self):
+        result = classify_market_opportunity({
+            "status": "forecast", "projected_change_pct": 6.0, "confidence_pct": 65,
+        })
+        self.assertEqual(result["opportunity_direction"], "upside")
+        self.assertEqual(result["forecast_tier"], "directional_forecast")
+
     def test_neutral_forecast_is_not_promoted_to_candidate(self):
         result = classify_market_opportunity({
             "status": "forecast", "projected_change_pct": 1.2, "confidence_pct": 50,
         })
         self.assertEqual(result["opportunity_direction"], "watch")
+        self.assertEqual(result["forecast_tier"], "neutral_watch")
         self.assertIsNone(result["dip_type"])
 
 
