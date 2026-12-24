@@ -80,6 +80,15 @@ export default function DecksPage() {
   const [printingsLoading, setPrintingsLoading] = useState(false);
 
   useEffect(() => {
+    if (!selectedCard) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setSelectedCard(null); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
+  }, [selectedCard]);
+
+  useEffect(() => {
     let ownedCards: Card[] = [];
     try {
       const rawCards = localStorage.getItem(COLLECTION_KEY);
