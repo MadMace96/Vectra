@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.competitive import competitive_card_adoption, competitive_card_partners, import_topdeck_event, parse_deck_cards, _event_payload
+from app.competitive import SPICERACK_FORMATS, competitive_card_adoption, competitive_card_partners, import_topdeck_event, parse_deck_cards, _event_payload
 from app.competitive_models import Base, CompetitiveDeck, CompetitiveDeckCard, CompetitiveEvent
 
 class CompetitiveParsingTests(unittest.TestCase):
@@ -125,6 +125,9 @@ class CompetitiveParsingTests(unittest.TestCase):
             self.assertEqual(partner["top_cut_share_pct"], 100.0)
         engine.dispose()
 
+
+    def test_spicerack_uses_documented_title_case_format_filters(self):
+        self.assertEqual(SPICERACK_FORMATS, ("Standard", "Pioneer", "Modern", "Legacy", "Pauper"))
 
     def test_spicerack_decklist_text_imports_with_distinct_provider_identity(self):
         engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
