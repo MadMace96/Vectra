@@ -49,6 +49,9 @@ class AdoptionSnapshotIn(BaseModel):
     oracle_id: str = Field(min_length=1, max_length=36)
     scryfall_id: str | None = Field(default=None, max_length=36)
     card_name: str = Field(min_length=1, max_length=300)
+    set_code: str | None = Field(default=None, max_length=20)
+    collector_number: str | None = Field(default=None, max_length=40)
+    finish: str | None = Field(default=None, max_length=20)
     provider: str = Field(min_length=1, max_length=80)
     provider_observation_id: str = Field(min_length=1, max_length=180)
     observed_at: datetime
@@ -88,6 +91,9 @@ def record_adoption_snapshot(payload: AdoptionSnapshotIn, db: Session = Depends(
         source_url=str(payload.source_url),
         metadata={
             "snapshot_version": "deck-adoption-v1",
+            "set_code": payload.set_code,
+            "collector_number": payload.collector_number,
+            "finish": payload.finish,
             "distinct_deck_count": payload.distinct_deck_count,
             "sampled_deck_count": payload.sampled_deck_count,
             "independent_builder_count": payload.independent_builder_count,
@@ -244,6 +250,9 @@ def market_adoption_trends(
             "oracle_id": oracle_id,
             "card_name": latest.card_name,
             "scryfall_id": latest.scryfall_id,
+            "set_code": (latest.metadata_json or {}).get("set_code"),
+            "collector_number": (latest.metadata_json or {}).get("collector_number"),
+            "finish": (latest.metadata_json or {}).get("finish"),
             "image_uri": (latest.metadata_json or {}).get("image_uri"),
             "latest_observed_at": latest.observed_at.isoformat(),
             "providers": trends,
