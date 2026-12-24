@@ -2175,7 +2175,7 @@ def snapshot_market_forecasts(
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
                     "impact_score", "oracle_id", "edhrec_rank", "printings_count",
                     "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
-                    "recent_printings_share_pct", "supply_demand_profile", "prediction_engine",
+                    "recent_printings_share_pct", "supply_demand_profile", "cultural_attention_score", "cultural_evidence_status", "cultural_evidence_count_30d", "cultural_source_count_30d", "cultural_mentions_7d", "cultural_engagement_7d", "cultural_acceleration_pct", "cultural_sentiment", "prediction_engine",
                 )
             }
             feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")
