@@ -2187,8 +2187,12 @@ def summarize_confidence_reliability(
             "sample_gate": "passed" if is_reliable else "insufficient_sample",
         })
     reliable_count = sum(count for count, _, _ in reliable)
-    weighted_gap = (
+    weighted_absolute_gap = (
         sum(count * absolute_gap for count, absolute_gap, _signed_gap in reliable) / reliable_count
+        if reliable_count else None
+    )
+    weighted_signed_gap = (
+        sum(count * signed_gap for count, _absolute_gap, signed_gap in reliable) / reliable_count
         if reliable_count else None
     )
     return {
@@ -2197,10 +2201,8 @@ def summarize_confidence_reliability(
         "minimum_bin_samples": minimum_bin_samples,
         "reliable_bin_count": len(reliable),
         "sample_count_in_reliable_bins": reliable_count,
-        "expected_absolute_calibration_gap_pct": round(
-            sum(count * signed_gap for count, _absolute_gap, signed_gap in reliable) / reliable_count, 2
-        ) if reliable_count else None,
-        "weighted_signed_calibration_gap_pct": round(weighted_gap, 2) if weighted_gap is not None else None,
+        "expected_absolute_calibration_gap_pct": round(weighted_absolute_gap, 2) if weighted_absolute_gap is not None else None,
+        "weighted_signed_calibration_gap_pct": round(weighted_signed_gap, 2) if weighted_signed_gap is not None else None,
         "calibrated_probability_available": False,
         "bins": bins,
         "note": "The current confidence score is a heuristic, not a probability. These bins compare it with realized directional hit rates only. They must not be interpreted as calibrated odds; a separate mapping requires enough mature, time-separated outcomes and out-of-sample validation.",
