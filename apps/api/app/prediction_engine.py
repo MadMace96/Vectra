@@ -201,3 +201,37 @@ def adaptive_walk_forward_forecast(
         "probability_calibrated": False,
         "validation_method": "weekly rolling origins; each feature uses only prices available at that origin; only matured 30-day outcomes are scored",
     }
+
+
+
+def shift_empirical_interval(
+    forecast: dict[str, Any],
+    latest_price: float,
+    adjustment_pct_points: float,
+) -> dict[str, Any]:
+    """Shift a price-only residual interval by the separately applied catalyst adjustment."""
+    result = dict(forecast)
+    if result.get("engine_status") != "active":
+        return result
+    try:
+        price = float(latest_price)
+        adjustment = float(adjustment_pct_points)
+        low = float(result["range_low_change_pct"]) + adjustment
+        high = float(result["range_high_change_pct"]) + adjustment
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return result
+    if not all(isfinite(value) for value in (price, adjustment, low, high)) or price <= 0:
+        return result
+    low = max(-MAX_ABS_RETURN_PCT, min(MAX_ABS_RETURN_PCT, low))
+    high = max(-MAX_ABS_RETURN_PCT, min(MAX_ABS_RETURN_PCT, high))
+    if low > high:
+        low, high = high, low
+    result.update({
+        "range_low_change_pct": round(low, 2),
+        "range_high_change_pct": round(high, 2),
+        "range_low_price": round(price * (1.0 + low / 100.0), 2),
+        "range_high_price": round(price * (1.0 + high / 100.0), 2),
+        "news_adjustment_pct_points": round(adjustment, 2),
+        "interval_method": "empirical 20th–80th percentile of later walk-forward residuals, shifted by the separately applied bounded news adjustment; not a calibrated probability interval",
+    })
+    return result
