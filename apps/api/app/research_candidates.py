@@ -215,11 +215,11 @@ def refresh_from_market_drivers(
             for row in rows if row.dimension == "catalyst"
         ))
         thesis = "Observed market evidence across: " + ", ".join(sorted(dimensions))
-        direction = "upside" if any(
-            (row.normalized_score is not None and float(row.normalized_score) > 0)
-            or row.dimension in {"play", "catalyst", "fandom"}
-            for row in rows
-        ) else "watch"
+        directional_scores = [float(row.normalized_score) for row in rows if row.normalized_score is not None]
+        mean_directional_score = sum(directional_scores) / len(directional_scores) if directional_scores else 0.0
+        # Adoption, attention and catalyst presence alone are not proof of
+        # positive price direction. Keep unscored evidence in the watch lane.
+        direction = "upside" if mean_directional_score >= 0.15 else "downside" if mean_directional_score <= -0.15 else "watch"
         payload = CandidateIn(
             scryfall_id=latest.scryfall_id,
             oracle_id=latest.oracle_id,
