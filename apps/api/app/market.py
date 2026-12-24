@@ -1616,9 +1616,9 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     """Compute a compact, side-balanced shortlist without persisting side effects."""
     limit = max(1, min(int(limit), 15))
     as_of_date = datetime.now(timezone.utc).date()
-    # The 90-day classifier needs the anchor observation 90 days before the
-    # latest usable price. Keep an extra week so a briefly stale feed does not
-    # silently disable that comparison.
+    # The 90-day range classifier needs its historical anchor, while the
+    # adaptive 30-day model needs enough matured weekly forecast origins and a
+    # later holdout segment. Keep a 240-day window plus a short feed-gap buffer.
     cutoff = as_of_date - timedelta(days=max(int(days), 240) + 7)
     total_market_printings = int(db.scalar(
         select(func.count()).select_from(TrackedPrinting).where(
