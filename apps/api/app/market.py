@@ -112,6 +112,7 @@ class EdhrecAdoptionIn(BaseModel):
     source_url: HttpUrl
     observed_at: datetime
     sampled_commander_count: int = Field(default=1, ge=1, le=100)
+    sample_cohort_hash: str = Field(min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def validate_snapshot(self):
@@ -137,6 +138,8 @@ class EdhrecAdoptionBatchIn(BaseModel):
             raise ValueError("An EDHREC batch must share one sampled_decks denominator.")
         if len({item.sampled_commander_count for item in self.observations}) != 1:
             raise ValueError("An EDHREC batch must share one sampled commander count.")
+        if len({item.sample_cohort_hash for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one Commander sample cohort.")
         return self
 
 
@@ -881,6 +884,7 @@ def ingest_edhrec_adoption(
     observed_at = payload.observations[0].observed_at
     sampled_decks = payload.observations[0].sampled_decks
     sampled_commanders = payload.observations[0].sampled_commander_count
+    sample_cohort_hash = payload.observations[0].sample_cohort_hash
     source_url = str(payload.observations[0].source_url)
     names = {item.card_name.strip().lower() for item in payload.observations}
     known_oracle_ids = set(db.scalars(
@@ -917,6 +921,7 @@ def ingest_edhrec_adoption(
             "deck_count": deck_count,
             "sampled_decks": sampled_decks,
             "sampled_commander_count": sampled_commanders,
+            "sample_cohort_hash": sample_cohort_hash,
             "coverage": "sampled_top_lists_lower_bound",
             "methodology": "sum of EDHREC card inclusion counts across sampled commander pages; missing cards in top lists are treated as zero; cumulative snapshot, not new deck additions",
         }
