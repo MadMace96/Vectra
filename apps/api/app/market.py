@@ -2177,7 +2177,7 @@ def summarize_confidence_reliability(
         is_reliable = count >= minimum_bin_samples
         gap = (hit_rate - mean_score) if is_reliable and hit_rate is not None and mean_score is not None else None
         if gap is not None:
-            reliable.append((count, abs(gap)))
+            reliable.append((count, abs(gap), gap))
         bins.append({
             "score_band": f"{index * 20}-{(index + 1) * 20}" if index < 4 else "80-100",
             "sample_count": count,
@@ -2186,9 +2186,9 @@ def summarize_confidence_reliability(
             "calibration_gap_pct": round(gap, 2) if gap is not None else None,
             "sample_gate": "passed" if is_reliable else "insufficient_sample",
         })
-    reliable_count = sum(count for count, _ in reliable)
+    reliable_count = sum(count for count, _, _ in reliable)
     weighted_gap = (
-        sum(count * gap for count, gap in reliable) / reliable_count
+        sum(count * absolute_gap for count, absolute_gap, _signed_gap in reliable) / reliable_count
         if reliable_count else None
     )
     return {
@@ -2198,7 +2198,7 @@ def summarize_confidence_reliability(
         "reliable_bin_count": len(reliable),
         "sample_count_in_reliable_bins": reliable_count,
         "expected_absolute_calibration_gap_pct": round(
-            sum(count * gap for count, gap in reliable) / reliable_count, 2
+            sum(count * signed_gap for count, _absolute_gap, signed_gap in reliable) / reliable_count, 2
         ) if reliable_count else None,
         "weighted_signed_calibration_gap_pct": round(weighted_gap, 2) if weighted_gap is not None else None,
         "calibrated_probability_available": False,
