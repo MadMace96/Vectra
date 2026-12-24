@@ -17,6 +17,12 @@ type Speculation = {
   projected_price?: number | null;
   projected_change_pct?: number | null;
   confidence_pct?: number | null;
+  cultural_attention_score?: number | null;
+  cultural_evidence_status?: string;
+  cultural_evidence_count_30d?: number;
+  cultural_source_count_30d?: number;
+  cultural_acceleration_pct?: number | null;
+  cultural_mentions_7d?: number;
   prediction_engine?: {
     engine_status?: string;
     range_low_price?: number | null;
@@ -66,6 +72,7 @@ function SpeculationRow({ card, direction, index }: { card: Speculation; directi
         {card.status === "research" ? <p>Research lead only. {card.price_metric ? "Price metric: " + card.price_metric + "." : "A comparable current price has not yet been verified."} {card.quality_flags?.length ? "Quality checks: " + card.quality_flags.join(", ") + "." : ""}</p> : null}
         {card.news_catalysts?.[0] ? <a href={card.news_catalysts[0].url} target="_blank" rel="noreferrer">{card.news_catalysts[0].title} ↗</a> : null}
         <p>7-day move: {card.change_7d_pct == null ? "—" : (card.change_7d_pct > 0 ? "+" : "") + card.change_7d_pct.toFixed(1) + "%"} · 30-day move: {card.change_30d_pct == null ? "—" : (card.change_30d_pct > 0 ? "+" : "") + card.change_30d_pct.toFixed(1) + "%"}</p>
+        {card.cultural_attention_score != null ? <p>Community attention: {card.cultural_attention_score.toFixed(0)}/100 ({card.cultural_evidence_status || "limited"}; {card.cultural_source_count_30d || 0} sources, {card.cultural_evidence_count_30d || 0} observations in 30d). {card.cultural_acceleration_pct == null ? "Acceleration unavailable." : "7-day mention-rate acceleration: " + (card.cultural_acceleration_pct > 0 ? "+" : "") + card.cultural_acceleration_pct.toFixed(0) + "%."}</p> : <p>Community demand evidence: not yet available.</p>}
       </details>
     </div>
   </article>;
