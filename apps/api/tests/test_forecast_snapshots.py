@@ -38,7 +38,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         samples = (
             [{"score_pct": 80, "direction_correct": index < 18} for index in range(30)]
             + [{"score_pct": 40, "direction_correct": index < 18} for index in range(30)]
-            + [{"score_pct": 100, "direction_correct": True}]
+            + [{"score_pct": 0, "direction_correct": True}]
         )
         result = summarize_confidence_reliability(samples)
         self.assertEqual(result["status"], "diagnostic_only")
@@ -46,7 +46,7 @@ class ForecastSnapshotTests(unittest.TestCase):
         self.assertEqual(result["reliable_bin_count"], 2)
         self.assertEqual(result["expected_absolute_calibration_gap_pct"], 20.0)
         self.assertEqual(result["weighted_signed_calibration_gap_pct"], 0.0)
-        self.assertEqual(result["bins"][4]["sample_gate"], "insufficient_sample")
+        self.assertEqual(result["bins"][0]["sample_gate"], "insufficient_sample")
 
     def test_confidence_reliability_does_not_claim_calibration_without_samples(self):
         result = summarize_confidence_reliability([])
