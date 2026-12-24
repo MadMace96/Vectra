@@ -6,7 +6,8 @@ from app.market import MARKET_ANALYSIS_WINDOW_SIZE, MARKET_UNIVERSE_PAGES_PER_QU
 
 class MarketAnalysisWindowTests(unittest.TestCase):
     def test_daily_window_is_bounded_at_expanded_size(self):
-        result = market_analysis_window(12000, date(2026, 12, 24), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
+        first_day = date(2026, 12, 24) - timedelta(days=date(2026, 12, 24).toordinal() % 3)
+        result = market_analysis_window(12000, first_day, page_size=MARKET_ANALYSIS_WINDOW_SIZE)
         self.assertEqual(MARKET_ANALYSIS_WINDOW_SIZE, 5000)
         self.assertEqual(result["window_size"], 5000)
         self.assertEqual(result["window_count"], 3)
@@ -16,7 +17,7 @@ class MarketAnalysisWindowTests(unittest.TestCase):
         self.assertEqual(MARKET_UNIVERSE_PAGES_PER_QUERY, 5)
 
     def test_rotation_advances_without_overlapping_offsets(self):
-        first_day = date(2026, 12, 24)
+        first_day = date(2026, 12, 24) - timedelta(days=date(2026, 12, 24).toordinal() % 3)
         windows = [
             market_analysis_window(12000, first_day + timedelta(days=offset), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
             for offset in range(2)
