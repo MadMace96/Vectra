@@ -283,7 +283,7 @@ class BreakoutScoringTests(unittest.TestCase):
                 },
             })
         result = score_adoption_evidence(evidence, as_of)
-        self.assertEqual(result["adoption_evidence_status"], "verified_trend")
+        self.assertEqual(result["adoption_evidence_status"], "trend_available")
         self.assertEqual(result["adoption_snapshot_count"], 5)
         self.assertEqual(result["adoption_deck_count"], 120)
         self.assertEqual(result["adoption_inclusion_pct"], 12.0)
