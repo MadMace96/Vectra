@@ -28,7 +28,7 @@ class MarketAnalysisWindowTests(unittest.TestCase):
 
     def test_rotation_wraps_after_every_window_has_a_turn(self):
         total = 12000
-        first_day = date(2026, 12, 24)
+        first_day = date(2026, 12, 24) - timedelta(days=date(2026, 12, 24).toordinal() % 3)
         windows = [
             market_analysis_window(total, first_day + timedelta(days=offset), page_size=MARKET_ANALYSIS_WINDOW_SIZE)
             for offset in range(3)
