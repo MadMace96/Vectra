@@ -104,6 +104,29 @@ class CulturalSignalBatchIn(BaseModel):
     observations: list[CulturalSignalIn] = Field(min_length=1, max_length=100)
 
 
+class EdhrecAdoptionIn(BaseModel):
+    card_name: str = Field(min_length=1, max_length=300)
+    deck_count: int = Field(ge=0)
+    sampled_decks: int = Field(gt=0)
+    source_item_id: str = Field(min_length=1, max_length=180)
+    source_url: HttpUrl
+    observed_at: datetime
+
+    @model_validator(mode="after")
+    def validate_snapshot(self):
+        if self.observed_at.tzinfo is None:
+            raise ValueError("EDHREC snapshot timestamps must include a timezone.")
+        if self.deck_count > self.sampled_decks:
+            raise ValueError("deck_count cannot exceed sampled_decks.")
+        if self.source_url.scheme != "https":
+            raise ValueError("EDHREC source URLs must use HTTPS.")
+        return self
+
+
+class EdhrecAdoptionBatchIn(BaseModel):
+    observations: list[EdhrecAdoptionIn] = Field(min_length=1, max_length=100)
+
+
 def require_ingestion_token(x_vectra_token: str | None = Header(default=None, alias="X-Vectra-Token")) -> None:
     expected = os.getenv("VECTRA_API_TOKEN")
     if not expected:
@@ -819,6 +842,71 @@ def ingest_cultural_signals(
         "inserted": inserted,
         "updated": updated,
         "skipped_unknown_card": skipped,
+    }
+
+
+@router.post("/cultural-signals/ingest-edhrec", dependencies=[Depends(require_ingestion_token)])
+def ingest_edhrec_adoption(
+    payload: EdhrecAdoptionBatchIn,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Persist daily EDHREC inclusion snapshots against unambiguous Oracle profiles."""
+    inserted = updated = skipped_unknown = skipped_ambiguous = 0
+    for item in payload.observations:
+        matches = list(db.scalars(select(CardOracleProfile).where(
+            func.lower(CardOracleProfile.name) == item.card_name.strip().lower()
+        )).all())
+        if not matches:
+            skipped_unknown += 1
+            continue
+        if len(matches) != 1:
+            skipped_ambiguous += 1
+            continue
+        oracle = matches[0]
+        target_key = "oracle:" + oracle.oracle_id
+        row = db.scalar(select(CardCulturalSignal).where(
+            CardCulturalSignal.source == "EDHREC",
+            CardCulturalSignal.source_item_id == item.source_item_id,
+            CardCulturalSignal.target_key == target_key,
+        ))
+        metadata = {
+            "metric_type": "cumulative_deck_adoption",
+            "deck_count": item.deck_count,
+            "sampled_decks": item.sampled_decks,
+            "methodology": "sum of EDHREC card inclusion counts across sampled commander pages; cumulative snapshot, not new deck additions",
+        }
+        values = {
+            "scryfall_id": None,
+            "oracle_id": oracle.oracle_id,
+            "source": "EDHREC",
+            "source_item_id": item.source_item_id,
+            "target_key": target_key,
+            "source_url": str(item.source_url),
+            "category": "commander_adoption",
+            "theme_tags": [],
+            "headline": "EDHREC sampled Commander deck inclusion for " + oracle.name,
+            "published_at": item.observed_at,
+            "observed_at": item.observed_at,
+            "engagement_count": None,
+            "mention_count": None,
+            "sentiment": None,
+            "evidence_confidence": 0.7,
+            "metadata_json": metadata,
+        }
+        if row is None:
+            db.add(CardCulturalSignal(**values))
+            inserted += 1
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+            updated += 1
+    db.commit()
+    return {
+        "received": len(payload.observations),
+        "inserted": inserted,
+        "updated": updated,
+        "skipped_unknown_card": skipped_unknown,
+        "skipped_ambiguous_card": skipped_ambiguous,
     }
 
 
