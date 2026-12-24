@@ -15,7 +15,7 @@ Each candidate is composed from four independent inputs:
 
 - **Identity:** Oracle ID plus exact Scryfall printing ID, set code, collector number, finish, and optional Scryfall image URI.
 - **Adoption:** distinct decklist counts in equal-length current and prior windows, number of independent builders, sample size, provider, and observation timestamp. Card copies are not deck adoption.
-- **Market:** same-printing start/current prices, finish, price basis, observation count and freshness. Cheapest credible NM nonfoil is a separate spot quote and is never substituted into same-printing history.
+- **Market:** same-printing start/current prices, finish, price basis, observation count and freshness. Cheapest credible NM nonfoil is a separate spot quote and is never substituted into same-printing history. Its seven-day and current values retain their own printing IDs; a change in the cheapest available printing is explicitly flagged.
 - **Catalysts and supply:** source URL, published time, Vectra first-seen time, catalyst type, and reprint/product risk.
 
 A catalyst is eligible for an as-of thesis only if Vectra's first-seen timestamp is at or before the cutoff. A publication date by itself does not prove Vectra knew about it.
