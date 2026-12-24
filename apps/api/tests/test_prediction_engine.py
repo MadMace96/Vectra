@@ -26,7 +26,16 @@ class AdaptivePredictionEngineTests(unittest.TestCase):
         self.assertLessEqual(result["range_low_price"], result["range_high_price"])
         self.assertEqual(set(result["ensemble_weights"]), {"trend", "reversion", "flat"})
         self.assertAlmostEqual(sum(result["ensemble_weights"].values()), 1.0, places=2)
-        self.assertGreaterEqual(result["interval_calibration_samples"], 3)
+        self.assertGreaterEqual(result["interval_calibration_samples"], 5)
+        holdout = result["holdout_evaluation"]
+        self.assertEqual(holdout["adaptive_ensemble"]["sample_count"], result["interval_calibration_samples"])
+        self.assertIn("false_positive_rate_pct", holdout["adaptive_ensemble"])
+        self.assertIn("missed_opportunity_rate_pct", holdout["adaptive_ensemble"])
+        self.assertIn("beats_flat_baseline", holdout["adaptive_ensemble"])
+        self.assertIn("trend", holdout)
+        self.assertIn("reversion", holdout)
+        self.assertIn("flat", holdout)
+        self.assertIn("untouched later chronological outcomes", result["holdout_evaluation_note"])
 
     def test_two_hundred_forty_day_history_can_supply_fit_and_holdout_samples(self):
         rows = _series(days=247)
