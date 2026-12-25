@@ -28,6 +28,8 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
+from app.historical_audit import attach_catalyst_evidence, attach_market_driver_evidence, detect_historical_price_moves, summarize_historical_moves
+from app.market_driver_models import CardMarketDriverObservation
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1524,6 +1526,198 @@ def evaluate_market_model(
     if include_breakout_backtest:
         summary["breakout_backtest"] = summarize_breakout_backtests(breakout_evaluations, len(tracked))
     return summary
+
+
+
+@router.get("/historical-audit")
+def get_historical_market_move_audit(
+    days: int = Query(default=365, ge=30, le=730),
+    limit: int = Query(default=500, ge=1, le=2000),
+    window_days: int = Query(default=7, ge=3, le=30),
+    min_move_pct: float = Query(default=30.0, ge=10.0, le=500.0),
+    min_start_price: float = Query(default=0.25, ge=0.0, le=10000.0),
+    max_events: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Read-only retrospective scan for large TCGplayer price moves and cautious catalyst leads."""
+    as_of = utc_now().date()
+    cutoff = as_of - timedelta(days=days - 1)
+    tracked_query = (
+        select(TrackedPrinting)
+        .where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "market")
+        .order_by(TrackedPrinting.last_seen_at.desc(), TrackedPrinting.scryfall_id.asc())
+        .limit(limit)
+    )
+    total_active_market_printings = int(db.scalar(
+        select(func.count()).select_from(TrackedPrinting).where(
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "market",
+        )
+    ) or 0)
+    tracked = list(db.scalars(tracked_query).all())
+    printing_ids = [item.scryfall_id for item in tracked]
+    tracked_by_id = {item.scryfall_id: item for item in tracked}
+    series_by_printing: dict[str, dict[str, Any]] = {}
+    price_points_loaded = 0
+    if printing_ids:
+        price_rows = db.scalars(
+            select(ExternalPriceObservation)
+            .where(
+                ExternalPriceObservation.scryfall_id.in_(printing_ids),
+                ExternalPriceObservation.vendor == "tcgplayer",
+                ExternalPriceObservation.price_type == "retail",
+                ExternalPriceObservation.currency == "USD",
+                ExternalPriceObservation.finish.in_(("normal", "nonfoil", "non-foil", "foil", "etched")),
+                ExternalPriceObservation.observed_on >= cutoff,
+                ExternalPriceObservation.observed_on <= as_of,
+                ExternalPriceObservation.raw_price > 0,
+            )
+            .order_by(
+                ExternalPriceObservation.scryfall_id.asc(),
+                ExternalPriceObservation.observed_on.asc(),
+                ExternalPriceObservation.finish.asc(),
+            )
+            .execution_options(yield_per=1000)
+        )
+        for row in price_rows:
+            canonical_finish = "normal" if row.finish in ("normal", "nonfoil", "non-foil") else row.finish
+            series_key = f"{row.scryfall_id}:{canonical_finish}"
+            printing = tracked_by_id[row.scryfall_id]
+            series = series_by_printing.setdefault(series_key, {
+                "printing_id": row.scryfall_id,
+                "name": printing.name,
+                "set_code": printing.set_code,
+                "finish": canonical_finish,
+                "points": [],
+            })
+            series["points"].append({
+                "date": row.observed_on,
+                "price": row.raw_price,
+                "finish": row.finish,
+                "provider": row.provider,
+            })
+            price_points_loaded += 1
+
+    moves = detect_historical_price_moves(
+        series_by_printing,
+        cutoff=cutoff,
+        as_of=as_of,
+        window_days=window_days,
+        min_move_pct=min_move_pct,
+        min_start_price=min_start_price,
+        max_events=max_events,
+    )
+    news_events = list(db.scalars(
+        select(NewsEvent)
+        .where(
+            or_(
+                NewsEvent.first_seen_at >= datetime.combine(cutoff - timedelta(days=14), datetime.min.time(), tzinfo=timezone.utc),
+                NewsEvent.published_at >= datetime.combine(cutoff - timedelta(days=14), datetime.min.time(), tzinfo=timezone.utc),
+            )
+        )
+        .order_by(NewsEvent.first_seen_at.desc())
+        .limit(5000)
+    ).all())
+    news_payload = [{
+        "url": event.url,
+        "title": event.title,
+        "source": event.source,
+        "category": event.category,
+        "published_at": event.published_at,
+        "first_seen_at": event.first_seen_at,
+        "matched_printings": event.matched_printings if isinstance(event.matched_printings, list) else [],
+    } for event in news_events]
+    enriched = attach_catalyst_evidence(moves, news_payload)
+    driver_rows = list(db.scalars(
+        select(CardMarketDriverObservation)
+        .where(
+            CardMarketDriverObservation.scryfall_id.in_(printing_ids),
+            CardMarketDriverObservation.observed_at >= datetime.combine(cutoff - timedelta(days=14), datetime.min.time(), tzinfo=timezone.utc),
+            CardMarketDriverObservation.observed_at <= datetime.combine(as_of, datetime.max.time(), tzinfo=timezone.utc),
+        )
+        .order_by(CardMarketDriverObservation.observed_at.desc())
+        .limit(20000)
+    ).all()) if printing_ids else []
+    driver_payload = [{
+        "scryfall_id": row.scryfall_id,
+        "dimension": row.dimension,
+        "signal_type": row.signal_type,
+        "provider": row.provider,
+        "metric_name": row.metric_name,
+        "metric_value": float(row.metric_value) if row.metric_value is not None else None,
+        "metric_unit": row.metric_unit,
+        "normalized_score": float(row.normalized_score) if row.normalized_score is not None else None,
+        "confidence": float(row.confidence) if row.confidence is not None else None,
+        "observed_at": row.observed_at,
+        "retrieved_at": row.retrieved_at,
+        "source_url": row.source_url,
+        "metadata_json": row.metadata_json if isinstance(row.metadata_json, dict) else {},
+    } for row in driver_rows]
+    enriched = attach_market_driver_evidence(enriched, driver_payload)
+    report = summarize_historical_moves(
+        enriched,
+        printings_checked=len(tracked),
+        price_points_loaded=price_points_loaded,
+        cutoff=cutoff,
+        as_of=as_of,
+        window_days=window_days,
+        min_move_pct=min_move_pct,
+    )
+    all_observation_dates = [
+        point["date"]
+        for item in series_by_printing.values()
+        for point in item["points"]
+    ]
+    unique_history_dates = {
+        series_key: sorted({point["date"] for point in item["points"]})
+        for series_key, item in series_by_printing.items()
+    }
+    series_spans = {
+        series_key: (dates[-1] - dates[0]).days
+        for series_key, dates in unique_history_dates.items()
+        if len(dates) >= 2
+    }
+    printing_spans: dict[str, int] = {}
+    for series_key, span in series_spans.items():
+        printing_id = str(series_by_printing[series_key]["printing_id"])
+        printing_spans[printing_id] = max(printing_spans.get(printing_id, 0), span)
+    history_spans = list(printing_spans.values())
+    printings_with_history = len(printing_spans)
+    printings_with_history_by_finish = {
+        finish: len({
+            str(item["printing_id"])
+            for series_key, item in series_by_printing.items()
+            if item.get("finish") == finish and series_key in series_spans
+        })
+        for finish in ("normal", "foil", "etched")
+    }
+    report.update({
+        "universe_scope": "active tracked market printings only",
+        "total_active_market_printings": total_active_market_printings,
+        "requested_printing_limit": limit,
+        "sampled_market_universe_pct": round(len(tracked) / total_active_market_printings * 100, 1) if total_active_market_printings else 100.0,
+        "printings_with_price_history": printings_with_history,
+        "printings_without_usable_history": max(0, len(tracked) - printings_with_history),
+        "printings_with_price_history_by_finish": printings_with_history_by_finish,
+        "price_series_with_history": len(series_spans),
+        "price_series_with_90d_history_span": sum(1 for span in series_spans.values() if span >= 90),
+        "price_series_with_180d_history_span": sum(1 for span in series_spans.values() if span >= 180),
+        "price_series_with_365d_history_span": sum(1 for span in series_spans.values() if span >= 365),
+        "printings_with_90d_history_span": sum(1 for span in history_spans if span >= 90),
+        "printings_with_180d_history_span": sum(1 for span in history_spans if span >= 180),
+        "printings_with_365d_history_span": sum(1 for span in history_spans if span >= 365),
+        "earliest_price_observation": min(all_observation_dates).isoformat() if all_observation_dates else None,
+        "latest_price_observation": max(all_observation_dates).isoformat() if all_observation_dates else None,
+        "news_events_checked": len(news_events),
+        "market_driver_observations_checked": len(driver_rows),
+        "known_driver_matches": sum(1 for item in enriched if item.get("driver_evidence_status") == "known_before_move"),
+        "retrospective_driver_matches": sum(1 for item in enriched if item.get("driver_evidence_status") == "retrospective_leads_only"),
+        "no_archived_driver_match": sum(1 for item in enriched if item.get("driver_evidence_status") == "no_archived_driver_match"),
+        "price_source_policy": "TCGplayer USD retail historical series for normal/nonfoil, foil, and etched finishes; each finish is analyzed separately.",
+        "event_list_note": "The event list and spike/dip counts are capped by max_events and represent the largest returned moves, not a census of every movement.",
+        "events": enriched,
+    })
+    return report
 
 
 def load_catalyst_category_priors(db: Session, min_samples: int = 5) -> dict[str, dict[str, float]]:
