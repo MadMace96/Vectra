@@ -1,4 +1,5 @@
 from app.commander_synergy import (
+    discover_commander_synergy_candidates,
     extract_candidate_roles,
     extract_commander_mechanics,
     score_commander_synergy,
@@ -75,3 +76,40 @@ def test_mechanics_and_candidate_roles_are_explainable():
     candidate = {"type_line": "Artifact", "oracle_text": "Whenever an artifact enters the battlefield, draw a card.", "color_identity": []}
     assert "sacrifice" in extract_commander_mechanics(commander)
     assert "artifact_payoff" in extract_candidate_roles(candidate)
+
+
+
+def test_market_discovery_returns_only_old_accessible_ordinary_printings():
+    commander = {
+        "name": "New Type-and-Graveyard Commander",
+        "oracle_id": "new-commander",
+        "type_line": "Legendary Creature — Avatar",
+        "oracle_text": "Lands you control are every land type. Whenever a card is put into your graveyard, create a token.",
+        "color_identity": ["B", "G", "U"],
+    }
+    candidate_card = {
+        "name": "Old Gate Graveyard Card",
+        "oracle_id": "old-card",
+        "type_line": "Enchantment",
+        "oracle_text": "For each card in your graveyard, get a benefit. Gates you control have an additional ability.",
+        "color_identity": [],
+    }
+    base_signal = {
+        "status": "forecast",
+        "printing_id": "old-printing",
+        "name": "Old Gate Graveyard Card",
+        "latest_price": 1.25,
+        "price_finish": "normal",
+        "market_segment": "ordinary",
+        "change_7d_pct": 0.0,
+    }
+    rows = [
+        {"signal": base_signal, "card": candidate_card, "released_at": "2012-01-01", "is_older_than_one_year": True},
+        {"signal": {**base_signal, "printing_id": "foil", "price_finish": "foil"}, "card": candidate_card, "released_at": "2012-01-01", "is_older_than_one_year": True},
+        {"signal": {**base_signal, "printing_id": "premium", "market_segment": "premium_collector"}, "card": candidate_card, "released_at": "2012-01-01", "is_older_than_one_year": True},
+        {"signal": {**base_signal, "printing_id": "expensive", "latest_price": 35.0}, "card": candidate_card, "released_at": "2012-01-01", "is_older_than_one_year": True},
+    ]
+    results = discover_commander_synergy_candidates([commander], rows, "2026-12-25T12:00:00+00:00")
+    assert len(results) == 1
+    assert results[0]["printing_id"] == "old-printing"
+    assert results[0]["commander_synergy"]["score"] >= 50
