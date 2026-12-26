@@ -5,6 +5,7 @@ IDs are never persisted; a one-way per-deck key is used for idempotent updates.
 All records retain provider event time and retrieval time to support as-of
 analysis and prevent future-data leakage.
 """
+import asyncio
 import hashlib
 import os
 import re
@@ -91,7 +92,7 @@ def parse_deck_cards(deck_obj: Any = None, decklist: Any = None) -> list[dict[st
     return list(found.values())
 
 
-def _event_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _event_payload(payload: dict[str, Any], provider: str = "topdeck") -> tuple[dict[str, Any], list[dict[str, Any]]]:
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     event_id = data.get("TID") or data.get("tid")
     if not event_id:
@@ -111,22 +112,22 @@ def _event_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], list[dict[s
         "game": str(data.get("game") or "Magic: The Gathering")[:80],
         "format": str(data.get("format") or "Unknown")[:60],
         "started_at": started_at,
-        "participant_count": _positive_count(data.get("participantCount") or data.get("participants") or data.get("registeredCount")),
+        "participant_count": _positive_count(data.get("participantCount") or data.get("participants") or data.get("registeredCount") or data.get("players")),
         "top_cut_size": _positive_count(data.get("topCut")),
-        "source_url": f"https://topdeck.gg/event/{event_id}",
+        "source_url": (str(data.get("bracketUrl") or f"https://api.spicerack.gg/api/export-decklists/?event_id={event_id}") if provider == "spicerack" else f"https://topdeck.gg/event/{event_id}"),
     }
     return event, standings
 
 
-def import_topdeck_event(db: Session, payload: dict[str, Any]) -> dict[str, int]:
-    event_data, standings = _event_payload(payload)
+def import_topdeck_event(db: Session, payload: dict[str, Any], provider: str = "topdeck") -> dict[str, int]:
+    event_data, standings = _event_payload(payload, provider=provider)
     event = db.scalar(select(CompetitiveEvent).where(
-        CompetitiveEvent.provider == "topdeck",
+        CompetitiveEvent.provider == provider,
         CompetitiveEvent.provider_event_id == event_data["provider_event_id"],
     ))
     now = utc_now()
     if event is None:
-        event = CompetitiveEvent(provider="topdeck", retrieved_at=now, **event_data)
+        event = CompetitiveEvent(provider=provider, retrieved_at=now, **event_data)
         db.add(event)
         db.flush()
     else:
@@ -141,7 +142,7 @@ def import_topdeck_event(db: Session, payload: dict[str, Any]) -> dict[str, int]
         if not isinstance(row, dict):
             continue
         structured = row.get("deckObj")
-        decklist = row.get("decklist")
+        decklist = row.get("decklist") or row.get("decklist_text")
         cards = parse_deck_cards(structured, decklist)
         if not cards:
             continue
@@ -246,6 +247,66 @@ async def sync_topdeck(
     }
 
 
+
+SPICERACK_API = "https://api.spicerack.gg/api/export-decklists/"
+SPICERACK_FORMATS = ("Standard", "Pioneer", "Modern", "Legacy", "Pauper")
+
+
+@router.post("/sync/spicerack", dependencies=[Depends(require_competitive_token)])
+async def sync_spicerack(days: int = Query(default=14, ge=1, le=90), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Collect documented public Spicerack tournament decklists across constructed formats."""
+    imported = {"events": 0, "decks": 0, "card_rows": 0}
+    format_results: dict[str, dict[str, int]] = {}
+    skipped_by_format: dict[str, int] = {}
+    async with httpx.AsyncClient(timeout=45, headers={"Accept": "application/json", "User-Agent": "Vectra-MTG-Market-Research/1.0"}) as client:
+        for index, label in enumerate(SPICERACK_FORMATS):
+            if index:
+                await asyncio.sleep(1.1)  # keep public-source polling conservative
+            try:
+                response = await client.get(SPICERACK_API, params={"num_days": days, "event_format": label, "decklist_as_text": "true"})
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, list):
+                    raise ValueError("Spicerack response was not a JSON array")
+            except httpx.HTTPStatusError as exc:
+                raise HTTPException(status_code=502, detail=f"Spicerack returned HTTP {exc.response.status_code} for {label}.") from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise HTTPException(status_code=502, detail=f"Unable to retrieve Spicerack {label} decklists.") from exc
+            counts = {"events": 0, "decks": 0, "card_rows": 0}
+            skipped = 0
+            for event in payload:
+                if not isinstance(event, dict):
+                    skipped += 1
+                    continue
+                normalized = {
+                    "TID": event.get("TID"), "tournamentName": event.get("tournamentName"),
+                    "format": label, "game": "Magic: The Gathering", "players": event.get("players"),
+                    "startDate": event.get("startDate"), "topCut": event.get("topCut"),
+                    "standings": [
+                        {"standing": index + 1, "wins": _positive_count(row.get("winsSwiss")) + _positive_count(row.get("winsBracket")),
+                         "losses": _positive_count(row.get("lossesSwiss")) + _positive_count(row.get("lossesBracket")),
+                         "draws": _positive_count(row.get("draws")), "decklist_text": row.get("decklist_text") or row.get("decklist")}
+                        for index, row in enumerate(event.get("standings", [])) if isinstance(row, dict)
+                    ],
+                }
+                try:
+                    result = import_topdeck_event(db, normalized, provider="spicerack")
+                    for key in counts:
+                        counts[key] += result[key]
+                except (ValueError, TypeError, OverflowError):
+                    db.rollback()
+                    skipped += 1
+            format_results[label] = counts
+            skipped_by_format[label] = skipped
+            for key in imported:
+                imported[key] += counts[key]
+    return {
+        "status": "completed", "provider": {"name": "Spicerack", "url": "https://docs.spicerack.gg/api-reference/public-decklist-database"},
+        "lookback_days": days, "formats": format_results, "skipped_events_by_format": skipped_by_format,
+        **imported,
+        "coverage_note": "Public decklists from participating stores/events, not all tournament entrants or total format play. Missing decklists are not zero adoption.",
+    }
+
 @router.get("/cards")
 def competitive_card_adoption(
     format: str = Query(min_length=2, max_length=60),
@@ -270,15 +331,24 @@ def competitive_card_adoption(
         )
         .join(CompetitiveDeck, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
         .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
-        .where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
         .group_by(CompetitiveDeckCard.card_name, CompetitiveDeckCard.card_name_key)
         .order_by(func.count(func.distinct(CompetitiveDeck.id)).desc(), func.sum(CompetitiveDeckCard.quantity).desc())
         .limit(limit)
     ).all()
     total_decks = int(db.scalar(
-        select(func.count(CompetitiveDeck.id))
+        select(func.count(func.distinct(CompetitiveDeck.id)))
+        .join(CompetitiveDeckCard, CompetitiveDeckCard.deck_id == CompetitiveDeck.id)
         .join(CompetitiveEvent, CompetitiveDeck.event_id == CompetitiveEvent.id)
-        .where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
+        .where(
+            CompetitiveDeckCard.board == "mainboard",
+            CompetitiveEvent.format == format,
+            CompetitiveEvent.started_at >= cutoff,
+        )
     ) or 0)
     events = int(db.scalar(
         select(func.count(CompetitiveEvent.id)).where(CompetitiveEvent.format == format, CompetitiveEvent.started_at >= cutoff)
@@ -297,8 +367,8 @@ def competitive_card_adoption(
             "top_cut_decks": int(row.top_cut_decks or 0),
             "top_cut_share_pct": round(int(row.top_cut_decks or 0) / int(row.deck_count or 1) * 100, 2) if row.deck_count else None,
         } for row in rows],
-        "methodology": "Adoption is the share of imported decklists containing a card in the selected format and window. It is not the share of all tournament entrants unless all entrants submitted public decklists. Top-cut share is descriptive and not a causal win-rate estimate.",
-        "source": TOPDECK_CREDIT,
+        "methodology": "Adoption is the share of imported mainboard decklists containing a card in the selected format and window; sideboards are excluded. It is not the share of all tournament entrants unless all entrants submitted public decklists. Top-cut share is descriptive and not a causal win-rate estimate.",
+        "sources": [TOPDECK_CREDIT, {"name": "Spicerack", "url": "https://docs.spicerack.gg/api-reference/public-decklist-database"}],
     }
 
 
