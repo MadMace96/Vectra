@@ -18,6 +18,28 @@ type Speculation = {
   projected_price?: number | null;
   projected_change_pct?: number | null;
   confidence_pct?: number | null;
+  cultural_attention_score?: number | null;
+  cultural_evidence_status?: string;
+  cultural_evidence_count_30d?: number;
+  cultural_source_count_30d?: number;
+  cultural_acceleration_pct?: number | null;
+  cultural_mentions_7d?: number;
+  adoption_evidence_status?: string;
+  adoption_snapshot_count?: number;
+  adoption_deck_count?: number | null;
+  adoption_sampled_decks?: number | null;
+  adoption_sampled_commander_count?: number | null;
+  adoption_inclusion_pct?: number | null;
+  adoption_change_7d_pct?: number | null;
+  adoption_change_30d_pct?: number | null;
+  adoption_change_30d_pp?: number | null;
+  prediction_engine?: {
+    engine_status?: string;
+    range_low_price?: number | null;
+    range_high_price?: number | null;
+    training_samples?: number;
+    probability_calibrated?: boolean;
+  };
   change_7d_pct?: number | null;
   change_30d_pct?: number | null;
   opportunity_direction?: "upside" | "downside" | "watch";
@@ -52,6 +74,7 @@ function SpeculationRow({ card, direction, index, onOpen }: { card: Speculation;
       <div className="spec-prices">
         <span>Now <b>{money(card.latest_price)}</b></span>
         <span>30d estimate <b>{card.status === "research" ? "Not forecast yet" : money(card.projected_price)}</b></span>
+        {card.status !== "research" && card.prediction_engine?.engine_status === "active" ? <span>30d range <b>{money(card.prediction_engine.range_low_price)}–{money(card.prediction_engine.range_high_price)}</b></span> : null}
       </div>
       <details className="spec-thesis">
         <summary>Why it's on the list</summary>
@@ -59,6 +82,8 @@ function SpeculationRow({ card, direction, index, onOpen }: { card: Speculation;
         {card.status === "research" ? <p>Research lead only. {card.price_metric ? "Price metric: " + card.price_metric + "." : "A comparable current price has not yet been verified."} {card.quality_flags?.length ? "Quality checks: " + card.quality_flags.join(", ") + "." : ""}</p> : null}
         {card.news_catalysts?.[0] ? <a href={card.news_catalysts[0].url} target="_blank" rel="noreferrer">{card.news_catalysts[0].title} ↗</a> : null}
         <p>7-day move: {card.change_7d_pct == null ? "—" : (card.change_7d_pct > 0 ? "+" : "") + card.change_7d_pct.toFixed(1) + "%"} · 30-day move: {card.change_30d_pct == null ? "—" : (card.change_30d_pct > 0 ? "+" : "") + card.change_30d_pct.toFixed(1) + "%"}</p>
+        {card.cultural_attention_score != null ? <p>Community attention: {card.cultural_attention_score.toFixed(0)}/100 ({card.cultural_evidence_status || "limited"}; {card.cultural_source_count_30d || 0} sources, {card.cultural_evidence_count_30d || 0} observations in 30d). {card.cultural_acceleration_pct == null ? "Acceleration unavailable." : "7-day mention-rate acceleration: " + (card.cultural_acceleration_pct > 0 ? "+" : "") + card.cultural_acceleration_pct.toFixed(0) + "%."}</p> : <p>Community demand evidence: not yet available.</p>}
+        {card.adoption_evidence_status && card.adoption_evidence_status !== "unavailable" ? <p>EDHREC sampled top-list inclusion: {card.adoption_inclusion_pct == null ? "—" : card.adoption_inclusion_pct.toFixed(2) + "%"} across {card.adoption_sampled_commander_count ?? "—"} commander pages and {card.adoption_sampled_decks ?? "—"} sampled decks. {card.adoption_change_7d_pct == null ? "Trend is still building." : "7-day change: " + (card.adoption_change_7d_pct > 0 ? "+" : "") + card.adoption_change_7d_pct.toFixed(1) + "%."} {card.adoption_change_30d_pct == null ? "" : "30-day change: " + (card.adoption_change_30d_pct > 0 ? "+" : "") + card.adoption_change_30d_pct.toFixed(1) + "% (" + (card.adoption_change_30d_pp! > 0 ? "+" : "") + card.adoption_change_30d_pp!.toFixed(2) + " percentage points)."} This is sampled top-list coverage, not total EDHREC adoption.</p> : <p>EDHREC adoption history: awaiting its first snapshots.</p>}
       </details>
     </div>
   </article>;

@@ -84,7 +84,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         self.assertEqual(result["breakout_backtest"]["candidate_observations"], 2)
         self.assertEqual(result["breakout_backtest"]["horizons"]["90"]["evaluated"], 1)
 
-    def test_signal_builder_keeps_ninety_day_anchor_and_staleness_buffer(self):
+    def test_signal_builder_keeps_walk_forward_history_and_staleness_buffer(self):
         captured = {}
 
         def fake_history(db, printing_ids, cutoff):
@@ -98,7 +98,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
             payload = build_market_signals_payload(self.session, days=90)
 
         today = datetime.now(timezone.utc).date()
-        self.assertEqual((today - captured["cutoff"]).days, 97)
+        self.assertEqual((today - captured["cutoff"]).days, 247)
         self.assertEqual(captured["printing_ids"], ["printing-b"])
         self.assertEqual(payload["market_universe"], 1)
         self.assertEqual(payload["user_tracked"], 1)

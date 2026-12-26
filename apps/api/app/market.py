@@ -16,7 +16,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 from sqlalchemy import and_, case, func, inspect, or_, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -25,9 +25,10 @@ from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_adoption_evidence, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
+from app.prediction_engine import adaptive_walk_forward_forecast, shift_empirical_interval
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -56,7 +57,7 @@ MARKET_UNIVERSE_QUERIES = (
 MARKET_UNIVERSE_PAGES_PER_QUERY = 4
 RECENT_RELEASE_LOOKBACK_DAYS = 365
 MARKET_ANALYSIS_WINDOW_SIZE = 2000
-MARKET_FORECAST_MODEL_VERSION = "momentum-trend-volatility-news-v7"
+MARKET_FORECAST_MODEL_VERSION = "adaptive-walk-forward-news-v1"
 
 
 class TrackPrinting(BaseModel):
@@ -68,6 +69,78 @@ class TrackPrinting(BaseModel):
 
 class TrackRequest(BaseModel):
     printings: list[TrackPrinting] = Field(min_length=1, max_length=500)
+
+
+class CulturalSignalIn(BaseModel):
+    scryfall_id: str | None = Field(default=None, max_length=36)
+    oracle_id: str | None = Field(default=None, max_length=36)
+    source: str = Field(min_length=1, max_length=80)
+    source_item_id: str = Field(min_length=1, max_length=180)
+    source_url: HttpUrl
+    category: str = Field(min_length=1, max_length=50)
+    theme_tags: list[str] = Field(default_factory=list, max_length=30)
+    headline: str = Field(min_length=1, max_length=500)
+    published_at: datetime | None = None
+    observed_at: datetime
+    engagement_count: int | None = Field(default=None, ge=0)
+    mention_count: int | None = Field(default=None, ge=0)
+    sentiment: float | None = Field(default=None, ge=-1, le=1)
+    evidence_confidence: float = Field(default=0.5, ge=0, le=1)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_target_and_timestamps(self):
+        if bool(self.scryfall_id) == bool(self.oracle_id):
+            raise ValueError("Provide exactly one exact printing ID or Oracle ID.")
+        for value in (self.published_at, self.observed_at):
+            if value is not None and value.tzinfo is None:
+                raise ValueError("Cultural signal timestamps must include a timezone.")
+        if not self.source_url.scheme == "https":
+            raise ValueError("Cultural signal source URLs must use HTTPS.")
+        return self
+
+
+class CulturalSignalBatchIn(BaseModel):
+    observations: list[CulturalSignalIn] = Field(min_length=1, max_length=100)
+
+
+class EdhrecAdoptionIn(BaseModel):
+    card_name: str = Field(min_length=1, max_length=300)
+    deck_count: int = Field(ge=0)
+    sampled_decks: int = Field(gt=0)
+    source_item_id: str = Field(min_length=1, max_length=180)
+    source_url: HttpUrl
+    observed_at: datetime
+    sampled_commander_count: int = Field(default=1, ge=1, le=100)
+    sample_cohort_hash: str = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_snapshot(self):
+        if self.observed_at.tzinfo is None:
+            raise ValueError("EDHREC snapshot timestamps must include a timezone.")
+        if self.deck_count > self.sampled_decks:
+            raise ValueError("deck_count cannot exceed sampled_decks.")
+        if self.source_url.scheme != "https":
+            raise ValueError("EDHREC source URLs must use HTTPS.")
+        return self
+
+
+class EdhrecAdoptionBatchIn(BaseModel):
+    observations: list[EdhrecAdoptionIn] = Field(min_length=1, max_length=2500)
+
+    @model_validator(mode="after")
+    def validate_single_daily_batch(self):
+        if len({item.source_item_id for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must contain one daily source_item_id.")
+        if len({item.observed_at for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one observed_at timestamp.")
+        if len({item.sampled_decks for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one sampled_decks denominator.")
+        if len({item.sampled_commander_count for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one sampled commander count.")
+        if len({item.sample_cohort_hash for item in self.observations}) != 1:
+            raise ValueError("An EDHREC batch must share one Commander sample cohort.")
+        return self
 
 
 def require_ingestion_token(x_vectra_token: str | None = Header(default=None, alias="X-Vectra-Token")) -> None:
@@ -628,6 +701,13 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     snapshot_rows = int(db.scalar(select(func.count()).select_from(ForecastSnapshot)) or 0)
     research_events = int(db.scalar(select(func.count()).select_from(NewsEvent)) or 0)
     latest_research_seen_at = db.scalar(select(func.max(NewsEvent.first_seen_at)))
+    cultural_observations = int(db.scalar(select(func.count()).select_from(CardCulturalSignal)) or 0)
+    edhrec_observations = int(db.scalar(
+        select(func.count()).select_from(CardCulturalSignal).where(CardCulturalSignal.source == "EDHREC")
+    ) or 0)
+    latest_edhrec_observed_at = db.scalar(
+        select(func.max(CardCulturalSignal.observed_at)).where(CardCulturalSignal.source == "EDHREC")
+    )
     oracle_profiles = int(db.scalar(select(func.count()).select_from(CardOracleProfile)) or 0)
     fresh_oracle_profiles = int(db.scalar(
         select(func.count()).select_from(CardOracleProfile)
@@ -709,6 +789,12 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "fresh_oracle_profiles": fresh_oracle_profiles,
                 "freshness_window_days": 30,
             },
+            "cultural_demand": {
+                "observations": cultural_observations,
+                "edhrec_snapshots": edhrec_observations,
+                "latest_edhrec_observed_at": latest_edhrec_observed_at.isoformat() if latest_edhrec_observed_at else None,
+                "edhrec_source_note": "Unofficial EDHREC frontend JSON; sampled top Commander lists only.",
+            },
             "historical_prices": {
                 "latest_tcgplayer_usd_retail_observed_on": latest_external_observed_on.isoformat() if latest_external_observed_on else None,
                 "latest_tcgplayer_usd_retail_captured_at": latest_external_captured_at.isoformat() if latest_external_captured_at else None,
@@ -727,6 +813,179 @@ def market_status(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "total_snapshot_rows": snapshot_rows,
             },
         },
+    }
+
+
+@router.post("/cultural-signals/ingest", dependencies=[Depends(require_ingestion_token)])
+def ingest_cultural_signals(
+    payload: CulturalSignalBatchIn,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Idempotently ingest sourced attention/adoption observations; never infer price direction here."""
+    inserted = updated = skipped = 0
+    for item in payload.observations:
+        if item.scryfall_id:
+            if db.get(TrackedPrinting, item.scryfall_id) is None:
+                skipped += 1
+                continue
+            target_key = "printing:" + item.scryfall_id
+        else:
+            if db.get(CardOracleProfile, item.oracle_id) is None:
+                skipped += 1
+                continue
+            target_key = "oracle:" + str(item.oracle_id)
+
+        row = db.scalar(select(CardCulturalSignal).where(
+            CardCulturalSignal.source == item.source.strip(),
+            CardCulturalSignal.source_item_id == item.source_item_id.strip(),
+            CardCulturalSignal.target_key == target_key,
+        ))
+        values = {
+            "scryfall_id": item.scryfall_id,
+            "oracle_id": item.oracle_id,
+            "source": item.source.strip(),
+            "source_item_id": item.source_item_id.strip(),
+            "target_key": target_key,
+            "source_url": str(item.source_url),
+            "category": item.category.strip().lower(),
+            "theme_tags": list(dict.fromkeys(tag.strip().lower() for tag in item.theme_tags if tag.strip()))[:30],
+            "headline": item.headline.strip(),
+            "published_at": item.published_at,
+            "observed_at": item.observed_at,
+            "engagement_count": item.engagement_count,
+            "mention_count": item.mention_count,
+            "sentiment": item.sentiment,
+            "evidence_confidence": item.evidence_confidence,
+            "metadata_json": item.metadata_json,
+        }
+        if row is None:
+            db.add(CardCulturalSignal(**values))
+            inserted += 1
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+            updated += 1
+    db.commit()
+    return {
+        "received": len(payload.observations),
+        "inserted": inserted,
+        "updated": updated,
+        "skipped_unknown_card": skipped,
+    }
+
+
+@router.post("/cultural-signals/ingest-edhrec", dependencies=[Depends(require_ingestion_token)])
+def ingest_edhrec_adoption(
+    payload: EdhrecAdoptionBatchIn,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Persist a complete daily EDHREC top-list sample against unambiguous Oracle profiles."""
+    source_item_id = payload.observations[0].source_item_id
+    observed_at = payload.observations[0].observed_at
+    sampled_decks = payload.observations[0].sampled_decks
+    sampled_commanders = payload.observations[0].sampled_commander_count
+    sample_cohort_hash = payload.observations[0].sample_cohort_hash
+    source_url = str(payload.observations[0].source_url)
+    names = {item.card_name.strip().lower() for item in payload.observations}
+    known_oracle_ids = set(db.scalars(
+        select(CardCulturalSignal.oracle_id).where(
+            CardCulturalSignal.source == "EDHREC",
+            CardCulturalSignal.oracle_id.is_not(None),
+        ).distinct()
+    ).all())
+    profiles = list(db.scalars(select(CardOracleProfile).where(
+        or_(
+            func.lower(CardOracleProfile.name).in_(names),
+            CardOracleProfile.oracle_id.in_(known_oracle_ids) if known_oracle_ids else False,
+        )
+    )).all())
+    profiles_by_name: dict[str, list[CardOracleProfile]] = {}
+    profiles_by_id = {profile.oracle_id: profile for profile in profiles}
+    for profile in profiles:
+        profiles_by_name.setdefault(profile.name.casefold(), []).append(profile)
+
+    existing_rows = list(db.scalars(select(CardCulturalSignal).where(
+        CardCulturalSignal.source == "EDHREC",
+        CardCulturalSignal.source_item_id == source_item_id,
+    )).all())
+    existing_by_target = {row.target_key: row for row in existing_rows}
+    seen_oracle_ids: set[str] = set()
+    ambiguous_oracle_ids: set[str] = set()
+    inserted = updated = skipped_unknown = skipped_ambiguous = 0
+
+    def persist_snapshot(oracle: CardOracleProfile, deck_count: int, headline: str) -> None:
+        nonlocal inserted, updated
+        target_key = "oracle:" + oracle.oracle_id
+        metadata = {
+            "metric_type": "cumulative_deck_adoption",
+            "deck_count": deck_count,
+            "sampled_decks": sampled_decks,
+            "sampled_commander_count": sampled_commanders,
+            "sample_cohort_hash": sample_cohort_hash,
+            "coverage": "sampled_top_lists_lower_bound",
+            "methodology": "sum of EDHREC card inclusion counts across sampled commander pages; missing cards in top lists are treated as zero; cumulative snapshot, not new deck additions",
+        }
+        values = {
+            "scryfall_id": None,
+            "oracle_id": oracle.oracle_id,
+            "source": "EDHREC",
+            "source_item_id": source_item_id,
+            "target_key": target_key,
+            "source_url": source_url,
+            "category": "commander_adoption",
+            "theme_tags": [],
+            "headline": headline,
+            "published_at": observed_at,
+            "observed_at": observed_at,
+            "engagement_count": None,
+            "mention_count": None,
+            "sentiment": None,
+            "evidence_confidence": 0.7,
+            "metadata_json": metadata,
+        }
+        row = existing_by_target.get(target_key)
+        if row is None:
+            row = CardCulturalSignal(**values)
+            db.add(row)
+            existing_by_target[target_key] = row
+            inserted += 1
+        else:
+            for key, value in values.items():
+                setattr(row, key, value)
+            updated += 1
+
+    for item in payload.observations:
+        matches = profiles_by_name.get(item.card_name.strip().casefold(), [])
+        if not matches:
+            skipped_unknown += 1
+            continue
+        if len(matches) != 1:
+            ambiguous_oracle_ids.update(profile.oracle_id for profile in matches)
+            skipped_ambiguous += 1
+            continue
+        oracle = matches[0]
+        seen_oracle_ids.add(oracle.oracle_id)
+        persist_snapshot(oracle, item.deck_count, "EDHREC sampled Commander inclusion for " + oracle.name)
+
+    # A complete daily sample also records zero top-list inclusion for cards
+    # observed on earlier runs but absent from today's sampled top lists. This
+    # prevents stale positive counts from looking current forever.
+    zero_filled = 0
+    for oracle_id in known_oracle_ids - seen_oracle_ids - ambiguous_oracle_ids:
+        oracle = profiles_by_id.get(oracle_id)
+        if oracle is None:
+            continue
+        persist_snapshot(oracle, 0, "No inclusion in today's sampled EDHREC top lists: " + oracle.name)
+        zero_filled += 1
+
+    db.commit()
+    return {
+        "received": len(payload.observations),
+        "inserted": inserted,
+        "updated": updated,
+        "zero_filled_previous_cards": zero_filled,
+        "skipped_unknown_card": skipped_unknown,
+        "skipped_ambiguous_card": skipped_ambiguous,
     }
 
 
@@ -1615,10 +1874,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     """Compute a compact, side-balanced shortlist without persisting side effects."""
     limit = max(1, min(int(limit), 15))
     as_of_date = datetime.now(timezone.utc).date()
-    # The 90-day classifier needs the anchor observation 90 days before the
-    # latest usable price. Keep an extra week so a briefly stale feed does not
-    # silently disable that comparison.
-    cutoff = as_of_date - timedelta(days=max(int(days), 90) + 7)
+    # The 90-day range classifier needs its historical anchor, while the
+    # adaptive 30-day model needs enough matured weekly forecast origins and a
+    # later holdout segment. Keep a 240-day window plus a short feed-gap buffer.
+    cutoff = as_of_date - timedelta(days=max(int(days), 240) + 7)
     total_market_printings = int(db.scalar(
         select(func.count()).select_from(TrackedPrinting).where(
             TrackedPrinting.active.is_(True),
@@ -1646,6 +1905,21 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         observations = histories.get(printing.scryfall_id, [])
         series = build_canonical_market_series(observations)
         signal = evaluate_price_series(printing.name, series["points"], as_of_date)
+        adaptive = adaptive_walk_forward_forecast(series["points"], as_of_date, horizon_days=30)
+        signal["prediction_engine"] = adaptive
+        if signal.get("status") == "forecast" and adaptive.get("engine_status") == "active":
+            # Use the walk-forward ensemble only after it has enough matured
+            # outcomes. Until then retain the conservative legacy estimate and
+            # expose an explicit warm-up state instead of implying calibration.
+            signal["price_only_projected_change_pct"] = signal.get("projected_change_pct")
+            signal["projected_change_pct"] = adaptive["predicted_change_pct"]
+            signal["projected_price"] = adaptive["predicted_price"]
+            signal["signal"] = (
+                "upside_watch" if adaptive["predicted_change_pct"] >= 4.0
+                else "downside_watch" if adaptive["predicted_change_pct"] <= -4.0
+                else "neutral"
+            )
+            signal["method"] = "Adaptive walk-forward ensemble (trend, mean reversion, flat baseline), with empirical residual range; news applied separately."
         signal.update(measure_price_data_quality(series["points"], as_of_date))
         signal["price_finish"] = series["finish"]
         signal["input_watermark"] = series["input_watermark"]
@@ -1695,6 +1969,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
                 CardCulturalSignal.mention_count,
                 CardCulturalSignal.sentiment,
                 CardCulturalSignal.evidence_confidence,
+                CardCulturalSignal.metadata_json,
             ).where(
                 CardCulturalSignal.oracle_id.in_(oracle_ids),
                 func.coalesce(CardCulturalSignal.published_at, CardCulturalSignal.observed_at) >= now - timedelta(days=30),
@@ -1709,6 +1984,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
                 "mention_count": row.mention_count,
                 "sentiment": row.sentiment,
                 "evidence_confidence": row.evidence_confidence,
+                "metadata_json": row.metadata_json,
             })
     for item in signals:
         supply = supply_by_printing.get(item.get("printing_id"))
@@ -1731,13 +2007,22 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         item["recent_printings_365d"] = supply.recent_printings_365d if fresh else None
         item["supply_checked_at"] = checked_at.isoformat() if checked_at is not None else None
         item["supply_data_fresh"] = bool(fresh)
-        item.update(score_cultural_evidence(cultural_by_oracle.get(item.get("oracle_id"), []), now))
+        cultural_evidence = cultural_by_oracle.get(item.get("oracle_id"), [])
+        item.update(score_cultural_evidence(cultural_evidence, now))
+        item.update(score_adoption_evidence(cultural_evidence, now))
 
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
     catalyst_priors = load_catalyst_category_priors(db)
     for item in signals:
         apply_news_catalysts(item, articles, item["name"], as_of_date, catalyst_priors)
+        adaptive = item.get("prediction_engine")
+        if isinstance(adaptive, dict) and adaptive.get("engine_status") == "active":
+            item["prediction_engine"] = shift_empirical_interval(
+                adaptive,
+                float(item.get("latest_price") or 0),
+                float(item.get("news_catalyst_score") or 0),
+            )
         classify_market_opportunity(item)
         item["market_segment"] = classify_market_segment(item)
 
@@ -2068,7 +2353,7 @@ def snapshot_market_forecasts(
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
                     "impact_score", "oracle_id", "edhrec_rank", "printings_count",
                     "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
-                    "recent_printings_share_pct", "supply_demand_profile",
+                    "recent_printings_share_pct", "supply_demand_profile", "cultural_attention_score", "cultural_evidence_status", "cultural_evidence_count_30d", "cultural_source_count_30d", "cultural_mentions_7d", "cultural_engagement_7d", "cultural_acceleration_pct", "cultural_sentiment", "adoption_evidence_status", "adoption_snapshot_count", "adoption_deck_count", "adoption_sampled_decks", "adoption_sampled_commander_count", "adoption_sample_cohort_hash", "adoption_inclusion_pct", "adoption_change_7d_pct", "adoption_change_30d_pct", "adoption_change_30d_pp", "prediction_engine",
                 )
             }
             feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")

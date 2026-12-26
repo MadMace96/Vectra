@@ -17,6 +17,8 @@ jobs:
   ingest:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out Vectra collector scripts
+        uses: actions/checkout@v4
       - name: Validate configuration
         env:
           API_URL: https://merx-api-production.up.railway.app
@@ -64,6 +66,14 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/supply/collect" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+      - name: Collect sampled EDHREC Commander adoption
+        continue-on-error: true
+        env:
+          VECTRA_API_URL: https://merx-api-production.up.railway.app
+          VECTRA_API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
+          EDHREC_MAX_COMMANDERS: "35"
+        run: |
+          python apps/api/scripts/collect_edhrec_adoption.py
       - name: Convert market-driver observations into research candidates
         env:
           API_URL: https://merx-api-production.up.railway.app

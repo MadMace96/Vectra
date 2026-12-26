@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_adoption_evidence, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 
 
 def signal(**overrides):
@@ -159,6 +159,43 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertIsNone(result["cultural_attention_score"])
         self.assertEqual(result["cultural_evidence_status"], "unavailable")
 
+    def test_cumulative_deck_snapshots_are_not_counted_as_social_mentions(self):
+        as_of = date(2026, 12, 22)
+        adoption = [
+            {
+                "source": "EDHREC",
+                "published_at": as_of - timedelta(days=7),
+                "mention_count": None,
+                "engagement_count": None,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 100,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                    "sample_cohort_hash": "a" * 64,
+                },
+            },
+            {
+                "source": "EDHREC",
+                "published_at": as_of,
+                "mention_count": None,
+                "engagement_count": None,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 120,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                    "sample_cohort_hash": "a" * 64,
+                },
+            },
+        ]
+        cultural = score_cultural_evidence(adoption, as_of)
+        adoption_score = score_adoption_evidence(adoption, as_of)
+        self.assertIsNone(cultural["cultural_attention_score"])
+        self.assertEqual(cultural["cultural_evidence_count_30d"], 0)
+        self.assertEqual(adoption_score["adoption_evidence_status"], "trend_available")
+        self.assertEqual(adoption_score["adoption_change_7d_pct"], 20.0)
+
     def test_walk_forward_breakout_backtest_reports_7_30_90_day_realized_returns(self):
         start = date(2026, 1, 1)
         points = []
@@ -226,6 +263,76 @@ class BreakoutScoringTests(unittest.TestCase):
         groups = select_breakout_candidates([first, second])
         self.assertEqual(len(groups["premium"]), 2)
 
+
+    def test_adoption_snapshots_measure_inclusion_rate_change_not_raw_stock_sum(self):
+        as_of = date(2026, 12, 22)
+        evidence = []
+        for days_ago, decks, sample in [
+            (28, 100, 1000),
+            (21, 105, 1000),
+            (14, 110, 1000),
+            (7, 115, 1000),
+            (0, 120, 1000),
+            (-2, 900, 1000),
+        ]:
+            observed = as_of - timedelta(days=days_ago)
+            evidence.append({
+                "observed_at": observed,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": decks,
+                    "sampled_decks": sample,
+                },
+            })
+        result = score_adoption_evidence(evidence, as_of)
+        self.assertEqual(result["adoption_evidence_status"], "trend_available")
+        self.assertEqual(result["adoption_snapshot_count"], 5)
+        self.assertEqual(result["adoption_deck_count"], 120)
+        self.assertEqual(result["adoption_inclusion_pct"], 12.0)
+        self.assertAlmostEqual(result["adoption_change_7d_pct"], 4.35, places=2)
+        self.assertAlmostEqual(result["adoption_change_30d_pct"], 20.0, places=2)
+        self.assertAlmostEqual(result["adoption_change_30d_pp"], 2.0, places=2)
+
+    def test_adoption_does_not_compare_different_commander_cohorts(self):
+        as_of = date(2026, 12, 22)
+        evidence = [
+            {
+                "observed_at": as_of - timedelta(days=7),
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 100,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                    "sample_cohort_hash": "old-cohort",
+                },
+            },
+            {
+                "observed_at": as_of,
+                "metadata_json": {
+                    "metric_type": "cumulative_deck_adoption",
+                    "deck_count": 150,
+                    "sampled_decks": 1000,
+                    "sampled_commander_count": 35,
+                    "sample_cohort_hash": "new-cohort",
+                },
+            },
+        ]
+        result = score_adoption_evidence(evidence, as_of)
+        self.assertEqual(result["adoption_evidence_status"], "baseline_only")
+        self.assertIsNone(result["adoption_change_7d_pct"])
+
+    def test_adoption_snapshot_without_history_is_baseline_only(self):
+        result = score_adoption_evidence([{
+            "observed_at": date(2026, 12, 22),
+            "metadata_json": {
+                "metric_type": "cumulative_deck_adoption",
+                "deck_count": 20,
+                "sampled_decks": 200,
+            },
+        }], date(2026, 12, 22))
+        self.assertEqual(result["adoption_evidence_status"], "baseline_only")
+        self.assertEqual(result["adoption_inclusion_pct"], 10.0)
+        self.assertIsNone(result["adoption_change_7d_pct"])
 
     def test_price_data_quality_rewards_fresh_dense_history(self):
         as_of = date(2026, 12, 22)
