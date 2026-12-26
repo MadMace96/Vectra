@@ -256,6 +256,14 @@ def discover_commander_synergy_candidates(
             continue
         if not 0.50 <= price <= 20.00:
             continue
+        # Avoid promoting obvious late-stage repricing as an early discovery.
+        try:
+            change_7d = float(signal.get("change_7d_pct") or 0)
+            change_30d = float(signal.get("change_30d_pct") or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if change_7d > 20 or change_30d > 50:
+            continue
         released_at = str(row.get("released_at") or "")
         if len(released_at) < 10 or released_at[:10] > as_of[:10]:
             continue
@@ -266,27 +274,43 @@ def discover_commander_synergy_candidates(
 
         best: dict[str, Any] | None = None
         best_commander: dict[str, Any] | None = None
+        matches: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for commander in commanders:
             result = score_commander_synergy(commander, card)
             if not result.get("eligible") or int(result.get("score") or 0) < minimum_score:
                 continue
+            matches.append((result, commander))
             if best is None or int(result["score"]) > int(best["score"]):
                 best = result
                 best_commander = commander
         if best is None or best_commander is None:
             continue
 
+        cross_commander_count = len({
+            str(commander.get("oracle_id") or commander.get("name") or "")
+            for _, commander in matches
+        })
+        cross_commander_bonus = min(10, max(0, (cross_commander_count - 1) * 2))
+        combined_score = min(100, int(best["score"]) + cross_commander_bonus)
         seen_printings.add(printing_id)
         output = dict(signal)
         output["commander_synergy"] = {
             "status": "available",
             "first_seen_at": as_of,
-            "score": best["score"],
+            "score": combined_score,
+            "single_commander_score": best["score"],
+            "cross_commander_count": cross_commander_count,
+            "cross_commander_bonus": cross_commander_bonus,
             "confidence": best["confidence"],
             "commander": best_commander,
+            "other_matching_commanders": [
+                {"name": commander.get("name"), "oracle_id": commander.get("oracle_id")}
+                for result, commander in matches
+                if commander is not best_commander
+            ],
             "candidate": card,
             "evidence": best,
-            "note": "Mechanical discovery heuristic only; adoption, supply depth, and future price movement require independent validation.",
+            "note": "Mechanical discovery heuristic only; cross-Commander utility is a small ranking bonus. Adoption, supply depth, and future price movement require independent validation.",
         }
         ranked.append(output)
 
