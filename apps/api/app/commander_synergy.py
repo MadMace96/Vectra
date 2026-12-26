@@ -221,3 +221,81 @@ def score_commander_synergy(commander: dict[str, Any], candidate: dict[str, Any]
         "reason": "; ".join(reasons),
         "methodology": "Oracle-text pattern heuristic with Commander color-identity validation. Scores rank mechanical relationships; they do not prove rules interactions or market demand.",
     }
+
+
+def discover_commander_synergy_candidates(
+    commanders: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
+    as_of: str,
+    limit: int = 15,
+    minimum_score: int = 50,
+) -> list[dict[str, Any]]:
+    """Rank older, accessible market printings against recently released Commanders.
+
+    Candidate rows contain a market signal, an Oracle card object, a release
+    date, and a market segment. Only ordinary, nonfoil printings in the
+    $0.50–$20 band and at least one year old are eligible. The result is an
+    early-discovery watchlist, not a price forecast or proof of liquidity.
+    """
+    ranked: list[dict[str, Any]] = []
+    seen_printings: set[str] = set()
+    for row in candidates:
+        signal = row.get("signal") if isinstance(row.get("signal"), dict) else {}
+        card = row.get("card") if isinstance(row.get("card"), dict) else {}
+        printing_id = str(signal.get("printing_id") or "")
+        if not printing_id or printing_id in seen_printings:
+            continue
+        if signal.get("status") != "forecast" or signal.get("market_segment") != "ordinary":
+            continue
+        finish = str(signal.get("price_finish") or "").casefold()
+        if finish not in {"normal", "nonfoil"}:
+            continue
+        try:
+            price = float(signal.get("latest_price"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not 0.50 <= price <= 20.00:
+            continue
+        released_at = str(row.get("released_at") or "")
+        if len(released_at) < 10 or released_at[:10] > as_of[:10]:
+            continue
+        # The caller supplies an ISO date. Avoid datetime dependencies in the
+        # hot inner loop; the caller has already filtered old printing dates.
+        if row.get("is_older_than_one_year") is not True:
+            continue
+
+        best: dict[str, Any] | None = None
+        best_commander: dict[str, Any] | None = None
+        for commander in commanders:
+            result = score_commander_synergy(commander, card)
+            if not result.get("eligible") or int(result.get("score") or 0) < minimum_score:
+                continue
+            if best is None or int(result["score"]) > int(best["score"]):
+                best = result
+                best_commander = commander
+        if best is None or best_commander is None:
+            continue
+
+        seen_printings.add(printing_id)
+        output = dict(signal)
+        output["commander_synergy"] = {
+            "status": "available",
+            "first_seen_at": as_of,
+            "score": best["score"],
+            "confidence": best["confidence"],
+            "commander": best_commander,
+            "candidate": card,
+            "evidence": best,
+            "note": "Mechanical discovery heuristic only; adoption, supply depth, and future price movement require independent validation.",
+        }
+        ranked.append(output)
+
+    ranked.sort(
+        key=lambda item: (
+            -int((item.get("commander_synergy") or {}).get("score") or 0),
+            abs(float(item.get("change_7d_pct") or 0)),
+            float(item.get("latest_price") or 0),
+            str(item.get("name") or "").casefold(),
+        )
+    )
+    return ranked[:max(1, min(int(limit), 15))]
