@@ -42,9 +42,16 @@ adoption baselines.
 
 ## Current coverage limitation
 
-The scorer is deterministic and provider-neutral. It can process any Commander
-and candidate Oracle objects supplied to it. It does not itself fetch the full
-Scryfall catalog, populate every historical Oracle profile, or collect decklists.
-A complete-market run requires a separately managed Scryfall bulk-catalog index
+The scorer is deterministic and provider-neutral. The market API now compares
+up to 100 recently released Commander profiles with older, ordinary, nonfoil
+printings in the current rotating market-analysis window. It returns a separate
+Commander-synergy opportunity group, limited to $0.50–$20 candidates with no
+obvious late-stage positive repricing. Candidates matching multiple new
+Commanders receive a small cross-Commander utility bonus.
+
+This is a real market-API discovery lane, but its current universe is still the
+rotating tracked market window—not every Scryfall Oracle card. It does not yet
+maintain a complete Scryfall bulk-catalog index or collect all decklists. A
+complete-market run requires a separately managed Scryfall bulk-catalog index
 and evidence adapters. Do not expand PostgreSQL ingestion blindly; use the
 existing object-storage/archive strategy and storage safeguards.
