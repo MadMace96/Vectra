@@ -42,6 +42,7 @@ type Speculation = {
   change_7d_pct?: number | null;
   change_30d_pct?: number | null;
   opportunity_direction?: "upside" | "downside" | "watch";
+  forecast_tier?: "early_watch" | "directional_forecast" | "neutral_watch";
   impact_score?: number;
   drivers?: string[];
   news_catalysts?: { title: string; url: string; label: string }[];
@@ -69,7 +70,7 @@ function SpeculationRow({ card, direction, index }: { card: Speculation; directi
           {change == null ? "—" : (change > 0 ? "+" : "") + change.toFixed(1) + "%"}
         </strong>
       </div>
-      <div className="spec-meta">{(card.set_code || "Unknown set").toUpperCase()} · {card.price_finish || "market"} · {card.status === "research" ? "Research lead · score " + (card.research_score ?? "—") : card.confidence_pct == null ? "Confidence building" : Math.round(card.confidence_pct) + "% model confidence"}</div>
+      <div className="spec-meta">{(card.set_code || "Unknown set").toUpperCase()} · {card.price_finish || "market"} · {card.status === "research" ? "Research lead · score " + (card.research_score ?? "—") : (card.forecast_tier === "early_watch" ? "Early watch · " : card.forecast_tier === "directional_forecast" ? "Directional forecast · " : "") + (card.confidence_pct == null ? "Confidence building" : Math.round(card.confidence_pct) + "% heuristic confidence")}</div>
       <div className="spec-prices">
         <span>Now <b>{money(card.latest_price)}</b></span>
         <span>30d estimate <b>{card.status === "research" ? "Not forecast yet" : money(card.projected_price)}</b></span>
