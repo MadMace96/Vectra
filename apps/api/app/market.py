@@ -2051,6 +2051,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         .join(CardPrintingProfile, CardPrintingProfile.oracle_id == CardOracleProfile.oracle_id)
         .where(
             CardPrintingProfile.released_at >= as_of_date - timedelta(days=180),
+            CardPrintingProfile.reprint.is_(False),
             or_(
                 CardOracleProfile.type_line.ilike("%legendary creature%"),
                 CardOracleProfile.oracle_text.ilike("%can be your commander%"),
