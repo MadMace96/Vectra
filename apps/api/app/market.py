@@ -28,6 +28,7 @@ from app.signals import apply_news_catalysts, backtest_price_series, classify_ma
 from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
+from app.quality_audit import build_ingestion_quality_audit, build_selection_quality_audit
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -774,8 +775,10 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
     if not tracked:
         run.status = "completed"
         run.finished_at = utc_now()
+        run.audit_summary = build_ingestion_quality_audit(tracked=0, updated=0, missing=0, universe_sync=universe_sync)
+        run.audit_status = run.audit_summary["status"]
         db.commit()
-        return {"status": "completed", "tracked": 0, "updated": 0, "missing_prices": 0, "market_universe": universe_sync}
+        return {"status": "completed", "tracked": 0, "updated": 0, "missing_prices": 0, "market_universe": universe_sync, "quality_audit": run.audit_summary}
 
     updated = 0
     missing = 0
@@ -887,8 +890,10 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
         run.updated_count = updated
         run.missing_price_count = missing
         run.finished_at = utc_now()
+        run.audit_summary = build_ingestion_quality_audit(tracked=len(tracked), updated=updated, missing=missing, universe_sync=universe_sync)
+        run.audit_status = run.audit_summary["status"]
         db.commit()
-        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "gameplay_profiles_updated": gameplay_profiles_updated, "market_universe": universe_sync}
+        return {"status": "completed", "tracked": len(tracked), "updated": updated, "missing_prices": missing, "observed_on": today.isoformat(), "gameplay_profiles_updated": gameplay_profiles_updated, "market_universe": universe_sync, "quality_audit": run.audit_summary}
     except Exception as exc:
         db.rollback()
         run = db.get(IngestionRun, run.id)
@@ -898,6 +903,8 @@ async def ingest_daily_prices(db: Session = Depends(get_db)) -> dict[str, Any]:
             run.missing_price_count = missing
             run.error_message = str(exc)[:1000]
             run.finished_at = utc_now()
+            run.audit_status = "critical"
+            run.audit_summary = {"audit_version": "ingestion-quality-v1", "status": "critical", "score": 0, "findings": [{"code": "INGESTION_FAILED", "severity": "critical", "detail": str(exc)[:500]}]}
             db.commit()
         raise HTTPException(status_code=502, detail="Daily price ingestion failed: " + str(exc)[:300]) from exc
 
@@ -1969,6 +1976,7 @@ def snapshot_market_forecasts(
                 "snapshots_saved": existing.snapshot_count,
                 "tracked": existing.tracked_count,
                 "forecast_ready": existing.forecast_ready_count,
+                "quality_audit": existing.selection_audit,
             }
 
     payload = build_market_signals_payload(db, limit=15, days=90)
@@ -1978,6 +1986,7 @@ def snapshot_market_forecasts(
         if not appending_missing or str(item.get("printing_id")) not in existing_ids
     ]
     mover_snapshots = collect_market_mover_snapshot_entries(payload.get("market_movers") or {})
+    selection_audit = build_selection_quality_audit(payload, mover_snapshots)
     snapshot_items: list[dict[str, Any]] = []
     forecast_ids = {str(item.get("printing_id")) for item in forecasts}
     for item in forecasts:
@@ -2040,6 +2049,7 @@ def snapshot_market_forecasts(
         run.snapshot_count = existing_rows + len(snapshot_items)
         run.selection_policy = "forecast_shortlist_plus_7_30_90d_market_movers"
         run.source_watermark = source_watermark
+    run.selection_audit = selection_audit
     try:
         db.flush()
         for item in snapshot_items:
@@ -2141,6 +2151,7 @@ def snapshot_market_forecasts(
         "market_mover_printings_added": sum(1 for item in snapshot_items if item.get("market_mover_entries")),
         "selection_policy": run.selection_policy,
         "source_watermark": source_watermark.isoformat() if source_watermark else None,
+        "quality_audit": run.selection_audit,
     }
 
 
@@ -2669,4 +2680,41 @@ def get_market_mover_snapshot_evaluation(
         "outcome_grace_days": 7,
         "groups": results,
         "note": "Each daily Market Movers entry is compared with the first usable same-finish price observation on or within seven days after its own 7-, 30-, or 90-day forward target. Follow-through means a gainer remains positive or a loser remains negative versus the snapshot price. These are realized historical continuation rates, not investment probabilities, executable returns, or proof of liquidity.",
+    }
+
+
+@router.get("/quality/audits")
+def get_market_quality_audits(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Expose the most recent ingestion and shortlist audits for the app."""
+    ingestion = db.scalar(
+        select(IngestionRun).where(IngestionRun.audit_summary.is_not(None))
+        .order_by(IngestionRun.started_at.desc()).limit(1)
+    )
+    selection = db.scalar(
+        select(ForecastSnapshotRun).where(ForecastSnapshotRun.selection_audit.is_not(None))
+        .order_by(ForecastSnapshotRun.snapshot_date.desc(), ForecastSnapshotRun.id.desc()).limit(1)
+    )
+    ingestion_audit = ingestion.audit_summary if ingestion else None
+    selection_audit = selection.selection_audit if selection else None
+    statuses = [item.get("status") for item in (ingestion_audit, selection_audit) if item]
+    overall = "critical" if "critical" in statuses else "warning" if "warning" in statuses else "pass" if statuses else "warming_up"
+    return {
+        "status": overall,
+        "latest_ingestion": {
+            "run_id": ingestion.id,
+            "started_at": ingestion.started_at.isoformat(),
+            "run_status": ingestion.status,
+            "audit": ingestion_audit,
+        } if ingestion else None,
+        "latest_selection": {
+            "run_id": selection.id,
+            "snapshot_date": selection.snapshot_date.isoformat(),
+            "model_version": selection.model_version,
+            "audit": selection_audit,
+        } if selection else None,
+        "continuous_improvement": {
+            "enabled": True,
+            "automatic_production_weight_changes": False,
+            "promotion_policy": "Use matured forward outcomes, compare against simple baselines, require adequate samples by direction/segment/price tier, then version and backtest any proposed ranking change before production.",
+        },
     }
