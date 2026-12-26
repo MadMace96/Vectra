@@ -29,6 +29,7 @@ from app.breakout import backtest_breakout_series, classify_market_segment, meas
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
 from app.prediction_engine import adaptive_walk_forward_forecast, shift_empirical_interval
+from app.commander_synergy import discover_commander_synergy_candidates
 
 router = APIRouter(prefix="/api/v1/market", tags=["market data"])
 SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection"
@@ -1940,6 +1941,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             CardPrintingProfile.finishes,
             CardPrintingProfile.frame_effects,
             CardPrintingProfile.promo,
+            CardPrintingProfile.released_at,
+            CardOracleProfile.type_line,
+            CardOracleProfile.oracle_text,
+            CardOracleProfile.color_identity,
             CardOracleProfile.edhrec_rank,
             CardOracleProfile.printings_count,
             CardOracleProfile.recent_printings_365d,
@@ -1993,6 +1998,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             checked_at = checked_at.replace(tzinfo=timezone.utc)
         fresh = checked_at is not None and checked_at >= now - timedelta(days=30)
         item["oracle_id"] = supply.oracle_id if supply is not None else None
+        item["printing_released_at"] = supply.released_at.isoformat() if supply is not None and supply.released_at else None
+        item["oracle_type_line"] = supply.type_line if supply is not None else None
+        item["oracle_text"] = supply.oracle_text if supply is not None else None
+        item["oracle_color_identity"] = supply.color_identity if supply is not None else None
         item["printing_rarity"] = supply.rarity if supply is not None else None
         item["printing_finishes"] = supply.finishes if supply is not None else []
         item["printing_frame_effects"] = supply.frame_effects if supply is not None else []
@@ -2025,6 +2034,72 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             )
         classify_market_opportunity(item)
         item["market_segment"] = classify_market_segment(item)
+
+    # Discover older, accessible cards whose mechanics match recently released
+    # Commander cards. This is a separate early-watch lane, not a forecast
+    # adjustment. The current run is bounded to the rotating market analysis
+    # window; complete-catalog coverage requires the separate bulk index.
+    commander_rows = db.execute(
+        select(
+            CardOracleProfile.oracle_id,
+            CardOracleProfile.name,
+            CardOracleProfile.type_line,
+            CardOracleProfile.oracle_text,
+            CardOracleProfile.color_identity,
+            CardPrintingProfile.released_at,
+        )
+        .join(CardPrintingProfile, CardPrintingProfile.oracle_id == CardOracleProfile.oracle_id)
+        .where(
+            CardPrintingProfile.released_at >= as_of_date - timedelta(days=180),
+            or_(
+                CardOracleProfile.type_line.ilike("%legendary creature%"),
+                CardOracleProfile.oracle_text.ilike("%can be your commander%"),
+            ),
+        )
+        .order_by(CardPrintingProfile.released_at.desc())
+        .limit(1000)
+    ).all()
+    recent_commanders = []
+    seen_commander_ids: set[str] = set()
+    for row in commander_rows:
+        if not row.oracle_id or row.oracle_id in seen_commander_ids:
+            continue
+        seen_commander_ids.add(row.oracle_id)
+        recent_commanders.append({
+            "name": row.name,
+            "oracle_id": row.oracle_id,
+            "type_line": row.type_line or "",
+            "oracle_text": row.oracle_text or "",
+            "color_identity": row.color_identity if isinstance(row.color_identity, list) else None,
+            "released_at": row.released_at.isoformat() if row.released_at else None,
+        })
+        if len(recent_commanders) >= 100:
+            break
+
+    commander_candidate_rows = []
+    for item in signals:
+        supply = supply_by_printing.get(item.get("printing_id"))
+        if supply is None or not supply.oracle_id or not supply.released_at:
+            continue
+        commander_candidate_rows.append({
+            "signal": item,
+            "card": {
+                "name": item.get("name"),
+                "oracle_id": supply.oracle_id,
+                "type_line": supply.type_line or "",
+                "oracle_text": supply.oracle_text or "",
+                "color_identity": supply.color_identity if isinstance(supply.color_identity, list) else None,
+            },
+            "released_at": supply.released_at.isoformat(),
+            "is_older_than_one_year": supply.released_at <= as_of_date - timedelta(days=365),
+        })
+    commander_synergy_candidates = discover_commander_synergy_candidates(
+        recent_commanders,
+        commander_candidate_rows,
+        now.isoformat(),
+        limit=limit,
+        minimum_score=50,
+    )
 
     user_tracked_count = int(db.scalar(
         select(func.count()).select_from(TrackedPrinting).where(
@@ -2112,8 +2187,8 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "market_universe": total_market_printings,
         "market_coverage": market_coverage,
         "forecast_ready": len(forecasts),
-        "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout, premium-collector, buy-the-dip recovery, and sell-on-spike exit-review lanes; all strategy scores are watchlist heuristics, not trade instructions or return forecasts",
-        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium), "buy_the_dip": len(trade_watchlists["buy_the_dip"]), "sell_on_spike": len(trade_watchlists["sell_on_spike"]), "premium_spike_exit": len(trade_watchlists["premium_spike_exit"])},
+        "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate Commander-synergy discovery, ordinary-card breakout, premium-collector, buy-the-dip recovery, and sell-on-spike exit-review lanes; all strategy scores are watchlist heuristics, not trade instructions or return forecasts",
+        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "commander_synergy": len(commander_synergy_candidates), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium), "buy_the_dip": len(trade_watchlists["buy_the_dip"]), "sell_on_spike": len(trade_watchlists["sell_on_spike"]), "premium_spike_exit": len(trade_watchlists["premium_spike_exit"])},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
         "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory, verified per-printing transaction counts, or executable bid depth is included; dip and spike lanes are watchlists only, and news matches are leads, not proof of causation.",
@@ -2122,7 +2197,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
-        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, **trade_watchlists},
+        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "commander_synergy": commander_synergy_candidates, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, **trade_watchlists},
         "signals": selected,
         "market_movers": market_movers,
     }
