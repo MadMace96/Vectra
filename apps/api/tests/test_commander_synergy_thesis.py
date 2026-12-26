@@ -29,7 +29,7 @@ def _candidate(first_seen_at):
                 "name": "Old Graveyard Card",
                 "oracle_id": "candidate-oracle",
                 "type_line": "Creature",
-                "oracle_text": "Whenever you discard a card, draw a card. Return target creature card from your graveyard to the battlefield.",
+                "oracle_text": "Whenever you discard a card, draw a card. For each creature card in your graveyard, get a bonus. Return target creature card from your graveyard to the battlefield.",
                 "color_identity": [],
             },
         },
