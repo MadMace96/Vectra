@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from math import isfinite
 from typing import Any
 
+from app.commander_synergy import score_commander_synergy
+
 
 ENGINE_VERSION = "play-adoption-thesis-v1"
 VALID_PRICE_BASES = {"tcgplayer_market", "vendor_sale_weighted", "lowest_nm_nonfoil"}
@@ -237,6 +239,19 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
     if any(item.get("kind") in {"official_legality_change", "official_release", "official_rules_change"} for item in catalysts):
         catalyst_score = min(20, catalyst_score + 6)
 
+    # Commander synergy is a discovery/thesis feature. It is timestamp-gated
+    # and never changes the adaptive numeric price forecast.
+    synergy_input = candidate.get("commander_synergy") if isinstance(candidate.get("commander_synergy"), dict) else {}
+    synergy_first_seen = _datetime(synergy_input.get("first_seen_at"))
+    synergy_known = bool(synergy_first_seen and synergy_first_seen <= cutoff)
+    synergy_result = None
+    if synergy_known and isinstance(synergy_input.get("commander"), dict) and isinstance(synergy_input.get("candidate"), dict):
+        synergy_result = score_commander_synergy(synergy_input["commander"], synergy_input["candidate"])
+    commander_synergy_score = (
+        int(synergy_result.get("score") or 0)
+        if synergy_result and synergy_result.get("eligible") else 0
+    )
+
     price_positive = market_change_pct is not None and market_change_pct > 5
     price_negative = market_change_pct is not None and market_change_pct < -5
     adoption_positive = adoption_state in {"accelerating", "newly_observed"}
@@ -250,12 +265,17 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         lane = "confirmed_play_and_market_mover"
     elif adoption_negative and price_negative:
         lane = "structural_decline_watch"
+    elif commander_synergy_score >= 65 and not adoption_negative and (market_change_pct is None or market_change_pct <= 10):
+        lane = "commander_synergy_watch"
     elif price_positive and not adoption_eligible:
         lane = "market_mover_unconfirmed_by_adoption"
     else:
         lane = "insufficient_evidence"
 
-    score = max(0, min(100, adoption_score + catalyst_score + market_quality + (15 if identity_complete else 0)))
+    # Up to 15 points can elevate an early mechanical discovery in the
+    # evidence-triage score. This is not fed into price-forecast model weights.
+    synergy_triage_bonus = min(15, round(commander_synergy_score * 0.15))
+    score = max(0, min(100, adoption_score + catalyst_score + market_quality + (15 if identity_complete else 0) + synergy_triage_bonus))
     independent_adoption_sources = len({
         str(value).strip().lower()
         for value in (adoption.get("independent_providers") or [])
@@ -284,6 +304,10 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         warnings.append("The cheapest NM nonfoil printing changed between snapshots; its price delta is not a same-printing return.")
     if not catalysts:
         warnings.append("No catalyst with a Vectra first-seen timestamp at or before the evaluation cutoff.")
+    if synergy_input and not synergy_known:
+        warnings.append("Commander synergy evidence is missing a valid Vectra first-seen timestamp or was first seen after the evaluation cutoff.")
+    if synergy_known and synergy_result and not synergy_result.get("eligible"):
+        warnings.append("Commander synergy candidate failed Commander color-identity or card-identity validation.")
     if supply.get("reprint_status") in {"announced", "spoiled", "in_product"}:
         warnings.append("Known reprint or new-product supply risk is present.")
     if price_observations is None or price_observations < 7:
@@ -340,6 +364,14 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
         },
         "catalysts": catalysts,
         "catalyst_sources": sorted(catalyst_sources),
+        "commander_synergy": {
+            "status": "available" if synergy_known and synergy_result and synergy_result.get("eligible") else "unavailable",
+            "first_seen_at": synergy_first_seen.isoformat() if synergy_known else None,
+            "score": commander_synergy_score if synergy_known else None,
+            "triage_bonus": synergy_triage_bonus if synergy_known else 0,
+            "evidence": synergy_result,
+            "note": "Mechanical discovery evidence can nominate an early watch candidate; it does not alter the calibrated numeric price forecast.",
+        },
         "catalyst_score": catalyst_score,
         "supply_risk": supply.get("reprint_status") or "unknown",
         "resting_price_forecast": {
@@ -354,6 +386,7 @@ def build_opportunity_thesis(candidate: dict[str, Any], as_of: datetime | str) -
             "Catalysts count only when Vectra first-seen time is known by as_of. Price movement requires the "
             "same Scryfall printing and finish. Cheapest NM nonfoil is a separate spot quote, not a substitute "
             "for same-printing history. Price observations are not sales volume or executable liquidity. "
+            "Commander synergy is a timestamped discovery/triage input only and does not alter the adaptive numeric price forecast. "
             "This score is an evidence triage aid, not a validated price prediction."
         ),
     }

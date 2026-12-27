@@ -46,6 +46,13 @@ type Speculation = {
   drivers?: string[];
   news_catalysts?: { title: string; url: string; label: string }[];
   as_of?: string;
+  commander_synergy?: {
+    score?: number;
+    confidence?: string;
+    commander?: { name?: string };
+    evidence?: { evidence?: { explanation?: string }[]; reason?: string };
+    note?: string;
+  };
 };
 
 const money = (value?: number | null) => value == null
@@ -88,9 +95,40 @@ function SpeculationRow({ card, direction, index }: { card: Speculation; directi
   </article>;
 }
 
+
+
+
+function CommanderSynergyRow({ card, index }: { card: Speculation; index: number }) {
+  const synergy = card.commander_synergy;
+  const commanderName = synergy?.commander?.name || "New Commander";
+  const reasons = synergy?.evidence?.evidence?.map((item) => item.explanation).filter(Boolean) || [];
+  return <article className="spec-row">
+    <img className="spec-thumb" src={cardArt(card)} alt={card.name + " card"} loading="lazy"/>
+    <div className="spec-row-main">
+      <div className="spec-row-top">
+        <span className="spec-rank">{index + 1}.</span>
+        <b className="spec-name">{card.name}</b>
+        <strong className="spec-change">{synergy?.score ?? "—"}/100</strong>
+      </div>
+      <div className="spec-meta">Commander catalyst: {commanderName} · mechanical discovery rank, not probability</div>
+      <div className="spec-prices">
+        <span>Now <b>{money(card.latest_price)}</b></span>
+        <span>7d <b>{card.change_7d_pct == null ? "—" : (card.change_7d_pct > 0 ? "+" : "") + card.change_7d_pct.toFixed(1) + "%"}</b></span>
+        <span>30d <b>{card.change_30d_pct == null ? "—" : (card.change_30d_pct > 0 ? "+" : "") + card.change_30d_pct.toFixed(1) + "%"}</b></span>
+      </div>
+      <details className="spec-thesis">
+        <summary>Why this Commander makes it interesting</summary>
+        {reasons.length ? <ul>{reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul> : <p>{synergy?.evidence?.reason || "The mechanical heuristic found a possible interaction."}</p>}
+        <p>{synergy?.note || "Mechanical discovery is an early research signal, not proof of deck adoption, liquidity, or future price appreciation."}</p>
+      </details>
+    </div>
+  </article>;
+}
+
 export default function Home() {
   const [upside, setUpside] = useState<Speculation[]>([]);
   const [downside, setDownside] = useState<Speculation[]>([]);
+  const [commanderSynergy, setCommanderSynergy] = useState<Speculation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -121,6 +159,7 @@ export default function Home() {
         };
         setUpside(mergeLane(up, "upside"));
         setDownside(mergeLane(down, "downside"));
+        setCommanderSynergy(Array.isArray(groups.commander_synergy) ? groups.commander_synergy as Speculation[] : []);
         setLoading(false);
       })
       .catch((reason) => {
@@ -175,6 +214,15 @@ export default function Home() {
         </header>
         {downside.length ? <div className="spec-list">{downside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="downside" index={index}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No negative forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
       </section>
+    </section>
+
+    <section className="spec-panel commander-synergy-panel" aria-label="Commander synergy discoveries">
+      <header className="spec-panel-heading">
+        <div><span className="spec-heading-mark">✦</span><div><h2>Commander synergy discoveries</h2><p>Older, accessible cards with newly relevant mechanical relationships</p></div></div>
+        <b>{commanderSynergy.length}/15</b>
+      </header>
+      <p className="spec-meta">These are early discovery leads, not price forecasts. Vectra checks Commander color identity and explains the mechanical relationship; deck adoption and supply still need independent confirmation.</p>
+      {commanderSynergy.length ? <div className="spec-list">{commanderSynergy.map((card, index) => <CommanderSynergyRow key={card.printing_id || card.name} card={card} index={index}/>)}</div> : <div className="spec-empty">{loading ? "Checking new Commanders against older cards…" : "No older-card Commander synergies currently meet the discovery threshold in this analysis window."}</div>}
     </section>
 
     <footer className="notice">Forecasts are speculative estimates based on available market data. They are not financial advice, guaranteed prices, or confirmed buy/sell signals.</footer>
