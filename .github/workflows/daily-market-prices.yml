@@ -18,12 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate configuration
+        id: validate_config
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
           test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
+
       - name: Collect daily TCGplayer-reported prices
+        continue-on-error: true
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
@@ -33,7 +36,11 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/ingest/daily" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+
+      # News collection is intentionally independent of price ingestion.
       - name: Archive market news and match collection catalysts
+        id: collect_news
+        if: ${{ always() && steps.validate_config.outcome == 'success' }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
@@ -43,7 +50,9 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research/collect?limit=30" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+
       - name: Turn archived news mentions into research candidates
+        if: ${{ always() && steps.collect_news.outcome == 'success' }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
@@ -53,18 +62,21 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-news?days=30&limit=500" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+
       - name: Refresh printing supply and Commander-interest evidence
+        if: ${{ success() }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
         run: |
-          # Refresh supply evidence after daily price and research ingestion.
           curl --fail-with-body --silent --show-error \
             --retry 2 --retry-delay 10 \
             -X POST "${API_URL%/}/api/v1/market/supply/collect" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+
       - name: Convert market-driver observations into research candidates
+        if: ${{ success() }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
@@ -74,7 +86,9 @@ jobs:
             -X POST "${API_URL%/}/api/v1/market/research-candidates/refresh-from-drivers?days=30&limit=1000" \
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
+
       - name: Snapshot daily forecast shortlist
+        if: ${{ success() }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
