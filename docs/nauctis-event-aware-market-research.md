@@ -37,6 +37,21 @@ For each confirmed reprint:
 
 The 15 confirmed Sunken Treasures artifact reprints are direct downside research leads for existing accessible printings, but do not assume every reprint must fall: demand, new treatment preference, and supply distribution can offset the effect.
 
+### Reaver Cleaver worked example
+
+The December 2026 leaked Seal the Deal precon list includes The Reaver Cleaver, and contemporaneous coverage cited an approximately $20–$21 cheapest-nonfoil price. This is an ideal test case for the reprint-risk lane, but the individual deck inclusion must remain labelled **leaked/unconfirmed** until an official source confirms it.
+
+Expected Vectra behavior:
+- Create a downside research lead as soon as the leak is first observed, with its source and timestamp; do not call it an officially confirmed reprint.
+- Resolve The Reaver Cleaver's Oracle identity, then enumerate its existing printings and finishes separately. Do not collapse all treatments into one card-name price.
+- Preserve the cheapest accessible nonfoil price as the ordinary-play baseline, while separately tracking premium/collector versions.
+- Estimate exposure from the standard Commander deck and the separate Premium Edition foil product; do not assume their print runs or distribution are equal or known.
+- Model downside scenarios using historical precon reprints with comparable starting price, scarcity, deck inclusion, and product distribution. Label scenario ranges as estimates, not certain targets.
+- Track the card at announcement, preorder, prerelease, release, and post-release 7/30/90-day milestones.
+- Record whether the market priced in the leak before official confirmation. Avoid treating the leak date and official confirmation date as interchangeable.
+
+Regression expectation: a leaked decklist can create a timestamped, lower-evidence downside lead; only official confirmation can upgrade its evidence status. The system must not invent a known supply quantity or a guaranteed price decline.
+
 ### 3. Set-cycle event calendar
 
 Store official dates and event phases: first announcement, preview/story start, spoiler season, full decklist reveal, preorder, prerelease, tabletop release, and post-release supply absorption. Re-score research leads as information arrives. Do not use future event information in forecasts timestamped before it became public.
@@ -75,7 +90,8 @@ Add tests ensuring:
 - generic flavor overlap scores below direct rules-text synergy;
 - event leads remain separate from calibrated forecast picks;
 - repeated ingestion of the same event is idempotent;
-- event calendar milestones cannot leak into earlier forecast snapshots.
+- event calendar milestones cannot leak into earlier forecast snapshots;
+- the Reaver Cleaver leaked-precon example produces a timestamped unconfirmed downside lead, not a confirmed reprint or guaranteed price target.
 
 ## Release safety
 
