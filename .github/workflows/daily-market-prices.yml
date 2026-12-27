@@ -26,6 +26,8 @@ jobs:
           test -n "$API_TOKEN" || (echo "Missing VECTRA_API_TOKEN secret" && exit 1)
 
       - name: Collect daily TCGplayer-reported prices
+        id: ingest_prices
+        if: ${{ steps.validate_config.outcome == 'success' }}
         continue-on-error: true
         env:
           API_URL: https://merx-api-production.up.railway.app
@@ -64,7 +66,7 @@ jobs:
             -H "Accept: application/json"
 
       - name: Refresh printing supply and Commander-interest evidence
-        if: ${{ success() }}
+        if: ${{ steps.ingest_prices.outcome == 'success' }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
