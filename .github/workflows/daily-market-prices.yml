@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate configuration
+        id: validate_config
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
@@ -34,6 +35,8 @@ jobs:
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
       - name: Archive market news and match collection catalysts
+        id: collect_news
+        if: ${{ always() && steps.validate_config.outcome == 'success' }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
@@ -44,6 +47,7 @@ jobs:
             -H "X-Vectra-Token: $API_TOKEN" \
             -H "Accept: application/json"
       - name: Turn archived news mentions into research candidates
+        if: ${{ always() && steps.collect_news.outcome == 'success' }}
         env:
           API_URL: https://merx-api-production.up.railway.app
           API_TOKEN: ${{ secrets.VECTRA_API_TOKEN }}
