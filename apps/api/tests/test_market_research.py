@@ -58,6 +58,17 @@ class MarketResearchSeparationTests(unittest.TestCase):
         self.assertEqual(cards, ["Sol Ring"])
         self.assertEqual(match_type, "title_mention")
 
+    def test_news_matching_keeps_a_separate_short_name_mention(self):
+        patterns = compile_research_name_patterns(["Sol Ring", "Ring"])
+        cards, match_type = match_research_card_names(
+            "Sol Ring and Ring both appear in the market report",
+            "",
+            patterns,
+        )
+
+        self.assertEqual(cards, ["Sol Ring", "Ring"])
+        self.assertEqual(match_type, "title_mention")
+
     def test_research_read_returns_persisted_articles_without_network_or_writes(self):
         with patch("app.market.httpx.AsyncClient") as client:
             with patch.object(self.session, "commit") as commit:
