@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.market import get_market_research, router
+from app.market import compile_research_name_patterns, get_market_research, match_research_card_names, router
 from app.models import CardbaseWorkerLease, NewsEvent
 
 
@@ -32,6 +32,31 @@ class MarketResearchSeparationTests(unittest.TestCase):
     def tearDown(self):
         self.session.close()
         self.engine.dispose()
+
+    def test_news_matching_covers_names_beyond_previous_2000_row_limit(self):
+        names = [f"Sample Card {index:04d}" for index in range(2001)]
+        names.append("The Last Commander")
+        patterns = compile_research_name_patterns(names)
+
+        cards, match_type = match_research_card_names(
+            "A new spoiler for The Last Commander",
+            "The Last Commander enables a new strategy.",
+            patterns,
+        )
+
+        self.assertEqual(cards, ["The Last Commander"])
+        self.assertEqual(match_type, "title_mention")
+
+    def test_news_matching_prefers_title_mentions_and_uses_word_boundaries(self):
+        patterns = compile_research_name_patterns(["Sol Ring", "Ring"])
+        cards, match_type = match_research_card_names(
+            "Sol Ring sees new demand",
+            "The Ring is also discussed.",
+            patterns,
+        )
+
+        self.assertEqual(cards, ["Sol Ring"])
+        self.assertEqual(match_type, "title_mention")
 
     def test_research_read_returns_persisted_articles_without_network_or_writes(self):
         with patch("app.market.httpx.AsyncClient") as client:
