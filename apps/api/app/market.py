@@ -979,13 +979,39 @@ def match_research_card_names(
     patterns: list[tuple[str, re.Pattern[str]]],
 ) -> tuple[list[str], str]:
     """Match tracked card names, preferring title mentions over summary mentions."""
-    title_matches: list[str] = []
-    body_matches: list[str] = []
+    title_hits: dict[str, list[tuple[int, int]]] = {}
+    body_hits: dict[str, list[tuple[int, int]]] = {}
     for name, pattern in patterns:
-        if pattern.search(title):
-            title_matches.append(name)
-        elif pattern.search(searchable):
-            body_matches.append(name)
+        title_matches = list(pattern.finditer(title))
+        if title_matches:
+            title_hits[name] = [(match.start(), match.end()) for match in title_matches]
+            continue
+        body_matches = list(pattern.finditer(searchable))
+        if body_matches:
+            body_hits[name] = [(match.start(), match.end()) for match in body_matches]
+
+    def remove_nested_name_matches(
+        hits: dict[str, list[tuple[int, int]]],
+    ) -> list[str]:
+        kept: list[str] = []
+        for name, spans in hits.items():
+            nested_only = all(
+                any(
+                    len(other_name) > len(name)
+                    and other_start <= start
+                    and end <= other_end
+                    for other_name, other_spans in hits.items()
+                    if other_name != name
+                    for other_start, other_end in other_spans
+                )
+                for start, end in spans
+            )
+            if not nested_only:
+                kept.append(name)
+        return kept
+
+    title_matches = remove_nested_name_matches(title_hits)
+    body_matches = remove_nested_name_matches(body_hits)
     cards = list(dict.fromkeys(title_matches + body_matches))[:12]
     match_type = "title_mention" if title_matches else "body_mention" if body_matches else "no_collection_match"
     return cards, match_type
