@@ -1062,6 +1062,7 @@ async def collect_market_research(
                         continue
                     searchable = (title + " " + description).casefold()
                     cards, match_type = match_research_card_names(title, searchable, tracked_name_patterns)
+                    matched_printings = [printing for card_name in cards for printing in printings_by_name.get(card_name.casefold().strip(), [])]
                     articles.append({
                         "title": title,
                         "url": link.strip(),
