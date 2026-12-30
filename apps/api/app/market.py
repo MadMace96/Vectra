@@ -25,7 +25,7 @@ from app.database import get_db
 from app.models import CardbaseImportJob, CardbaseWorkerLease, ExternalPriceObservation, ForecastSnapshot, ForecastSnapshotRun, IngestionRun, NewsEvent, PriceObservation, TrackedPrinting, utc_now
 from app.card_intelligence_models import CardCollectibleProfile, CardCulturalSignal, CardOracleProfile, CardPrintingProfile
 from app.signals import apply_news_catalysts, backtest_price_series, classify_market_opportunity, evaluate_price_series, select_market_candidates
-from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import apply_cross_printing_relationships, backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 from app.card_intelligence import upsert_scryfall_metadata
 from app.strategy import select_trade_watchlists
 
@@ -1733,6 +1733,11 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         item["supply_data_fresh"] = bool(fresh)
         item.update(score_cultural_evidence(cultural_by_oracle.get(item.get("oracle_id"), []), now))
 
+    # Compare exact printings of the same Oracle card before assigning market
+    # segments or building movers. This is limited to the observed analysis
+    # window and explicitly reports incomplete peer coverage.
+    signals = apply_cross_printing_relationships(signals)
+
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
     catalyst_priors = load_catalyst_category_priors(db)
@@ -1827,17 +1832,17 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         "market_universe": total_market_printings,
         "market_coverage": market_coverage,
         "forecast_ready": len(forecasts),
-        "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout, premium-collector, buy-the-dip recovery, and sell-on-spike exit-review lanes; all strategy scores are watchlist heuristics, not trade instructions or return forecasts",
-        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium), "buy_the_dip": len(trade_watchlists["buy_the_dip"]), "sell_on_spike": len(trade_watchlists["sell_on_spike"]), "premium_spike_exit": len(trade_watchlists["premium_spike_exit"])},
+        "candidate_policy": "up to 15 near-term upside and downside forecasts, plus separate ordinary-card breakout, premium-collector, cross-printing lagging-demand, buy-the-dip recovery, and sell-on-spike exit-review lanes; cross-printing scores are research ranks, not return forecasts or probabilities",
+        "candidate_counts": {"upside": len(selected_upside), "downside": len(selected_downside), "breakout": len(selected_breakouts), "breakout_provisional": len(selected_provisional), "premium_collector": len(selected_premium), "cross_printing_lagging": len(breakout_groups["cross_printing_lagging"]), "buy_the_dip": len(trade_watchlists["buy_the_dip"]), "sell_on_spike": len(trade_watchlists["sell_on_spike"]), "premium_spike_exit": len(trade_watchlists["premium_spike_exit"])},
         "insufficient_data": len(signals) - len(forecasts),
         "insufficient_data_reasons": insufficient_reasons,
-        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory, verified per-printing transaction counts, or executable bid depth is included; dip and spike lanes are watchlists only, and news matches are leads, not proof of causation.",
+        "methodology": "The 30-day forecast uses 7-day and 30-day momentum/trend agreement adjusted for realized volatility. A 90-day trend helps distinguish a temporary pullback from persistent weakness when classifying downside candidates. MTGJSON TCGplayer retail USD history is preferred per printing; Cardbase raw history is fallback only when MTGJSON history is unavailable, and same-day Scryfall snapshots remain authoritative; a conservative recency-weighted news context overlay is applied. Forecasts require at least 7 observations across 7 calendar days. Printing counts are exact Scryfall distinct-printing counts when recently verified; EDHREC rank is a Commander-interest proxy, not sales demand. No inventory, verified per-printing transaction counts, or executable bid depth is included; dip and spike lanes are watchlists only, and news matches are leads, not proof of causation. Cross-printing classification compares observed printings sharing an Oracle identity using a material absolute and relative price gap; lagging-demand discoveries require rising base-copy momentum and a lagging premium printing. This is a separate prospective research signal, not a calibrated price forecast.",
         "research_articles": articles[:8],
         "research_status": (
             f"{min(len(articles), 8)} recent articles · exact-name market-universe matching"
             if articles else " · ".join(research.get("feed_errors", [])) or "No recent research articles were returned."
         ),
-        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, **trade_watchlists},
+        "opportunity_groups": {"upside": selected_upside, "downside": selected_downside, "breakout": selected_breakouts, "breakout_provisional": selected_provisional, "premium_collector": selected_premium, "cross_printing_lagging": breakout_groups["cross_printing_lagging"], **trade_watchlists},
         "signals": selected,
         "market_movers": market_movers,
     }
@@ -2068,7 +2073,7 @@ def snapshot_market_forecasts(
                     "confidence_pct", "signal", "opportunity_direction", "dip_type", "dip_explanation",
                     "impact_score", "oracle_id", "edhrec_rank", "printings_count",
                     "recent_printings_365d", "supply_checked_at", "supply_data_fresh", "printing_count_tier",
-                    "recent_printings_share_pct", "supply_demand_profile",
+                    "recent_printings_share_pct", "supply_demand_profile", "printing_comparison_status", "printing_classification_basis", "cross_printing_base_price", "cross_printing_base_printing_id", "cross_printing_price_gap_usd", "cross_printing_price_multiple", "cross_printing_base_change_7d_pct", "cross_printing_base_change_30d_pct", "cross_printing_premium_change_7d_pct", "cross_printing_lag_score", "cross_printing_lag_status",
                 )
             }
             feature_snapshot["snapshot_kind"] = item.get("snapshot_kind", "forecast")
