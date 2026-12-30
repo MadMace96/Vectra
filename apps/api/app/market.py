@@ -1755,7 +1755,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         )
     ).all() if oracle_ids_for_comparison else []
     peer_ids = list(dict.fromkeys(row.scryfall_id for row in peer_rows))
-    peer_histories = load_price_history_by_printing(db, peer_ids, cutoff)
+    peer_histories = load_price_history_by_printing(db, peer_ids, as_of_date - timedelta(days=37))
     comparison_signals = list(signals)
     finish_fields = (("normal", "market_usd"), ("foil", "foil_usd"), ("etched", "etched_usd"))
     for peer in peer_rows:
