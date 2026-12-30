@@ -105,7 +105,7 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
             and _number(row.get("latest_price")) is not None
             and (_number(row.get("latest_price")) or 0) > 0
             and (_number(row.get("price_data_quality_score"), 0.0) or 0.0) >= 65
-            and (_number(row.get("price_observation_age_days"), 99.0) or 99.0) <= 3
+            and _number(row.get("price_observation_age_days"), 99.0) <= 3
             and not row.get("price_spike_anomaly")
         ]
         base = min(base_rows, key=lambda row: float(row["latest_price"])) if base_rows else None
