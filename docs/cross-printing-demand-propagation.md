@@ -6,7 +6,7 @@ Separate ordinary player-market copies from materially more expensive versions o
 
 ## Printing classification
 
-- Compare exact printings grouped by Oracle identity.
+- Compare exact printing/finish variants grouped by Oracle identity; a single Scryfall printing may contribute separate normal, foil, and etched price series.
 - Use the cheapest credible normal/nonfoil printing as the accessible base reference when one is available.
 - Classify each printing independently.
 - A foil, etched, showcase, borderless, promo, or full-art flag alone does not automatically make a printing premium.
@@ -26,4 +26,4 @@ The lane is a research lead, not a price forecast, probability, or buy signal. I
 
 ## Coverage and leakage safeguards
 
-The market API supplements its rotating analysis window with price history for all known active market-scope printings sharing the Oracle identities in that window. This is broader than the current forecast window, but it is not a complete Scryfall catalog: undiscovered or untracked printings cannot be compared. The response records the comparison scope and base-printing reference. Only observations available as of the current evaluation date are used; later prices are never used as input features.
+The market API supplements its rotating analysis window with finish-specific price history for all known active market-scope printings sharing the Oracle identities in that window. This is broader than the current forecast window, but it is not a complete Scryfall catalog: undiscovered or untracked printings cannot be compared. The response records the comparison scope and base-printing reference. Only observations available as of the current evaluation date are used; later prices are never used as input features.
