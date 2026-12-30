@@ -87,9 +87,10 @@ def _has_material_price_gap(price: float, base_price: float) -> bool:
 def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Compare observed printings of each Oracle card and identify lagging premium demand.
 
-    The input is the current tracked analysis window, not a claim that every
-    Scryfall printing is present. Classification is exact-printing-level and
-    price-relative; finish/treatment labels alone do not make a printing premium.
+    The input includes known active market printings for the Oracle identities in
+    the current analysis window, not every Scryfall catalog printing. Classification
+    is exact-printing-level and price-relative; finish/treatment labels alone do
+    not make a printing premium.
     """
     enriched = [dict(item) for item in signals]
     by_oracle: dict[str, list[dict[str, Any]]] = {}
