@@ -56,6 +56,21 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertAlmostEqual(by_id["foil"]["cross_printing_price_gap_usd"], 11.85, places=2)
         self.assertGreater(by_id["foil"]["cross_printing_price_multiple"], 50)
 
+    def test_same_scryfall_printing_can_have_separate_nonfoil_and_foil_markets(self):
+        normal = signal(
+            printing_id="same-printing", printing_variant_id="same-printing:normal",
+            oracle_id="shared", latest_price=0.20, price_finish="normal",
+            price_data_quality_score=90, price_observation_age_days=0,
+        )
+        foil = signal(
+            printing_id="same-printing", printing_variant_id="same-printing:foil",
+            oracle_id="shared", latest_price=11.00, price_finish="foil",
+            price_data_quality_score=90, price_observation_age_days=0,
+        )
+        rows = apply_cross_printing_relationships([normal, foil])
+        self.assertEqual(rows[0]["market_segment"], "ordinary")
+        self.assertEqual(rows[1]["market_segment"], "premium_collector")
+
     def test_small_alternate_printing_price_gap_stays_in_ordinary_market(self):
         base = signal(printing_id="base", oracle_id="shared", latest_price=8.00, price_finish="normal", price_data_quality_score=90, price_observation_age_days=0)
         alternate = signal(printing_id="alternate", oracle_id="shared", latest_price=9.00, price_finish="foil", price_data_quality_score=90, price_observation_age_days=0)
