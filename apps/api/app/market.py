@@ -1767,6 +1767,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         })
         comparison_signals.append(peer_signal)
 
+    # Mark the comparison scope for both in-window and supplemental peers.
+    for comparison_item in comparison_signals:
+        comparison_item["printing_comparison_scope"] = "all_known_active_market_printings"
+
     # Compare exact printings across the known active market universe before
     # assigning segments or building movers. Untracked Scryfall catalog
     # printings remain outside this comparison until discovered and priced.
