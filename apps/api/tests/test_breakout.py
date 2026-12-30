@@ -47,8 +47,8 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(classify_market_segment(foil), "ordinary")
 
     def test_foil_can_be_premium_below_100_when_peer_price_gap_is_material(self):
-        base = signal(printing_id="base", oracle_id="shared", latest_price=0.15, price_finish="normal")
-        foil = signal(printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil")
+        base = signal(printing_id="base", oracle_id="shared", latest_price=0.15, price_finish="normal", price_data_quality_score=90, price_observation_age_days=0)
+        foil = signal(printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil", price_data_quality_score=90, price_observation_age_days=0)
         rows = apply_cross_printing_relationships([base, foil])
         by_id = {row["printing_id"]: row for row in rows}
         self.assertEqual(by_id["base"]["market_segment"], "ordinary")
@@ -57,19 +57,19 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertGreater(by_id["foil"]["cross_printing_price_multiple"], 50)
 
     def test_small_alternate_printing_price_gap_stays_in_ordinary_market(self):
-        base = signal(printing_id="base", oracle_id="shared", latest_price=8.00, price_finish="normal")
-        alternate = signal(printing_id="alternate", oracle_id="shared", latest_price=9.00, price_finish="foil")
+        base = signal(printing_id="base", oracle_id="shared", latest_price=8.00, price_finish="normal", price_data_quality_score=90, price_observation_age_days=0)
+        alternate = signal(printing_id="alternate", oracle_id="shared", latest_price=9.00, price_finish="foil", price_data_quality_score=90, price_observation_age_days=0)
         rows = apply_cross_printing_relationships([base, alternate])
         self.assertTrue(all(row["market_segment"] == "ordinary" for row in rows))
 
     def test_base_copy_demand_can_surface_a_lagging_foil_without_changing_forecast(self):
         base = signal(
             printing_id="base", oracle_id="shared", latest_price=0.25, price_finish="normal",
-            change_7d_pct=25.0, change_30d_pct=42.0, price_data_quality_score=90,
+            change_7d_pct=25.0, change_30d_pct=42.0, price_data_quality_score=90, price_observation_age_days=0,
         )
         foil = signal(
             printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil",
-            change_7d_pct=2.0, change_30d_pct=4.0, price_data_quality_score=90,
+            change_7d_pct=2.0, change_30d_pct=4.0, price_data_quality_score=90, price_observation_age_days=0,
         )
         rows = apply_cross_printing_relationships([base, foil])
         lagging = next(row for row in rows if row["printing_id"] == "foil")
@@ -87,7 +87,7 @@ class BreakoutScoringTests(unittest.TestCase):
         )
         stale_foil = signal(
             printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil",
-            change_7d_pct=2.0, price_data_quality_score=40,
+            change_7d_pct=2.0, price_data_quality_score=40, price_observation_age_days=0,
         )
         rows = apply_cross_printing_relationships([base, stale_foil])
         self.assertEqual(next(row for row in rows if row["printing_id"] == "foil")["cross_printing_lag_status"], "not_confirmed")
