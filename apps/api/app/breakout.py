@@ -104,6 +104,9 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
             if _is_base_finish(row)
             and _number(row.get("latest_price")) is not None
             and (_number(row.get("latest_price")) or 0) > 0
+            and (_number(row.get("price_data_quality_score"), 0.0) or 0.0) >= 65
+            and (_number(row.get("price_observation_age_days"), 99.0) or 99.0) <= 3
+            and not row.get("price_spike_anomaly")
         ]
         base = min(base_rows, key=lambda row: float(row["latest_price"])) if base_rows else None
         base_price = float(base["latest_price"]) if base else None
@@ -112,9 +115,15 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
             hard_premium = bool(row.get("is_serialized")) or bool(row.get("is_premium_collectible"))
             gap = price - base_price if price is not None and base_price is not None else None
             multiple = price / base_price if price is not None and base_price and base_price > 0 else None
+            candidate_price_is_credible = (
+                (_number(row.get("price_data_quality_score"), 0.0) or 0.0) >= 65
+                and (_number(row.get("price_observation_age_days"), 99.0) or 99.0) <= 3
+                and not row.get("price_spike_anomaly")
+            )
             material_gap = bool(
                 price is not None and base_price is not None
                 and row.get("printing_id") != (base or {}).get("printing_id")
+                and candidate_price_is_credible
                 and _has_material_price_gap(price, base_price)
             )
             premium = hard_premium or material_gap
