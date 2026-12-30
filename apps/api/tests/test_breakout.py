@@ -68,7 +68,7 @@ class BreakoutScoringTests(unittest.TestCase):
             change_7d_pct=25.0, change_30d_pct=42.0, price_data_quality_score=90,
         )
         foil = signal(
-            printing_id="foil", oracle_id="shared", latest_price=2.00, price_finish="foil",
+            printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil",
             change_7d_pct=2.0, change_30d_pct=4.0, price_data_quality_score=90,
         )
         rows = apply_cross_printing_relationships([base, foil])
