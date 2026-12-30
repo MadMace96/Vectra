@@ -119,7 +119,7 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
             )
             premium = hard_premium or material_gap
             row["market_segment"] = "premium_collector" if premium else "ordinary"
-            row["printing_comparison_status"] = "observed_peer_comparison" if base is not None and len(rows) > 1 else "insufficient_observed_printings"
+            row["printing_comparison_status"] = "known_active_market_peers" if base is not None and len(rows) > 1 and row.get("printing_comparison_scope") == "all_known_active_market_printings" else "observed_peer_comparison" if base is not None and len(rows) > 1 else "insufficient_observed_printings"
             row["cross_printing_base_price"] = round(base_price, 4) if base_price is not None else None
             row["cross_printing_base_printing_id"] = base.get("printing_id") if base else None
             row["cross_printing_price_gap_usd"] = round(gap, 4) if gap is not None else None
