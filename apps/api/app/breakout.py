@@ -123,7 +123,7 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
             )
             material_gap = bool(
                 price is not None and base_price is not None
-                and row.get("printing_id") != (base or {}).get("printing_id")
+                and (row.get("printing_variant_id") or f"{row.get('printing_id')}:{row.get('price_finish')}") != ((base or {}).get("printing_variant_id") or f"{(base or {}).get('printing_id')}:{(base or {}).get('price_finish')}")
                 and candidate_price_is_credible
                 and _has_material_price_gap(price, base_price)
             )
@@ -148,7 +148,7 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
         base_change30 = _number(base.get("change_30d_pct"))
         base_quality = _number(base.get("price_data_quality_score"), 0.0) or 0.0
         for row in rows:
-            if row.get("market_segment") != "premium_collector" or row.get("printing_id") == base.get("printing_id"):
+            if row.get("market_segment") != "premium_collector" or (row.get("printing_variant_id") or f"{row.get('printing_id')}:{row.get('price_finish')}") == (base.get("printing_variant_id") or f"{base.get('printing_id')}:{base.get('price_finish')}"):
                 continue
             price = _number(row.get("latest_price"))
             change7 = _number(row.get("change_7d_pct"))
@@ -334,7 +334,7 @@ def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int = MAX_BREAKOUT_CANDIDATES) -> dict[str, list[dict[str, Any]]]:
+def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int = MAX_BREAKOUT_CANDIDATES, cross_printing_signals: list[dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
     """Return card-level ordinary opportunities and printing-level premium collector lanes.
 
     Ordinary market opportunities are card-level: alternate printings of one
@@ -344,7 +344,7 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
     printing-level because finish and treatment materially change value.
     """
     limit = max(1, min(int(per_segment), MAX_BREAKOUT_CANDIDATES))
-    signals = apply_cross_printing_relationships(signals)
+    signals = apply_cross_printing_relationships(cross_printing_signals if cross_printing_signals is not None else signals)
     buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": [], "provisional": [], "cross_printing_lagging": []}
     best_ordinary: dict[str, tuple[str, dict[str, Any]]] = {}
     best_premium: dict[str, dict[str, Any]] = {}
@@ -367,7 +367,7 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
             buckets["cross_printing_lagging"].append(scored)
 
         if segment == "premium_collector":
-            identity = str(scored.get("printing_id") or scored.get("name") or "")
+            identity = str(scored.get("printing_variant_id") or scored.get("printing_id") or scored.get("name") or "")
             if not identity:
                 continue
             current = best_premium.get(identity)
@@ -384,7 +384,7 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
         else:
             lane = "ordinary"
 
-        identity = str(scored.get("oracle_id") or scored.get("printing_id") or scored.get("name") or "")
+        identity = str(scored.get("oracle_id") or scored.get("printing_variant_id") or scored.get("printing_id") or scored.get("name") or "")
         if not identity:
             continue
         current = best_ordinary.get(identity)
