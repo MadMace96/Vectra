@@ -36,7 +36,7 @@ class TradeWatchlistTests(unittest.TestCase):
         self.assertFalse(score_spike_exit(base(change_7d_pct=24, price_spike_anomaly=True))["spike_exit_eligible"])
 
     def test_premium_spikes_stay_in_separate_lane(self):
-        premium = base(change_7d_pct=25, printing_frame_effects=["showcase"], collectible_full_art=True)
+        premium = base(change_7d_pct=25, market_segment="premium_collector", printing_frame_effects=["showcase"], collectible_full_art=True)
         groups = select_trade_watchlists([premium])
         self.assertEqual(len(groups["premium_spike_exit"]), 1)
         self.assertEqual(len(groups["sell_on_spike"]), 0)
