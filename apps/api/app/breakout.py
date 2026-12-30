@@ -56,24 +56,127 @@ def measure_price_data_quality(points: list[dict[str, Any]], as_of: date | datet
     }
 
 
-def classify_market_segment(signal: dict[str, Any]) -> str:
-    """Separate premium collector printings from ordinary market breakouts."""
-    premium_finish_terms = {"foil", "etched", "surge", "textured", "gilded"}
-    frame_terms = {"showcase", "extendedart", "borderless", "inverted", "etched", "textless"}
-    frames = {str(value).lower().replace("_", "").replace("-", "") for value in (signal.get("printing_frame_effects") or [])}
-    promo_types = {str(value).lower() for value in (signal.get("collectible_promo_types") or [])}
-    premium = (
-        bool(signal.get("is_serialized"))
-        or bool(signal.get("is_premium_collectible"))
-        or bool(signal.get("printing_promo"))
-        or bool(signal.get("collectible_full_art"))
-        or bool(signal.get("collectible_variation"))
-        or bool(signal.get("collectible_textless"))
-        or bool(frames & frame_terms)
-        or bool(promo_types)
-        or str(signal.get("price_finish") or "").lower() in premium_finish_terms
+# Price gaps are evaluated relative to the cheapest credible base printing.
+# These are materiality guards, not a fixed card-price cutoff.
+CROSS_PRINTING_MIN_ABSOLUTE_GAP_USD = 10.0
+CROSS_PRINTING_MIN_RELATIVE_MULTIPLE = 2.5
+CROSS_PRINTING_ALT_MIN_PRICE_USD = 10.0
+CROSS_PRINTING_ALT_MIN_GAP_USD = 8.0
+CROSS_PRINTING_ALT_MIN_MULTIPLE = 3.0
+
+
+def _is_base_finish(signal: dict[str, Any]) -> bool:
+    return str(signal.get("price_finish") or "").strip().casefold() in {"normal", "nonfoil", "non-foil"}
+
+
+def _has_material_price_gap(price: float, base_price: float) -> bool:
+    if base_price <= 0 or price <= base_price:
+        return False
+    gap = price - base_price
+    multiple = price / base_price
+    return (
+        gap >= CROSS_PRINTING_MIN_ABSOLUTE_GAP_USD
+        and multiple >= CROSS_PRINTING_MIN_RELATIVE_MULTIPLE
+    ) or (
+        price >= CROSS_PRINTING_ALT_MIN_PRICE_USD
+        and gap >= CROSS_PRINTING_ALT_MIN_GAP_USD
+        and multiple >= CROSS_PRINTING_ALT_MIN_MULTIPLE
     )
-    return "premium_collector" if premium else "ordinary"
+
+
+def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compare observed printings of each Oracle card and identify lagging premium demand.
+
+    The input is the current tracked analysis window, not a claim that every
+    Scryfall printing is present. Classification is exact-printing-level and
+    price-relative; finish/treatment labels alone do not make a printing premium.
+    """
+    enriched = [dict(item) for item in signals]
+    by_oracle: dict[str, list[dict[str, Any]]] = {}
+    for item in enriched:
+        oracle_id = str(item.get("oracle_id") or "")
+        if oracle_id:
+            by_oracle.setdefault(oracle_id, []).append(item)
+
+    for oracle_id, rows in by_oracle.items():
+        base_rows = [
+            row for row in rows
+            if _is_base_finish(row)
+            and _number(row.get("latest_price")) is not None
+            and (_number(row.get("latest_price")) or 0) > 0
+        ]
+        base = min(base_rows, key=lambda row: float(row["latest_price"])) if base_rows else None
+        base_price = float(base["latest_price"]) if base else None
+        for row in rows:
+            price = _number(row.get("latest_price"))
+            hard_premium = bool(row.get("is_serialized")) or bool(row.get("is_premium_collectible"))
+            gap = price - base_price if price is not None and base_price is not None else None
+            multiple = price / base_price if price is not None and base_price and base_price > 0 else None
+            material_gap = bool(
+                price is not None and base_price is not None
+                and row.get("printing_id") != (base or {}).get("printing_id")
+                and _has_material_price_gap(price, base_price)
+            )
+            premium = hard_premium or material_gap
+            row["market_segment"] = "premium_collector" if premium else "ordinary"
+            row["printing_comparison_status"] = "observed_peer_comparison" if base is not None and len(rows) > 1 else "insufficient_observed_printings"
+            row["cross_printing_base_price"] = round(base_price, 4) if base_price is not None else None
+            row["cross_printing_base_printing_id"] = base.get("printing_id") if base else None
+            row["cross_printing_price_gap_usd"] = round(gap, 4) if gap is not None else None
+            row["cross_printing_price_multiple"] = round(multiple, 3) if multiple is not None else None
+            row["printing_classification_basis"] = (
+                "explicit_serialized_or_scarce_collectible" if hard_premium
+                else "material_cross_printing_price_gap" if material_gap
+                else "base_or_no_material_gap"
+            )
+
+        # Demand propagation is a separate discovery signal, not a price forecast.
+        if base is None:
+            continue
+        base_change7 = _number(base.get("change_7d_pct"))
+        base_change30 = _number(base.get("change_30d_pct"))
+        base_quality = _number(base.get("price_data_quality_score"), 0.0) or 0.0
+        for row in rows:
+            if row.get("market_segment") != "premium_collector" or row.get("printing_id") == base.get("printing_id"):
+                continue
+            price = _number(row.get("latest_price"))
+            change7 = _number(row.get("change_7d_pct"))
+            change30 = _number(row.get("change_30d_pct"))
+            quality = _number(row.get("price_data_quality_score"), 0.0) or 0.0
+            if price is None or change7 is None or base_change7 is None:
+                continue
+            base_acceleration = max(0.0, base_change7) + 0.25 * max(0.0, base_change30 or 0.0)
+            premium_lag = max(0.0, base_change7 - change7)
+            eligible = (
+                (base_change7 >= 8.0 or (base_change30 is not None and base_change30 >= 15.0))
+                and change7 < 15.0
+                and premium_lag >= 5.0
+                and quality >= 65
+                and base_quality >= 65
+                and not row.get("price_spike_anomaly")
+                and not base.get("price_spike_anomaly")
+            )
+            score = min(100.0, 2.0 * base_acceleration + 1.5 * premium_lag)
+            row["cross_printing_base_change_7d_pct"] = base_change7
+            row["cross_printing_base_change_30d_pct"] = base_change30
+            row["cross_printing_premium_change_7d_pct"] = change7
+            row["cross_printing_lag_score"] = round(score, 1)
+            row["cross_printing_lag_status"] = "lagging_opportunity" if eligible else "not_confirmed"
+            row["cross_printing_lag_reason"] = (
+                "The accessible base printing is gaining momentum while this premium printing has not followed; this is a research lead, not a forecast."
+                if eligible else
+                "Cross-printing demand propagation criteria are not currently met."
+            )
+    return enriched
+
+
+def classify_market_segment(signal: dict[str, Any]) -> str:
+    """Classify an exact printing using cross-printing price relationships."""
+    if signal.get("market_segment") in {"ordinary", "premium_collector"}:
+        return str(signal["market_segment"])
+    if bool(signal.get("is_serialized")) or bool(signal.get("is_premium_collectible")):
+        return "premium_collector"
+    return "ordinary"
 
 
 def score_breakout_potential(signal: dict[str, Any]) -> dict[str, Any]:
@@ -230,7 +333,8 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
     printing-level because finish and treatment materially change value.
     """
     limit = max(1, min(int(per_segment), MAX_BREAKOUT_CANDIDATES))
-    buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": [], "provisional": []}
+    signals = apply_cross_printing_relationships(signals)
+    buckets: dict[str, list[dict[str, Any]]] = {"ordinary": [], "premium": [], "provisional": [], "cross_printing_lagging": []}
     best_ordinary: dict[str, tuple[str, dict[str, Any]]] = {}
     best_premium: dict[str, dict[str, Any]] = {}
 
@@ -248,6 +352,8 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
         segment = scored.get("market_segment")
         if segment not in {"ordinary", "premium_collector"}:
             continue
+        if scored.get("cross_printing_lag_status") == "lagging_opportunity":
+            buckets["cross_printing_lagging"].append(scored)
 
         if segment == "premium_collector":
             identity = str(scored.get("printing_id") or scored.get("name") or "")
@@ -279,10 +385,16 @@ def select_breakout_candidates(signals: list[dict[str, Any]], per_segment: int =
     buckets["premium"] = list(best_premium.values())
 
     for lane in buckets:
-        buckets[lane].sort(
-            key=lambda item: (float(item.get("breakout_potential_score") or 0), float(item.get("confidence_pct") or 0)),
-            reverse=True,
-        )
+        if lane == "cross_printing_lagging":
+            buckets[lane].sort(
+                key=lambda item: (float(item.get("cross_printing_lag_score") or 0), float(item.get("cross_printing_price_multiple") or 0)),
+                reverse=True,
+            )
+        else:
+            buckets[lane].sort(
+                key=lambda item: (float(item.get("breakout_potential_score") or 0), float(item.get("confidence_pct") or 0)),
+                reverse=True,
+            )
         buckets[lane] = buckets[lane][:limit]
     return buckets
 
