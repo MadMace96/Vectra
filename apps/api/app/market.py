@@ -1650,6 +1650,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         signal["price_finish"] = series["finish"]
         signal["input_watermark"] = series["input_watermark"]
         signal["printing_id"] = printing.scryfall_id
+        signal["printing_variant_id"] = f"{printing.scryfall_id}:{series['finish'] or 'unknown'}"
         signal["set_code"] = printing.set_code
         signal["scope"] = printing.scope
         signals.append(signal)
@@ -1738,6 +1739,10 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     # This lets a cheap base printing be compared with its known foil/alternate
     # printings even when those peers fall in a different rotation window.
     current_printing_ids = {str(item.get("printing_id") or "") for item in signals}
+    current_variants = {
+        (str(item.get("printing_id") or ""), str(item.get("price_finish") or ""))
+        for item in signals
+    }
     oracle_ids_for_comparison = {str(item.get("oracle_id") or "") for item in signals if item.get("oracle_id")}
     peer_rows = db.execute(
         select(CardPrintingProfile.scryfall_id, CardOracleProfile.oracle_id, TrackedPrinting.name)
@@ -1749,33 +1754,56 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
             TrackedPrinting.scope == "market",
         )
     ).all() if oracle_ids_for_comparison else []
-    peer_ids = [row.scryfall_id for row in peer_rows if row.scryfall_id not in current_printing_ids]
+    peer_ids = list(dict.fromkeys(row.scryfall_id for row in peer_rows))
     peer_histories = load_price_history_by_printing(db, peer_ids, cutoff)
     comparison_signals = list(signals)
+    finish_fields = (("normal", "market_usd"), ("foil", "foil_usd"), ("etched", "etched_usd"))
     for peer in peer_rows:
-        if peer.scryfall_id in current_printing_ids:
-            continue
-        peer_series = build_canonical_market_series(peer_histories.get(peer.scryfall_id, []))
-        peer_signal = evaluate_price_series(peer.name, peer_series["points"], as_of_date)
-        peer_signal.update(measure_price_data_quality(peer_series["points"], as_of_date))
-        peer_signal.update({
-            "printing_id": peer.scryfall_id,
-            "oracle_id": peer.oracle_id,
-            "price_finish": peer_series["finish"],
-            "input_watermark": peer_series["input_watermark"],
-            "printing_comparison_scope": "all_known_active_market_printings",
-        })
-        comparison_signals.append(peer_signal)
+        history = peer_histories.get(peer.scryfall_id, [])
+        for finish, field in finish_fields:
+            if (peer.scryfall_id, finish) in current_variants:
+                continue
+            points = []
+            watermarks = []
+            for observation in history:
+                value = getattr(observation, field, None)
+                try:
+                    price = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(price) or price <= 0 or observation.observed_on > as_of_date:
+                    continue
+                points.append({"date": observation.observed_on, "price": price})
+                captured_at = getattr(observation, f"_{field}_captured_at", None) or getattr(observation, "captured_at", None)
+                if captured_at is not None:
+                    watermarks.append(captured_at)
+            if not points:
+                continue
+            peer_signal = evaluate_price_series(peer.name, points, as_of_date)
+            peer_signal.update(measure_price_data_quality(points, as_of_date))
+            peer_signal.update({
+                "printing_id": peer.scryfall_id,
+                "printing_variant_id": f"{peer.scryfall_id}:{finish}",
+                "oracle_id": peer.oracle_id,
+                "price_finish": finish,
+                "input_watermark": max(watermarks).isoformat() if watermarks else None,
+                "printing_comparison_scope": "all_known_active_market_printings_and_finishes",
+            })
+            comparison_signals.append(peer_signal)
 
-    # Mark the comparison scope for both in-window and supplemental peers.
+    # Compare exact printing/finish variants across all known active market
+    # peers. Untracked Scryfall catalog printings remain outside this universe.
     for comparison_item in comparison_signals:
-        comparison_item["printing_comparison_scope"] = "all_known_active_market_printings"
-
-    # Compare exact printings across the known active market universe before
-    # assigning segments or building movers. Untracked Scryfall catalog
-    # printings remain outside this comparison until discovered and priced.
+        comparison_item["printing_comparison_scope"] = "all_known_active_market_printings_and_finishes"
     enriched_comparisons = apply_cross_printing_relationships(comparison_signals)
-    signals = [item for item in enriched_comparisons if str(item.get("printing_id") or "") in current_printing_ids]
+    enriched_by_variant = {
+        (str(item.get("printing_id") or ""), str(item.get("price_finish") or "")): item
+        for item in enriched_comparisons
+    }
+    signals = [
+        enriched_by_variant.get((str(item.get("printing_id") or ""), str(item.get("price_finish") or "")), item)
+        for item in signals
+    ]
 
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
@@ -1812,7 +1840,7 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
     selected_groups = select_market_candidates(forecasts, per_direction=limit)
     selected_upside = selected_groups["upside"]
     selected_downside = selected_groups["downside"]
-    breakout_groups = select_breakout_candidates(forecasts, per_segment=limit)
+    breakout_groups = select_breakout_candidates(forecasts, per_segment=limit, cross_printing_signals=enriched_comparisons)
     trade_watchlists = select_trade_watchlists(forecasts, limit=limit)
     selected_breakouts = breakout_groups["ordinary"]
     selected_premium = breakout_groups["premium"]
