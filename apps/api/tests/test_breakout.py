@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, timedelta
 
-from app.breakout import backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
+from app.breakout import apply_cross_printing_relationships, backtest_breakout_series, classify_market_segment, measure_price_data_quality, score_breakout_potential, score_cultural_evidence, select_breakout_candidates, summarize_breakout_backtests
 
 
 def signal(**overrides):
@@ -32,7 +32,7 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(result["breakout_tier"], "outside_price_band")
 
     def test_premium_treatment_is_classified_separately(self):
-        premium = signal(printing_frame_effects=["showcase"], collectible_full_art=True)
+        premium = signal(printing_frame_effects=["showcase"], collectible_full_art=True, is_serialized=True)
         self.assertEqual(classify_market_segment(premium), "premium_collector")
         groups = select_breakout_candidates([signal(), premium])
         self.assertEqual(len(groups["ordinary"]), 1)
@@ -44,7 +44,53 @@ class BreakoutScoringTests(unittest.TestCase):
         normal = signal(printing_finishes=["nonfoil", "foil"], price_finish="normal")
         foil = signal(printing_finishes=["nonfoil", "foil"], price_finish="foil")
         self.assertEqual(classify_market_segment(normal), "ordinary")
-        self.assertEqual(classify_market_segment(foil), "premium_collector")
+        self.assertEqual(classify_market_segment(foil), "ordinary")
+
+    def test_foil_can_be_premium_below_100_when_peer_price_gap_is_material(self):
+        base = signal(printing_id="base", oracle_id="shared", latest_price=0.15, price_finish="normal")
+        foil = signal(printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil")
+        rows = apply_cross_printing_relationships([base, foil])
+        by_id = {row["printing_id"]: row for row in rows}
+        self.assertEqual(by_id["base"]["market_segment"], "ordinary")
+        self.assertEqual(by_id["foil"]["market_segment"], "premium_collector")
+        self.assertAlmostEqual(by_id["foil"]["cross_printing_price_gap_usd"], 11.85, places=2)
+        self.assertGreater(by_id["foil"]["cross_printing_price_multiple"], 50)
+
+    def test_small_alternate_printing_price_gap_stays_in_ordinary_market(self):
+        base = signal(printing_id="base", oracle_id="shared", latest_price=8.00, price_finish="normal")
+        alternate = signal(printing_id="alternate", oracle_id="shared", latest_price=9.00, price_finish="foil")
+        rows = apply_cross_printing_relationships([base, alternate])
+        self.assertTrue(all(row["market_segment"] == "ordinary" for row in rows))
+
+    def test_base_copy_demand_can_surface_a_lagging_foil_without_changing_forecast(self):
+        base = signal(
+            printing_id="base", oracle_id="shared", latest_price=0.25, price_finish="normal",
+            change_7d_pct=25.0, change_30d_pct=42.0, price_data_quality_score=90,
+        )
+        foil = signal(
+            printing_id="foil", oracle_id="shared", latest_price=2.00, price_finish="foil",
+            change_7d_pct=2.0, change_30d_pct=4.0, price_data_quality_score=90,
+        )
+        rows = apply_cross_printing_relationships([base, foil])
+        lagging = next(row for row in rows if row["printing_id"] == "foil")
+        self.assertEqual(lagging["market_segment"], "premium_collector")
+        self.assertEqual(lagging["cross_printing_lag_status"], "lagging_opportunity")
+        self.assertGreater(lagging["cross_printing_lag_score"], 0)
+        groups = select_breakout_candidates([base, foil])
+        self.assertEqual(len(groups["cross_printing_lagging"]), 1)
+        self.assertEqual(groups["cross_printing_lagging"][0]["printing_id"], "foil")
+
+    def test_cross_printing_lag_requires_fresh_price_quality_and_no_anomaly(self):
+        base = signal(
+            printing_id="base", oracle_id="shared", latest_price=0.25, price_finish="normal",
+            change_7d_pct=25.0, change_30d_pct=42.0, price_data_quality_score=90,
+        )
+        stale_foil = signal(
+            printing_id="foil", oracle_id="shared", latest_price=12.00, price_finish="foil",
+            change_7d_pct=2.0, price_data_quality_score=40,
+        )
+        rows = apply_cross_printing_relationships([base, stale_foil])
+        self.assertEqual(next(row for row in rows if row["printing_id"] == "foil")["cross_printing_lag_status"], "not_confirmed")
 
     def test_verified_cultural_attention_can_surface_an_early_pre_breakout_watch(self):
         result = score_breakout_potential(signal(
@@ -221,8 +267,8 @@ class BreakoutScoringTests(unittest.TestCase):
         self.assertEqual(appearances[0]["printing_id"], "print-a")
 
     def test_premium_collector_printings_remain_distinct(self):
-        first = signal(printing_id="premium-a", oracle_id="same-oracle", printing_frame_effects=["showcase"])
-        second = signal(printing_id="premium-b", oracle_id="same-oracle", printing_frame_effects=["showcase"], latest_price=4.0)
+        first = signal(printing_id="premium-a", oracle_id="same-oracle", is_serialized=True)
+        second = signal(printing_id="premium-b", oracle_id="same-oracle", is_serialized=True, latest_price=4.0)
         groups = select_breakout_candidates([first, second])
         self.assertEqual(len(groups["premium"]), 2)
 
