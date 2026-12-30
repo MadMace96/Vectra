@@ -88,7 +88,7 @@ class BatchedPriceHistoryTests(unittest.TestCase):
         captured = {}
 
         def fake_history(db, printing_ids, cutoff):
-            captured["cutoff"] = cutoff
+            captured.setdefault("cutoff", cutoff)
             captured["printing_ids"] = printing_ids
             return {}
 
