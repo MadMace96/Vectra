@@ -1733,10 +1733,45 @@ def build_market_signals_payload(db: Session, limit: int = 15, days: int = 90) -
         item["supply_data_fresh"] = bool(fresh)
         item.update(score_cultural_evidence(cultural_by_oracle.get(item.get("oracle_id"), []), now))
 
-    # Compare exact printings of the same Oracle card before assigning market
-    # segments or building movers. This is limited to the observed analysis
-    # window and explicitly reports incomplete peer coverage.
-    signals = apply_cross_printing_relationships(signals)
+    # Pull price history for every known active market printing of the Oracle
+    # cards in this window, not just the 2,000 rows currently being forecast.
+    # This lets a cheap base printing be compared with its known foil/alternate
+    # printings even when those peers fall in a different rotation window.
+    current_printing_ids = {str(item.get("printing_id") or "") for item in signals}
+    oracle_ids_for_comparison = {str(item.get("oracle_id") or "") for item in signals if item.get("oracle_id")}
+    peer_rows = db.execute(
+        select(CardPrintingProfile.scryfall_id, CardOracleProfile.oracle_id, TrackedPrinting.name)
+        .join(CardOracleProfile, CardOracleProfile.oracle_id == CardPrintingProfile.oracle_id)
+        .join(TrackedPrinting, TrackedPrinting.scryfall_id == CardPrintingProfile.scryfall_id)
+        .where(
+            CardOracleProfile.oracle_id.in_(oracle_ids_for_comparison),
+            TrackedPrinting.active.is_(True),
+            TrackedPrinting.scope == "market",
+        )
+    ).all() if oracle_ids_for_comparison else []
+    peer_ids = [row.scryfall_id for row in peer_rows if row.scryfall_id not in current_printing_ids]
+    peer_histories = load_price_history_by_printing(db, peer_ids, cutoff)
+    comparison_signals = list(signals)
+    for peer in peer_rows:
+        if peer.scryfall_id in current_printing_ids:
+            continue
+        peer_series = build_canonical_market_series(peer_histories.get(peer.scryfall_id, []))
+        peer_signal = evaluate_price_series(peer.name, peer_series["points"], as_of_date)
+        peer_signal.update(measure_price_data_quality(peer_series["points"], as_of_date))
+        peer_signal.update({
+            "printing_id": peer.scryfall_id,
+            "oracle_id": peer.oracle_id,
+            "price_finish": peer_series["finish"],
+            "input_watermark": peer_series["input_watermark"],
+            "printing_comparison_scope": "all_known_active_market_printings",
+        })
+        comparison_signals.append(peer_signal)
+
+    # Compare exact printings across the known active market universe before
+    # assigning segments or building movers. Untracked Scryfall catalog
+    # printings remain outside this comparison until discovered and priced.
+    enriched_comparisons = apply_cross_printing_relationships(comparison_signals)
+    signals = [item for item in enriched_comparisons if str(item.get("printing_id") or "") in current_printing_ids]
 
     research = get_market_research(limit=30, db=db)
     articles = research.get("articles", [])
