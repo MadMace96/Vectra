@@ -12,6 +12,7 @@ type Speculation = {
   price_metric?: string | null;
   is_provisional?: boolean;
   printing_id?: string;
+  printing_variant_id?: string;
   set_code?: string;
   price_finish?: string | null;
   latest_price?: number | null;
@@ -20,6 +21,12 @@ type Speculation = {
   confidence_pct?: number | null;
   change_7d_pct?: number | null;
   change_30d_pct?: number | null;
+  cross_printing_lag_score?: number | null;
+  cross_printing_base_price?: number | null;
+  cross_printing_base_change_7d_pct?: number | null;
+  cross_printing_premium_change_7d_pct?: number | null;
+  cross_printing_lag_reason?: string;
+  printing_comparison_status?: string;
   opportunity_direction?: "upside" | "downside" | "watch";
   impact_score?: number;
   drivers?: string[];
@@ -64,9 +71,34 @@ function SpeculationRow({ card, direction, index, onOpen }: { card: Speculation;
   </article>;
 }
 
+function CrossPrintingRow({ card, index, onOpen }: { card: Speculation; index: number; onOpen: (card: Speculation) => void }) {
+  return <article className="spec-row">
+    <button className="spec-thumb-button" type="button" onClick={() => onOpen(card)} aria-label={"Enlarge " + card.name + " foil or premium card"}><img className="spec-thumb" src={cardArt(card)} alt={card.name + " premium printing"} loading="lazy"/></button>
+    <div className="spec-row-main">
+      <div className="spec-row-top">
+        <span className="spec-rank">{index + 1}.</span>
+        <b className="spec-name">{card.name}</b>
+        <strong className="spec-change">{card.cross_printing_lag_score == null ? "—" : Math.round(card.cross_printing_lag_score) + "/100"}</strong>
+      </div>
+      <div className="spec-meta">{(card.set_code || "Unknown set").toUpperCase()} · {card.price_finish || "premium"} · Lagging premium demand research</div>
+      <div className="spec-prices">
+        <span>Premium now <b>{money(card.latest_price)}</b></span>
+        <span>Base copy <b>{money(card.cross_printing_base_price)}</b></span>
+      </div>
+      <details className="spec-thesis">
+        <summary>Why this premium version is interesting</summary>
+        <p>{card.cross_printing_lag_reason || "The accessible base printing is gaining momentum while this version has not yet followed."}</p>
+        <p>Base 7-day movement: {card.cross_printing_base_change_7d_pct == null ? "—" : (card.cross_printing_base_change_7d_pct > 0 ? "+" : "") + card.cross_printing_base_change_7d_pct.toFixed(1) + "%"} · Premium 7-day movement: {card.cross_printing_premium_change_7d_pct == null ? "—" : (card.cross_printing_premium_change_7d_pct > 0 ? "+" : "") + card.cross_printing_premium_change_7d_pct.toFixed(1) + "%"}</p>
+        <p>Research lead only. This is not a price forecast, probability of appreciation, or buy instruction.</p>
+      </details>
+    </div>
+  </article>;
+}
+
 export default function Home() {
   const [upside, setUpside] = useState<Speculation[]>([]);
   const [downside, setDownside] = useState<Speculation[]>([]);
+  const [crossPrintingLagging, setCrossPrintingLagging] = useState<Speculation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedSpec, setSelectedSpec] = useState<Speculation | null>(null);
@@ -107,6 +139,7 @@ export default function Home() {
         };
         setUpside(mergeLane(up, "upside"));
         setDownside(mergeLane(down, "downside"));
+        setCrossPrintingLagging(Array.isArray(groups.cross_printing_lagging) ? groups.cross_printing_lagging as Speculation[] : []);
         setLoading(false);
       })
       .catch((reason) => {
@@ -151,6 +184,15 @@ export default function Home() {
         </header>
         {downside.length ? <div className="spec-list">{downside.map((card, index) => <SpeculationRow key={card.printing_id || card.name} card={card} direction="downside" index={index} onOpen={setSelectedSpec}/>)}</div> : <div className="spec-empty">{loading ? "Collecting forecasts…" : "No negative forecasts currently meet the model's criteria. Vectra won't pad the list with weak candidates."}</div>}
       </section>
+    </section>
+
+    <section className="spec-panel cross-printing-panel" aria-label="Cross-printing lagging demand opportunities">
+      <header className="spec-panel-heading">
+        <div><span className="spec-heading-mark">↗</span><div><h2>Premium versions that may be lagging</h2><p>Foils and special printings whose accessible base copy is gaining demand first</p></div></div>
+        <b>{crossPrintingLagging.length}/15</b>
+      </header>
+      <p className="spec-meta">These are cross-printing research leads, not calibrated forecasts. Vectra requires fresh price history and a material base-to-premium price gap before surfacing a candidate.</p>
+      {crossPrintingLagging.length ? <div className="spec-list">{crossPrintingLagging.map((card, index) => <CrossPrintingRow key={card.printing_variant_id || card.printing_id || card.name} card={card} index={index} onOpen={setSelectedSpec}/>)}</div> : <div className="spec-empty">{loading ? "Comparing base and premium printing momentum…" : "No premium printing currently meets the lagging-demand criteria."}</div>}
     </section>
 
     {selectedSpec ? <div className="spec-preview-backdrop" role="presentation" onClick={() => setSelectedSpec(null)}>
