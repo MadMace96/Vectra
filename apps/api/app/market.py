@@ -961,15 +961,74 @@ def _research_category(text: str) -> str:
     return "market_commentary"
 
 
+def compile_research_name_patterns(names: list[str]) -> list[tuple[str, re.Pattern[str]]]:
+    """Compile exact card-name matchers once for the active market universe."""
+    patterns: list[tuple[str, re.Pattern[str]]] = []
+    for name in names:
+        normalized = name.strip()
+        if len(normalized) < 4:
+            continue
+        pattern = re.compile(r"(?<![\w])" + re.escape(normalized) + r"(?![\w])", re.IGNORECASE)
+        patterns.append((normalized, pattern))
+    return patterns
+
+
+def match_research_card_names(
+    title: str,
+    searchable: str,
+    patterns: list[tuple[str, re.Pattern[str]]],
+) -> tuple[list[str], str]:
+    """Match tracked card names, preferring title mentions over summary mentions."""
+    title_hits: dict[str, list[tuple[int, int]]] = {}
+    body_hits: dict[str, list[tuple[int, int]]] = {}
+    for name, pattern in patterns:
+        title_matches = list(pattern.finditer(title))
+        if title_matches:
+            title_hits[name] = [(match.start(), match.end()) for match in title_matches]
+            continue
+        body_matches = list(pattern.finditer(searchable))
+        if body_matches:
+            body_hits[name] = [(match.start(), match.end()) for match in body_matches]
+
+    def remove_nested_name_matches(
+        hits: dict[str, list[tuple[int, int]]],
+    ) -> list[str]:
+        kept: list[str] = []
+        for name, spans in hits.items():
+            nested_only = all(
+                any(
+                    len(other_name) > len(name)
+                    and other_start <= start
+                    and end <= other_end
+                    for other_name, other_spans in hits.items()
+                    if other_name != name
+                    for other_start, other_end in other_spans
+                )
+                for start, end in spans
+            )
+            if not nested_only:
+                kept.append(name)
+        return kept
+
+    title_matches = remove_nested_name_matches(title_hits)
+    body_matches = remove_nested_name_matches(body_hits)
+    cards = list(dict.fromkeys(title_matches + body_matches))[:12]
+    match_type = "title_mention" if title_matches else "body_mention" if body_matches else "no_collection_match"
+    return cards, match_type
+
+
 @router.post("/research/collect", dependencies=[Depends(require_ingestion_token)])
 async def collect_market_research(
     limit: int = Query(default=10, ge=1, le=30),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     tracked_rows = list(db.scalars(
-        select(TrackedPrinting).where(TrackedPrinting.active.is_(True)).order_by(TrackedPrinting.name.asc()).limit(2000)
+        select(TrackedPrinting)
+        .where(TrackedPrinting.active.is_(True), TrackedPrinting.scope == "market")
+        .order_by(TrackedPrinting.name.asc())
     ).all())
     tracked_names = list(dict.fromkeys(row.name for row in tracked_rows))
+    tracked_name_patterns = compile_research_name_patterns(tracked_names)
     printings_by_name: dict[str, list[dict[str, str]]] = {}
     for row in tracked_rows:
         printings_by_name.setdefault(row.name.casefold().strip(), []).append({"scryfall_id": row.scryfall_id, "name": row.name, "set_code": row.set_code or ""})
@@ -1002,18 +1061,7 @@ async def collect_market_research(
                     if not title or not link:
                         continue
                     searchable = (title + " " + description).casefold()
-                    title_matches: list[str] = []
-                    body_matches: list[str] = []
-                    for name in tracked_names:
-                        normalized = name.strip()
-                        if len(normalized) < 4:
-                            continue
-                        pattern = r"(?<![\w])" + re.escape(normalized.casefold()) + r"(?![\w])"
-                        if re.search(pattern, title.casefold()):
-                            title_matches.append(normalized)
-                        elif re.search(pattern, searchable):
-                            body_matches.append(normalized)
-                    cards = list(dict.fromkeys(title_matches + body_matches))[:12]
+                    cards, match_type = match_research_card_names(title, searchable, tracked_name_patterns)
                     matched_printings = [printing for card_name in cards for printing in printings_by_name.get(card_name.casefold().strip(), [])]
                     articles.append({
                         "title": title,
@@ -1024,7 +1072,7 @@ async def collect_market_research(
                         "category": _research_category(title + " " + description),
                         "matched_cards": cards,
                         "matched_printings": matched_printings,
-                        "match_type": "title_mention" if title_matches else "body_mention" if body_matches else "no_collection_match",
+                        "match_type": match_type,
                         "catalyst_label": "Potential catalyst" if cards else "Market research",
                     })
             except Exception as exc:
@@ -1084,6 +1132,8 @@ async def collect_market_research(
     return {
         "sources": [source for source, _ in RESEARCH_FEEDS],
         "tracked_names_checked": len(tracked_names),
+        "tracked_printings_checked": len(tracked_rows),
+        "tracked_scope": "active_market",
         "new_events_archived": archived,
         "total_archived_events": archived_total,
         "archive_note": "first_seen_at records when MERX first observed an item; older publication dates are not treated as historical market observations.",
