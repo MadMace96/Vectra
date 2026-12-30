@@ -138,6 +138,7 @@ def apply_cross_printing_relationships(signals: list[dict[str, Any]]) -> list[di
                 else "material_cross_printing_price_gap" if material_gap
                 else "base_or_no_material_gap"
             )
+            row.setdefault("cross_printing_lag_status", "not_confirmed")
 
         # Demand propagation is a separate discovery signal, not a price forecast.
         if base is None:
